@@ -134,7 +134,10 @@ sua skill show <name>    # its full text, as agents get it
 | `writing-skills` | skill-drafter | How to write a skill: one kind of work, rules with their reasons, under 6 KB, never a template or a manual. |
 | `evaluate-software` | template-drafter (when named) | Evaluate software for a job: a job statement, gates, 5–8 candidates with reasons, evidence, a recommendation and a proof plan; Quick and Standard modes. |
 | `software-rubric` | software-scorer; template-drafter (when named) | Score 0–4 against anchors for the job, unknown never zero, default weights, evidence with confidence, bounds and coverage, a 36-month cost view. |
-| `drawing-artboards` | artboard-illustrator | Draw an illustrated artboard as one SVG: numbered panels, each a small scene built from shapes with a short caption, flat style, readable text, nothing it would fetch. |
+| `drawing-artboards` | artboard-illustrator | Lay out an illustrated artboard as one SVG: pick the form that shows how its parts relate (steps, hero, journey, cutaway, before-after, comparison, cycle, spots, editorial, or a wireframe's own layout; a form given always wins), then canvas, text and SVG rules. Numbers only for steps. |
+| `drawing-scenes` | artboard-illustrator | Draw people, objects and scenes so they read as illustration, not clip-art: figures with proportion and pose (never stamped copies), particular objects, a focal point, depth and overlap, and only details that mean something. |
+
+Artboard illustrator quotes its two drawing skills (about 7.6 KB) plus any it's given in `SKILLS`, all within the 16 KB a run can carry: a house style plus a wireframe skill fit, as long as they total under about 8 KB.
 
 ## Skills, behaviors and memory
 

@@ -6,7 +6,7 @@ Turn an **SVG drawing** (one a model wrote) into a PNG picture kept with the run
 
 | Name | Type | Required | Description |
 |---|---|---|---|
-| `svg` | string | yes | The drawing: one `<svg>…</svg>` with a `width` and `height` or a `viewBox`. A reply holding one is fine; the text around it is ignored. |
+| `svg` | string | yes | The drawing: one `<svg>…</svg>` with a `width` and `height` or a `viewBox`. A reply holding one is fine; the text around it (Artboard illustrator's `TITLE:`, `FORM:` and `PLAN:` lines) is ignored, except a `TITLE:` line when `title` is blank. |
 | `title` | string | no | What it is, for the picture's caption |
 | `timeout` | number | no | Timeout in seconds (default 60) |
 
