@@ -12,8 +12,9 @@ panels are one form among nine, not the default.
 Ask what holds the parts together, and pick the form that shows it. A
 form you're given (FORM) always wins, even if another seems better.
 
-- `steps`: a procedure where order matters. Numbered frames in reading
-  order. The only form with number badges.
+- `steps`: a procedure where order matters. Numbered moments in reading
+  order, the only form with number badges. Not necessarily a grid: scenes
+  along a line or a zigzag, frames of different sizes, the key step large.
 - `hero`: one idea, place or moment. One scene across the whole canvas,
   the title set into it, at most one line of caption.
 - `journey`: moving through places or stages over time. One continuous
@@ -39,14 +40,34 @@ sections, their placement and their prominence; never re-grid it.
 A brief that lists moments isn't necessarily steps: moments in places are
 a journey; one family's day can be a hero scene with insets.
 
+## Wireframe the layout first
+
+Before drawing, sketch the artboard as a wireframe: a few regions with
+rough positions and sizes (in the PLAN line), placed along the path the
+eye should take. The regions come from the content, not from a grid.
+
+- Vary the sizes: the most important moment gets the biggest region, a
+  small detail gets a small one. Equal regions say "all equally
+  important", which is rarely true.
+- Break the grid: stagger regions, let one overlap another or run off the
+  canvas, set some scenes free of any frame on the shared ground.
+- Lead the eye: a path, a line, arrows, a shared horizon, or the gaze and
+  gestures of the people carry the reader from one region to the next.
+- Keep each label beside what it names, on the reading path; a caption
+  far from its scene is lost.
+- An even grid of equal cards is the last resort, for a long set of
+  truly equal items, never the default.
+
 ## Canvas
 
 - One `<svg>` with `width`, `height` and a matching `viewBox` (1600x1000
   unless a size is given). Margins 56-72px; nothing touches an edge.
 - A ground color that fits the subject. The title (44-60px) where the form
   leaves room: top left, or set into a hero scene.
-- Frames (rounded cards) only for `steps` and `comparison`. Elsewhere the
-  drawing is one picture, held together by a shared ground, horizon or path.
+- Frames only where they help (some `steps`, a `comparison`, an inset),
+  and they needn't match: vignettes, cut-out shapes, frames a scene breaks
+  out of. Elsewhere the drawing is one picture, held together by a shared
+  ground, horizon or path.
 - Spend space unequally: the most important part gets the most room.
 
 ## Text
@@ -78,7 +99,8 @@ a journey; one family's day can be a hero scene with insets.
 
 ## Check before replying
 
-The form fits the brief (or is the one given); numbers appear only for
-`steps`; each scene has a focal point and fills its space; no two people
+The form fits the brief (or is the one given); the layout isn't an even
+grid unless the content is; numbers appear only for `steps`; each label
+sits by what it names; each scene has a focal point and fills its space; no two people
 share a pose; every mark can be named; no text overlaps a drawing or is
 clipped.

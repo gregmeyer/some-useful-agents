@@ -114,6 +114,8 @@ nodes:
       Reply in this order, nothing after the drawing:
       TITLE: <title>
       FORM: <the form>
+      LAYOUT: <the wireframe: each region, its rough position and size on
+      the canvas, and the path the eye takes through them>
       PLAN: <one line per scene or part: its focal point, viewpoint, what's
       near, and what's cut by the edge>
       then one <svg …>…</svg> with width, height and viewBox set to the size.
