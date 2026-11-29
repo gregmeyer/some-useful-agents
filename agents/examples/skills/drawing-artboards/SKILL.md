@@ -99,7 +99,7 @@ eye should take. The regions come from the content, not from a grid.
 
 ## Check before replying
 
-The form fits the brief (or is the one given); the layout isn't an even
+Look at the picture as drawn when you can, not just the code. The form fits the brief (or is the one given); the layout isn't an even
 grid unless the content is; numbers appear only for `steps`; each label
 sits by what it names; each scene has a focal point and fills its space; no two people
 share a pose; every mark can be named; no text overlaps a drawing or is
