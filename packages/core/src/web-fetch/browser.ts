@@ -242,11 +242,15 @@ export async function htmlToPdf(
  */
 export async function htmlToPng(
   html: string,
-  opts: { width?: number; scale?: number; selector?: string; timeoutSec?: number } = {},
-): Promise<BrowserFile> {
+  opts: { width?: number; scale?: number; selector?: string; timeoutSec?: number; keep?: boolean; view?: boolean } = {},
+): Promise<BrowserFile & { view?: Buffer }> {
   const out = await withHtmlPage(html, { timeoutSec: opts.timeoutSec, width: opts.width ?? 1200, scale: opts.scale ?? 2, missing: 'A picture needs a browser' }, async (page) => {
     const el = opts.selector ? await page.$(opts.selector) : null;
-    return el ? el.screenshot({ type: 'png' }) : page.screenshot({ type: 'png', fullPage: true });
+    const shoot = (o: { type: 'png' } | { type: 'jpeg'; quality: number; scale: 'css' }) => (el ? el.screenshot(o) : page.screenshot({ ...o, fullPage: true }));
+    // `keep: false` skips the sharp PNG; `view` adds a JPEG at its CSS size, for a model to look at.
+    const data = opts.keep === false ? Buffer.alloc(0) : await shoot({ type: 'png' });
+    const view = opts.view ? await shoot({ type: 'jpeg', quality: 75, scale: 'css' }) : undefined;
+    return { data, view };
   });
-  return out.available ? { available: true, data: Buffer.from(out.value) } : out;
+  return out.available ? { available: true, data: Buffer.from(out.value.data), ...(out.value.view ? { view: Buffer.from(out.value.view) } : {}) } : out;
 }

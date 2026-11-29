@@ -18,6 +18,7 @@ import { brandGuideText } from './brand-theme.js';
 import { webScrape } from './web-fetch/scrape.js';
 import { htmlToPng, screenshotWithBrowser, SHOT_VIEW_HEIGHT } from './web-fetch/browser.js';
 import { cleanSvg } from './svg-clean.js';
+import { artboardNotes, formOf } from './svg-lint.js';
 import { saveRunFile } from './run-files.js';
 import { notebookTags, type Notebook } from './notebooks.js';
 import { findNotebook, notebookReadoutJson, notebookReadoutText, NOTEBOOK_READ_PARTS, type NotebookReadPart } from './notebook-readout.js';
@@ -594,37 +595,49 @@ const BUILTINS: BuiltinToolEntry[] = [
   def(
     'picture-from-svg',
     'Picture from a drawing',
-    'Turn an SVG drawing into a PNG picture kept with the run, so it can be shown and added to an answer. Give it the drawing (one <svg> with a width and height or a viewBox; text around it is ignored). Scripts, event handlers, embedded pages and anything it would fetch are taken out first. Returns where the picture is kept; its result is JSON with title, graphic_path, width and height.',
+    "Turn an SVG drawing into a PNG picture kept with the run, so it can be shown and added to an answer. Give it the drawing (one <svg> with a width and height or a viewBox; text around it is ignored). Scripts, event handlers, embedded pages and anything it would fetch are taken out first. Returns where the picture is kept, notes on what in the drawing breaks an artboard's rules (number badges outside steps, stamped people, a grid of matching cards, text too small or in too many sizes), and the picture itself for a model that can see. draft: true draws it to look at without keeping it. Its result is JSON with title, graphic_path, width, height and notes.",
     {
       svg: { type: 'string', description: 'The drawing: one <svg>…</svg> (a reply holding one is fine).', required: true },
       title: { type: 'string', description: "What it is, for the picture's caption (blank: a `TITLE: …` line in the svg input).", default: '' },
+      form: { type: 'string', description: "The artboard's form (steps, hero, journey, …), for the notes (blank: a `FORM: …` line in the svg input).", default: '' },
+      draft: { type: 'boolean', description: 'Draw it to look at and get notes, without keeping a picture (no graphic_path).', default: false },
       timeout: { type: 'number', description: 'Timeout in seconds.', default: 60 },
     },
     {
       title: { type: 'string', description: 'What it is.' },
-      graphic_path: { type: 'string', description: 'Where the picture is on disk (with the run).' },
-      file: { type: 'string', description: "The picture's name with the run (e.g. render-1.png)." },
+      graphic_path: { type: 'string', description: 'Where the picture is on disk (with the run); absent for a draft.' },
+      file: { type: 'string', description: "The picture's name with the run (e.g. render-1.png); absent for a draft." },
       width: { type: 'number', description: 'Width the drawing was made at, px (the PNG is twice that, for sharpness).' },
       height: { type: 'number', description: 'Height the drawing was made at, px.' },
+      notes: { type: 'array', description: "What in the drawing breaks an artboard's rules, one sentence each (empty: nothing found). They never fail the run." },
       error: { type: 'string', description: 'Plain-English failure reason, or null on success.' },
     },
     async (inputs, ctx) => {
       const fail = (error: string) => ({ error, result: JSON.stringify({ error }), isError: true });
-      if (!ctx.runFiles) return fail('No place to keep a picture here (it is kept with a run).');
-      const clean = cleanSvg(String(inputs.svg ?? ''));
+      const draft = inputs.draft === true || inputs.draft === 'true';
+      if (!draft && !ctx.runFiles) return fail('No place to keep a picture here (it is kept with a run).');
+      const text = String(inputs.svg ?? '');
+      const clean = cleanSvg(text);
       if ('error' in clean) return fail(clean.error);
-      // Drawn at its own size (up to 2000px wide), twice as sharp.
+      // Drawn at its own size (up to 2000px wide), twice as sharp; the view for a model is at its own size.
       const shown = Math.min(2000, clean.width);
       const html = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#fff}svg{display:block;width:${String(shown)}px;height:auto}</style>${clean.svg}`;
-      const png = await htmlToPng(html, { width: shown, scale: 2, selector: 'svg', ...(inputs.timeout != null ? { timeoutSec: Number(inputs.timeout) } : {}) });
+      const png = await htmlToPng(html, { width: shown, scale: 2, selector: 'svg', keep: !draft, view: true, ...(inputs.timeout != null ? { timeoutSec: Number(inputs.timeout) } : {}) });
       if (!png.available) return fail(`Couldn't draw it: ${png.reason}`);
-      const file = saveRunFile(ctx.runFiles, png.data);
-      const graphic_path = join(ctx.runFiles.dir, file);
-      // A blank title falls back to a `TITLE: …` line the drawing's reply gives.
-      const given = String(inputs.title ?? '').trim() || (/^\s*TITLE:\s*(.+)$/im.exec(String(inputs.svg ?? ''))?.[1] ?? '');
+      // A blank title falls back to a `TITLE: …` line the drawing's reply gives; the same for FORM.
+      const given = String(inputs.title ?? '').trim() || (/^\s*TITLE:\s*(.+)$/im.exec(text)?.[1] ?? '');
       const title = given.replace(/\s+/g, ' ').trim().slice(0, 160);
-      const out = { title, graphic_path, file, width: clean.width, height: clean.height };
-      return { ...out, error: null, result: JSON.stringify(out) };
+      const notes = artboardNotes(clean.svg, { form: String(inputs.form ?? '').trim() || formOf(text) });
+      // The model looks at this (if it can see images); it isn't kept as an output.
+      const view = png.view && png.view.length * 4 / 3 <= 1_500_000 ? [{ data: png.view.toString('base64'), mimeType: 'image/jpeg' as const }] : [];
+      if (draft) {
+        const out = { title, width: clean.width, height: clean.height, notes, draft: true };
+        return { ...out, error: null, result: JSON.stringify(out), images: view };
+      }
+      const file = saveRunFile(ctx.runFiles!, png.data);
+      const graphic_path = join(ctx.runFiles!.dir, file);
+      const out = { title, graphic_path, file, width: clean.width, height: clean.height, notes };
+      return { ...out, error: null, result: JSON.stringify(out), images: view };
     },
   ),
 
