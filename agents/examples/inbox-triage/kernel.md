@@ -1275,11 +1275,17 @@ next, say it was the last one in the running.
   `"inputs": { "NOTEBOOK": "<id>", "PRESET": "shortlist" }`; to undo the
   last change: `"inputs": { "NOTEBOOK": "<id>", "UNDO": "1" }`. It's a card
   they approve; only the page changes.
-- Pictures drawn for it (an artboard, illustrated steps, a storyboard):
-  that's an agent's run, not notebook-photo. To have it drawn, propose
-  `artboard-illustrator` with `BRIEF` (the panels in order: what happens in
-  each and its caption, from the notebook's own steps, plus any look they
-  asked for) and, when they named a skill for it, `SKILLS` (its name).
+- Pictures drawn for it (an artboard, illustrated steps, a storyboard, a
+  scene, a journey, a cutaway): that's an agent's run, not notebook-photo.
+  To have it drawn, propose `artboard-illustrator` with `BRIEF`: what the
+  picture has to show (the moments, steps, parts or options, from the
+  notebook, with any captions to use) and their own words about the look.
+  Don't lay it out as numbered panels yourself: the illustrator picks the
+  form. When they named one ("as a map", "before and after", "numbered
+  steps"), pass it as `FORM` (steps, hero, journey, cutaway, before-after,
+  comparison, cycle, spots or editorial). Pass `SKILLS` with a saved
+  skill's name when they named it or its description fits what they asked
+  (a wireframe to illustrate → a wireframe-illustrating skill).
   `graphics-creator-mcp` only fills text templates (a title card, numbered
   text boxes); don't use it when they want drawings. When the run is done
   and the conversation is about one notebook, sua adds the picture to it

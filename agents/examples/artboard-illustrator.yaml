@@ -1,8 +1,16 @@
-# Artboard illustrator — draws an illustrated artboard (numbered panels, each
-# a small scene with a caption) as a picture. The model draws it as an SVG,
-# following the drawing-artboards skill plus any skills it's given (an
+# Artboard illustrator — draws an illustrated artboard as a picture. It picks
+# a form that fits the brief (numbered steps, one hero scene, a journey
+# along a path, a cutaway, before-after, a comparison, a cycle, a set of
+# spot drawings, an editorial layout, or a wireframe's own layout) unless
+# one is given in FORM. The model draws it as an SVG, following the
+# drawing-artboards (forms, layout, text) and drawing-scenes (people,
+# objects, composition) skills plus any skills it's given (an
 # illustrate-wireframes skill, a house style), and the picture-from-svg tool
 # turns that into a PNG kept with the run (docs/tools/picture-from-svg.md).
+#
+# The drawing step asks for Claude's Fable model, which draws far better
+# than the others tried; with Claude unavailable it falls back down the
+# provider list on that provider's own model.
 #
 # Its result is JSON with graphic_path, so the picture shows in a
 # conversation and can be added to an answer (docs/notebooks.md "Pictures an
@@ -13,12 +21,13 @@
 id: artboard-illustrator
 name: Artboard illustrator
 description: >
-  Draws an illustrated artboard (numbered panels, each a small scene with a
-  caption) from a brief, as a picture you can add to an answer.
+  Draws an illustrated artboard from a brief, in the form that fits it
+  (steps, one scene, a journey, a cutaway, before and after, a comparison,
+  a cycle, a set of spot drawings), as a picture you can add to an answer.
 status: active
 source: examples
 mcp: false
-skills: [drawing-artboards]
+skills: [drawing-artboards, drawing-scenes]
 skillsFromInput: SKILLS
 tags:
   - illustration
@@ -27,14 +36,17 @@ tags:
   - image
   - graphics
 entryConditions:
-  - user wants an illustration, artboard, storyboard or illustrated steps drawn (pictures of the steps, not just text cards)
+  - user wants an illustration, artboard, storyboard or illustrated steps drawn (pictures, not just text cards)
+  - user wants a scene, a journey, a map-like picture, a cutaway, a before-and-after, a visual comparison or a cycle drawn
   - user wants a wireframe turned into an illustrated artboard
 nonEntryConditions:
   - user wants a chart plotted from numbers (use chart-creator-mcp)
   - user wants a text-only hero card or title graphic (use graphics-creator-mcp)
 sampleQuestions:
   - Draw an illustrated six-step artboard for my PB&J notebook.
-  - Turn these steps into an illustrated storyboard.
+  - Illustrate our road trip as a journey through the parks.
+  - Show how a French press works as a cutaway.
+  - Draw my desk before and after tidying it.
   - Illustrate this wireframe as an artboard.
 
 inputs:
@@ -42,8 +54,9 @@ inputs:
     type: string
     required: true
     description: >
-      What to draw: the panels in order, each with what happens in it and its
-      caption, and anything about the look. A wireframe's layout goes here too.
+      What the picture has to show (the moments, parts, options or steps, with
+      any captions or labels to use) and anything they said about the look.
+      A wireframe's layout goes here too. Not a panel layout unless they gave one.
   TITLE:
     type: string
     required: false
@@ -54,6 +67,14 @@ inputs:
     required: false
     default: "1600x1000"
     description: Width x height in px.
+  FORM:
+    type: string
+    required: false
+    default: ""
+    description: >
+      The form, when they named one: steps, hero, journey, cutaway,
+      before-after, comparison, cycle, spots or editorial. Blank lets it
+      pick the form that fits the brief.
   SKILLS:
     type: string
     required: false
@@ -69,26 +90,35 @@ outputs:
 nodes:
   - id: draw
     type: llm-prompt
+    provider: claude
+    model: fable
     maxTurns: 1
-    timeout: 300
+    timeout: 600
     outputContract:
       mustMatch: '<svg\b[\s\S]*</svg>'
       description: one <svg> drawing with a width and height
     prompt: |
       Draw one illustrated artboard as a single SVG, following the know-how
-      above (drawing-artboards, and any other skill given).
+      above (drawing-artboards for the form, layout and text; drawing-scenes
+      for people, objects and composition; and any other skill given).
 
       The brief: {{inputs.BRIEF}}
       Title (blank: write a short one from the brief): {{inputs.TITLE}}
+      Form (blank: pick the one that fits the brief): {{inputs.FORM}}
       Size: {{inputs.SIZE}} (width x height, px)
 
-      Each panel is a small drawn scene of what happens in it, built from
-      shapes, with its number and a short caption. Keep the brief's panels,
-      order and wording; don't add steps.
+      A form given above wins, even if another seems better. Number things
+      only for `steps`. Keep the brief's wording for captions and labels,
+      and don't add moments, steps or facts it doesn't give.
 
-      Reply with the title on the first line as `TITLE: <title>`, then the
-      drawing: one <svg …>…</svg> with width, height and viewBox set to the
-      size. Nothing after it.
+      Reply in this order, nothing after the drawing:
+      TITLE: <title>
+      FORM: <the form>
+      LAYOUT: <the wireframe: each region, its rough position and size on
+      the canvas, and the path the eye takes through them>
+      PLAN: <one line per scene or part: its focal point, viewpoint, what's
+      near, and what's cut by the edge>
+      then one <svg …>…</svg> with width, height and viewBox set to the size.
 
   - id: render
     type: shell
