@@ -7,6 +7,8 @@
 # objects, composition) skills plus any skills it's given (an
 # illustrate-wireframes skill, a house style), and the picture-from-svg tool
 # turns that into a PNG kept with the run (docs/tools/picture-from-svg.md).
+# Before replying, the model draws a draft through the same tool once, looks
+# at the picture and its notes, and fixes what's wrong: one look, one fix.
 #
 # The drawing step asks for Claude's Fable model, which draws far better
 # than the others tried; with Claude unavailable it falls back down the
@@ -14,7 +16,8 @@
 #
 # Its result is JSON with graphic_path, so the picture shows in a
 # conversation and can be added to an answer (docs/notebooks.md "Pictures an
-# agent made"). Nothing outside this computer is used: one model call.
+# agent made"). Nothing outside this computer is used: one model call, which
+# looks at its own draft once.
 #
 # For a text graphic from a template (a hero card, a numbered list of cards,
 # a chart), use graphics-creator-mcp or chart-creator-mcp instead.
@@ -92,8 +95,10 @@ nodes:
     type: llm-prompt
     provider: claude
     model: fable
-    maxTurns: 1
-    timeout: 600
+    # One look at a draft, one fix: draw, call picture-from-svg, reply.
+    tools: [picture-from-svg]
+    maxTurns: 4
+    timeout: 1200
     outputContract:
       mustMatch: '<svg\b[\s\S]*</svg>'
       description: one <svg> drawing with a width and height
@@ -111,7 +116,19 @@ nodes:
       only for `steps`. Keep the brief's wording for captions and labels,
       and don't add moments, steps or facts it doesn't give.
 
-      Reply in this order, nothing after the drawing:
+      Then look at it once, before replying:
+      1. Call picture-from-svg with the whole draft (the TITLE, FORM,
+         LAYOUT and PLAN lines and the <svg>) and draft: true. Call it once.
+      2. Look at the picture it hands back and read its notes. Check: the
+         form reads at a glance; each label sits by what it names and is
+         big enough to read; no text overlaps a drawing or runs off the
+         edge; each scene has a focal point; no two people share a pose;
+         nothing is a mark you can't name; every note is dealt with.
+      3. Fix what's wrong in the drawing (or nothing, if nothing is). Don't
+         call the tool again. If you couldn't see the picture, go by the
+         notes.
+
+      Reply with the final drawing in this order, nothing after it:
       TITLE: <title>
       FORM: <the form>
       LAYOUT: <the wireframe: each region, its rough position and size on

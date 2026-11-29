@@ -39,7 +39,7 @@ Notes never fail the run. They're there for the model to fix, or for a person re
 
 ## What the model sees
 
-Called as a tool by a model, it also hands back the picture as drawn: one JPEG at the drawing's own size (an artboard's 1600×1000), like [web-screenshot](web-screenshot.md#what-the-model-sees)'s views. Claude and Codex get it; an OpenAI-compatible provider only with `vision: true`. So a model can draw, call it with `draft: true`, look at the picture and the notes, fix what's wrong, and reply with the final drawing. A draft keeps no file, so drafts don't pile up with the run's pictures. Run as a step in a flow (not by a model), nothing is attached; the outputs are the same.
+Called as a tool by a model, it also hands back the picture as drawn: one JPEG at the drawing's own size (an artboard's 1600×1000), like [web-screenshot](web-screenshot.md#what-the-model-sees)'s views. Claude and Codex get it; an OpenAI-compatible provider only with `vision: true`. So a model can draw, call it with `draft: true`, look at the picture and the notes, fix what's wrong, and reply with the final drawing. A draft keeps no file, so drafts don't pile up with the run's pictures. [Artboard illustrator](../../agents/examples/artboard-illustrator.yaml) works this way: its draw step has the tool, calls it once with `draft: true`, and fixes the drawing before its reply is made into the kept picture. Run as a step in a flow (not by a model), nothing is attached; the outputs are the same.
 
 ## What's taken out first
 
