@@ -39,3 +39,18 @@ describe("the conversation's header", () => {
     expect(plain).not.toContain('thread-details');
   });
 });
+
+describe('a choice from the ⋯ menu shows its result', () => {
+  it('Reopen sits in the menu, and submitting a menu form closes the menu so the refresh is not skipped', async () => {
+    const html = render(renderInboxDetailFragment({ message: message({ status: 'resolved', resolvedAt: Date.now() }), responses: [] }));
+    const menu = html.slice(html.indexOf('<details class="inbox-modal__menu" data-inbox-menu>'), html.indexOf('</details>', html.indexOf('data-inbox-menu>')));
+    expect(menu).toContain('<form method="POST" action="/inbox/t1/reopen" data-inbox-modal-form');
+    const { INBOX_MODAL_JS } = await import('./inbox-modal.js.js');
+    // refresh() skips while a menu is open (a choice in progress)...
+    expect(INBOX_MODAL_JS).toContain("if (content.querySelector('details[data-inbox-menu][open]')) return true;");
+    // ...so a submit from inside the menu closes it first.
+    const submit = INBOX_MODAL_JS.slice(INBOX_MODAL_JS.indexOf("if (!form.hasAttribute('data-inbox-modal-form')) return;"));
+    expect(submit.indexOf("form.closest('details[data-inbox-menu]')")).toBeGreaterThan(0);
+    expect(submit.indexOf("actionMenu.removeAttribute('open')")).toBeLessThan(submit.indexOf('refresh();'));
+  });
+});
