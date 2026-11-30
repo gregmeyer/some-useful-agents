@@ -34,6 +34,9 @@ Avoid all three.
   that differ, no two clouds alike.
 - Ground things in what's really there: a trail, grass, a floor, a
   counter. A table only where the scene has one.
+- Draw food, plants and animals at their most appealing: whole, from a
+  three-quarter view, with a highlight; never as a cross-section or a
+  diagram, even to show what's inside.
 - Keep an object the same wherever it reappears (the same van, the same
   jar), so a set reads as one story.
 

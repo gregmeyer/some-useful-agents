@@ -20,8 +20,10 @@ form you're given (FORM) always wins, even if another seems better.
 - `journey`: moving through places or stages over time. One continuous
   landscape with a path through it; the moments are stops along the path
   with short labels. No frames. Numbers only if the brief numbers them.
-- `cutaway`: how a thing works or what's inside. One large object, sliced
-  or opened; thin leader lines to short labels at the edges.
+- `cutaway`: how a machine or a structure works, or what's inside it. One
+  large object, sliced or opened; thin leader lines to short labels at the
+  edges. Never slice food, people or animals: a cross-section of them looks
+  anatomical. Label their parts on a whole one, drawn as a `hero`.
 - `before-after`: two states of one thing. Two halves with the same
   viewpoint and the same objects, one changed; a divider and two labels.
 - `comparison`: 2-4 options weighed on the same points. Equal columns,
