@@ -1141,6 +1141,10 @@ export const INBOX_MODAL_JS = `
     // after failure still works.
     if (form.getAttribute('data-inflight') === '1') return;
     form.setAttribute('data-inflight', '1');
+    // A choice from the ⋯ menu (Reopen, Star, Summarize) is made: close the menu,
+    // or refresh() takes the open menu for a choice in progress and never shows the result.
+    var actionMenu = form.closest('details[data-inbox-menu]');
+    if (actionMenu) actionMenu.removeAttribute('open');
 
     // Respect a submit button's formaction so one form can drive multiple
     // routes (e.g. the thread-actions Fork/Retarget buttons share one select).
