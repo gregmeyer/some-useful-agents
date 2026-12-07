@@ -46,7 +46,12 @@ A **notebook** is a goal you keep over time, like "Buy a used car" or "Find a ne
 
 ## Archiving and deleting
 
-Both are under **Manage**, in the column at the right of a notebook's **Edit** page.
+Both are under **Manage**, in the column at the right of a notebook's **Edit** page. **Archive** is also one press away:
+
+- on the Notebooks page, a card's archive button sits on its cover's top-right corner (it shows when you point at the card, and always on a touch screen); you stay on the same tab and page. On the **Archived** tab the same button restores it;
+- on a notebook's page, **Archive** sits beside **Reopen** once it's decided or stopped, and under **More** while it's active.
+
+Archiving doesn't ask first, since nothing is deleted.
 
 - **Archive** hides the notebook:
   - from your notebooks (**All** too), Home's shelf, Today, sua's notebook list and the agent catalog's "fills notebooks";

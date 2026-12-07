@@ -44,6 +44,22 @@ export function starButton(nb: Pick<Notebook, 'id' | 'title' | 'starredAt'>, cls
   return html`<form method="POST" action="/notebooks/${encodeURIComponent(nb.id)}/star" class="${cls}"><input type="hidden" name="starred" value="${on ? '0' : '1'}">${back ? html`<input type="hidden" name="back" value="${back}">` : html``}<button type="submit" class="btn-star${on ? ' is-starred' : ''}" aria-pressed="${on ? 'true' : 'false'}" title="${on ? 'Unstar' : 'Star'}" aria-label="${on ? 'Unstar' : 'Star'} ${nb.title}">${on ? '★' : '☆'}</button></form>`;
 }
 
+/**
+ * Archive (or Restore) in one press: a small form like the star, for a list
+ * card's corner or the answer's header. Nothing is deleted, so it doesn't ask.
+ */
+export function archiveButton(nb: Pick<Notebook, 'id' | 'title' | 'archivedAt'>, cls: string, opts: { back?: string; label?: boolean } = {}): SafeHtml {
+  const on = !!nb.archivedAt;
+  const what = on ? 'Restore' : 'Archive';
+  const icon = unsafeHtml(on
+    ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>'
+    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></svg>');
+  const title = on ? 'Show it again in your answers, Home and Today' : 'Hide it from your answers, Home and Today, and stop its schedule. Nothing is deleted.';
+  return html`<form method="POST" action="/notebooks/${encodeURIComponent(nb.id)}/archive" class="${cls}"><input type="hidden" name="archived" value="${on ? '0' : '1'}">${opts.back ? html`<input type="hidden" name="back" value="${opts.back}">` : html``}${opts.label
+    ? html`<button type="submit" class="btn btn--sm btn--ghost" title="${title}">${what}</button>`
+    : html`<button type="submit" class="btn-archive" title="${what}" aria-label="${what} ${nb.title}">${icon}</button>`}</form>`;
+}
+
 /** Its status chip; an archived notebook says so whatever its status. */
 function statusChip(nb: Pick<Notebook, 'status' | 'archivedAt'>): SafeHtml {
   return nb.archivedAt
@@ -1447,6 +1463,8 @@ function heroActions(nb: Notebook, entries: readonly NotebookEntry[], leads: rea
   // Decide… is the main thing when nothing else is.
   const decideFirst = decides && !step && !isRunning && !narrowing;
   const shareable = !nb.experimentId && hasSomethingToShare(nb, entries);
+  // Archive is a press away: beside Reopen once it's decided or stopped, else under More.
+  const canArchive = !nb.archivedAt && !nb.experimentId && !nb.experimentRun;
   const narrowPanel = (primary: boolean) => html`
     <details class="nb-act nb-decide nb-narrow" data-nb-act data-nb-act-name="narrow">
       <summary class="btn btn--sm${primary ? ' btn--primary' : ''}" title="${narrowing?.title ?? ''}">Narrow…</summary>
@@ -1464,7 +1482,7 @@ function heroActions(nb: Notebook, entries: readonly NotebookEntry[], leads: rea
     : step ? html`${stepButton(nb, step, true)}${step.alt ? stepButton(nb, step.alt, false) : html``}`
     : narrowing ? narrowPanel(true)
     : decideFirst ? decidePanel(true)
-    : nb.status !== 'active' ? reopen
+    : nb.status !== 'active' ? html`${reopen}${canArchive ? archiveButton(nb, 'nb-archive', { label: true }) : html``}`
     : html``;
   return html`
     <div class="nb-acts">
@@ -1484,6 +1502,7 @@ function heroActions(nb: Notebook, entries: readonly NotebookEntry[], leads: rea
                 ${addEntryForm(nb, entries)}
               </div>
             </details>
+            ${canArchive && nb.status === 'active' ? archiveButton(nb, 'nb-archive', { label: true }) : html``}
           </div>
           ${nb.experimentId ? experimentFormats(nb) : shareable ? formatsPanel(nb, entries, leads, whatsNewToo) : html``}
         </div>
@@ -1889,6 +1908,7 @@ export function renderNotebooksList(args: {
         return html`
           <div class="nbl-cardwrap">
           ${starButton(nb, 'nbl-card__star', href({ page: q.page }))}
+          ${nb.experimentRun ? html`` : archiveButton(nb, 'nbl-card__archive', { back: href({ page: q.page }) })}
           <a class="nbl-card nbl-card--${nb.status}${nb.starredAt ? ' is-starred' : ''}" href="/notebooks/${encodeURIComponent(nb.id)}">
             <span class="nbl-card__cover${photo ? ' nbl-card__cover--photo' : ''}"${photo ? html` style="--cover:url('${photo}')"` : html``}>
               ${c.cover

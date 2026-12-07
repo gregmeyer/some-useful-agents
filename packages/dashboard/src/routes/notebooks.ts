@@ -85,6 +85,8 @@ function parseFlash(req: Request): { kind: 'ok' | 'error' | 'info'; message: str
 }
 
 
+/** A local URL with a flash added to its query (it may already have one). */
+const withFlash = (to: string, flash: string) => `${to}${to.includes('?') ? '&' : '?'}flash=${encodeURIComponent(flash)}`;
 const back = (id: string, flash: string, hash = '') => `/notebooks/${encodeURIComponent(id)}?flash=${encodeURIComponent(flash)}${hash}`;
 /** Back to the notebook (at the option's card), or to the option's own page when its form says `back=option`. */
 const backFrom = (req: Request, id: string, entryId: string, flash: string) => (req.body?.back === 'option'
@@ -937,14 +939,15 @@ notebooksRouter.post('/notebooks/:id/archive', (req: Request, res: Response) => 
   try {
     const s = store(req);
     if (req.body?.archived === '0') {
-      s.unarchive(id);
-      res.redirect(303, back(id, 'Restored. It shows in your notebooks again.'));
+      const nb = s.unarchive(id);
+      const to = localBack(req.body?.back);
+      res.redirect(303, to ? withFlash(to, `Restored “${nb.title}”.`) : back(id, 'Restored. It shows in your notebooks again.'));
     } else {
       // Put away means stopped: a step that's running stops, and its step cards are retired.
       stopNotebookStep(getContext(req.app.locals), id);
       const nb = s.archive(id);
       reconcileStepCards(getContext(req.app.locals), id);
-      res.redirect(303, `/notebooks?flash=${encodeURIComponent(`Archived “${nb.title}”. Find it under Archived to restore it.`)}`);
+      res.redirect(303, withFlash(localBack(req.body?.back) ?? '/notebooks', `Archived “${nb.title}”. Restore it from the Archived tab.`));
     }
   } catch (err) {
     res.redirect(303, back(id, err instanceof Error ? err.message : String(err)));
