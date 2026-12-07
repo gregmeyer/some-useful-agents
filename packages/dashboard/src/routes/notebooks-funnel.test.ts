@@ -811,7 +811,7 @@ describe('runs not in the notebook yet', () => {
 });
 
 describe("Home's notebooks shelf", () => {
-  it('shows your recent notebooks newest first (four at most; one you decided or archived is marked), what sua is waiting on, and + New', async () => {
+  it('shows your recent notebooks newest first (four at most; one you decided is marked, an archived one is left off), what sua is waiting on, and + New', async () => {
     const app = await makeApp();
     S.agentStore.createAgent({ id: 'hello', name: 'Hello', status: 'active', source: 'local', mcp: false, nodes: [{ id: 'n', type: 'shell', command: 'echo hi' }] } as never, 'cli');
     const { NotebookStore } = await import('@some-useful-agents/core');
@@ -846,13 +846,13 @@ describe("Home's notebooks shelf", () => {
     const cards = page.match(/class="nbs-card" href="\/notebooks\/([^"]+)"/g) ?? [];
     expect(cards).toHaveLength(4);
     expect(cards[0]).toContain(`/notebooks/${car.id}"`); // changed last, so first
-    // Recent ones you decided or put away are listed too, marked; they're where you were, not a suggestion.
+    // Recent ones you decided are listed too, marked; ones you archived are hidden from Home.
     expect(page).toContain('Recent answers');
     const card = (id: string) => page.slice(page.indexOf(`/notebooks/${id}"`), page.indexOf('</a>', page.indexOf(`/notebooks/${id}"`)));
     expect(card(done.id)).toContain('<span class="nbs-card__mark">decided</span>');
-    expect(card(away.id)).toContain('<span class="nbs-card__mark">archived</span>');
+    expect(page).not.toContain(`/notebooks/${away.id}"`);
     expect(card(car.id)).not.toContain('nbs-card__mark');
-    expect(page).toContain('All answers (7) →');
+    expect(page).toContain('All answers (6) →');
     const carCard = page.slice(page.indexOf(`/notebooks/${car.id}"`), page.indexOf('</a>', page.indexOf(`/notebooks/${car.id}"`)));
     expect(carCard).toContain('sua asked you');
     expect(carCard).toContain('<span class="nbs-card__price">$4,023</span>');
