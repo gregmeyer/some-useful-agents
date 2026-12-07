@@ -1,5 +1,5 @@
 /**
- * Home's notebooks shelf (views/home-page.ts): a card per recent notebook (one you decided or archived is marked)
+ * Home's notebooks shelf (views/home-page.ts): a card per recent notebook (one you decided is marked; archived ones aren't shown)
  * with its picture, the best option so far, how far along it is, and a mark
  * when sua is waiting on you there; then + New notebook. Canvas artboard 24.
  */
