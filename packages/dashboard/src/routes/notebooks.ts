@@ -4,6 +4,7 @@
  * tick a criterion, edit, decide, stop / reopen. Every form redirects back
  * with a flash.
  */
+import { clearPosterState, posterInputs, posterState, startAnswerPoster } from '../lib/notebook-poster.js';
 import { answerAgentFunction } from '../lib/a2ui-agent-functions.js';
 import { inBackground } from '../lib/background.js';
 import { briefChartPictures } from '../lib/brief-charts.js';
@@ -475,7 +476,7 @@ const BRIEF_ADDED_PICTURE_MAX = 4 * 1024 * 1024;
  * each is (its copy inside, when `embed`: a file can't load it from the
  * dashboard), its title, what made it and when it was added.
  */
-function answerPictures(ctx: ReturnType<typeof getContext>, s: NotebookStore, nb: Notebook, entries: readonly NotebookEntry[], embed: boolean): Array<{ src: string; title: string; entryId: string; by: string; at: string }> {
+function answerPictures(ctx: ReturnType<typeof getContext>, s: NotebookStore, nb: Notebook, entries: readonly NotebookEntry[], embed: boolean): Array<{ src: string; title: string; entryId: string; by: string; at: string; agentId?: string }> {
   return s.pictureNoteIds(nb.id).map((eid) => {
     const e = entries.find((x) => x.id === eid);
     const photo = embed ? s.photo(eid) : undefined;
@@ -483,8 +484,8 @@ function answerPictures(ctx: ReturnType<typeof getContext>, s: NotebookStore, nb
     if (!e || !src) return undefined;
     const agentId = e.by.startsWith('agent:') ? e.by.slice('agent:'.length) : undefined;
     const by = agentId ? (ctx.agentStore.getAgent(agentId)?.name ?? agentId) : e.by === 'you' ? 'you' : e.by;
-    return { src, title: e.title, entryId: eid, by, at: e.createdAt };
-  }).filter((x): x is { src: string; title: string; entryId: string; by: string; at: string } => !!x);
+    return { src, title: e.title, entryId: eid, by, at: e.createdAt, ...(agentId ? { agentId } : {}) };
+  }).filter((x): x is { src: string; title: string; entryId: string; by: string; at: string; agentId?: string } => !!x);
 }
 
 
@@ -1603,16 +1604,31 @@ notebooksRouter.get('/notebooks/:id/tldr', (req: Request, res: Response) => {
   const nb = s.get(String(req.params.id));
   if (!nb) { res.status(404).redirect(303, `/notebooks?flash=${encodeURIComponent('No such notebook.')}`); return; }
   const state = tldrRedrawState(ctx, nb.id);
+  const poster = posterState(ctx, nb.id);
   // How the last one ended is said once.
   clearTldrRedraw(ctx, nb.id);
+  clearPosterState(ctx, nb.id);
   const prefer = tldrPreferenceWords(tldrPreferenceFor(nb, redrawCard(ctx, s, nb)));
-  res.type('html').send(renderTldrRedraw({ nb, prefer, ...(state && state.status !== 'done' ? { state } : {}), undos: s.tldrUndos(nb.id), flash: parseFlash(req) }));
+  const can = posterInputs(nb);
+  // The poster that's the picture now (the newest picture, leading the card), and when it was drawn.
+  const lead = redrawCard(ctx, s, nb).photos?.[0];
+  const leads = lead?.poster && lead.at ? new Date(lead.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : undefined;
+  res.type('html').send(renderTldrRedraw({ nb, prefer, ...(state && state.status !== 'done' ? { state } : {}), poster: { ...('reason' in can ? { cant: can.reason } : {}), ...(poster && poster.status !== 'done' ? { state: poster } : {}), ...(leads ? { leads: `on ${leads}` } : {}) }, undos: s.tldrUndos(nb.id), flash: parseFlash(req) }));
 });
 
 /** Whether a redraw is under way (the Redraw page polls this, and reloads when it's over). */
 notebooksRouter.get('/notebooks/:id/tldr/state', (req: Request, res: Response) => {
-  const state = tldrRedrawState(getContext(req.app.locals), String(req.params.id));
-  res.json({ status: state?.status ?? 'idle' });
+  const ctx = getContext(req.app.locals);
+  const state = tldrRedrawState(ctx, String(req.params.id));
+  const poster = posterState(ctx, String(req.params.id));
+  res.json({ status: state?.status === 'working' || poster?.status === 'working' ? 'working' : state?.status ?? poster?.status ?? 'idle' });
+});
+
+/** Draw the answer's poster (in the background, within the question's budget); the page shows it working. */
+notebooksRouter.post('/notebooks/:id/tldr/poster', (req: Request, res: Response) => {
+  const id = String(req.params.id);
+  const out = startAnswerPoster(getContext(req.app.locals), id);
+  res.redirect(303, `/notebooks/${encodeURIComponent(id)}/tldr${out.started ? '' : `?flash=${encodeURIComponent(out.reason ?? 'sua couldn\'t start a poster.')}`}`);
 });
 
 /** Ask sua to redraw the picture (in the background); the page shows it working. */

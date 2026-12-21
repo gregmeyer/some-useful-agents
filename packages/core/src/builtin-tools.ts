@@ -21,6 +21,9 @@ import { cleanSvg } from './svg-clean.js';
 import { artboardNotes, formOf } from './svg-lint.js';
 import { saveRunFile } from './run-files.js';
 import { holdRunPictures } from './svg-run-pictures.js';
+
+/** The fonts a drawing may be set in, loaded where it's drawn (the TL;DR card loads the same). */
+const DRAWING_FONTS = 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap';
 import { notebookTags, type Notebook } from './notebooks.js';
 import { findNotebook, notebookReadoutJson, notebookReadoutText, NOTEBOOK_READ_PARTS, type NotebookReadPart } from './notebook-readout.js';
 import { ExperimentStore, type Experiment } from './experiments.js';
@@ -631,7 +634,8 @@ const BUILTINS: BuiltinToolEntry[] = [
       const clean = { ...cleaned, svg: held.restore(cleaned.svg) };
       // Drawn at its own size (up to 2000px wide), twice as sharp; the view for a model is at its own size.
       const shown = Math.min(2000, clean.width);
-      const html = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#fff}svg{display:block;width:${String(shown)}px;height:auto}</style>${clean.svg}`;
+      // sua's display face, as the TL;DR card loads it, so a drawing set in it isn't drawn in a fallback (offline: the fallback).
+      const html = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="${DRAWING_FONTS}"><style>html,body{margin:0;background:#fff}svg{display:block;width:${String(shown)}px;height:auto}</style>${clean.svg}`;
       const png = await htmlToPng(html, { width: shown, scale: 2, selector: 'svg', keep: !draft, view: true, ...(inputs.timeout != null ? { timeoutSec: Number(inputs.timeout) } : {}) });
       if (!png.available) return fail(`Couldn't draw it: ${png.reason}`);
       // A blank title falls back to a `TITLE: …` line the drawing's reply gives; the same for FORM.

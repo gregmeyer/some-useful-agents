@@ -62,3 +62,28 @@ export function briefTheme(theme: BrandTheme = DEFAULT_BRAND_THEME, mode?: Brief
     ...(mode ? { mode } : {}),
   };
 }
+
+/** The font stacks tokens.css sets (--font-sans, --font-mono, --font-display), one var() deep resolved. Pure. */
+function tokenFonts(css: string): Record<'sans' | 'mono' | 'display', string> {
+  const get = (k: string) => new RegExp(`--font-${k}:\\s*([^;]+);`).exec(css)?.[1]?.trim() ?? '';
+  const raw = { sans: get('sans'), mono: get('mono'), display: get('display') };
+  const deref = (v: string) => v.replace(/var\(--font-(sans|mono|display)\)/, (_m, k: 'sans' | 'mono' | 'display') => raw[k]);
+  return { sans: deref(raw.sans) || 'system-ui, sans-serif', mono: deref(raw.mono) || 'ui-monospace, monospace', display: deref(raw.display) || deref(raw.mono) || 'ui-monospace, monospace' };
+}
+
+/**
+ * The look a drawing made for an answer takes (a poster), in words a model
+ * follows: the answer page's fonts and its light colours (a picture is on
+ * paper, as a printed brief), the brand theme's when there is one.
+ */
+export function pictureStyle(theme: BrandTheme = DEFAULT_BRAND_THEME): string {
+  const base = tokens();
+  const brand = resolveBrandTheme(theme);
+  const c = { ...tokenBlock(base, ':root'), ...tokenBlock(base, '[data-theme="light"]'), ...brand.light } as Record<string, string | undefined>;
+  const f = { ...tokenFonts(base), ...(brand.fonts as Partial<Record<'sans' | 'mono' | 'display', string>>) };
+  return [
+    `Fonts: titles and the lead in ${f.display}; small caps labels in ${f.mono}; everything else in ${f.sans}.`,
+    `Colours: ground ${c.bg ?? '#faf9f7'}, text ${c.text ?? '#1c1917'}, muted ${c['text-muted'] ?? '#78716c'}, the one accent ${c.primary ?? '#0f766e'}, lines ${c.border ?? '#e7e5e4'}; callouts on the picture in the text colour with the ground's colour for their words. No other colours.`,
+  ].join(' ');
+}
+
