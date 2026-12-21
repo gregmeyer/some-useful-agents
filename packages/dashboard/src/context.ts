@@ -338,6 +338,10 @@ export interface DashboardContext {
   notebookTldrRedraws?: Map<string, import('./lib/notebook-tldr-redraw.js').TldrRedrawState>;
   /** Tests only: answer for the notebook-tldr agent instead of running it. */
   notebookTldrRun?: (inputs: Record<string, string>) => Promise<string | undefined>;
+  /** Answer posters being drawn, by notebook id (lib/notebook-poster.ts). */
+  notebookPosters?: Map<string, import('./lib/notebook-poster.js').PosterState>;
+  /** Tests: the answer-poster run without a model or a browser (its run id, status and result). */
+  notebookPosterRun?: (inputs: Record<string, string>) => Promise<{ runId: string; status: string; result?: string; error?: string }>;
   /** What you pasted for a notebook being read, and readings that failed, by notebook and given thing (lib/notebook-given-read.ts). */
   notebookGivenReads?: Map<string, import('./lib/notebook-given-read.js').GivenReadState>;
   /** Experiment passes running in this process, by pass id (lib/experiment-runner.ts). */

@@ -63,6 +63,11 @@ inputs:
     required: false
     default: ""
     description: The answer's title, for the kicker line.
+  STYLE:
+    type: string
+    required: false
+    default: "Fonts: titles and the lead in JetBrains Mono; small caps labels in JetBrains Mono; everything else in system-ui, sans-serif. Colours: ground #faf9f7, text #1c1917, muted #78716c, the one accent #0f766e, lines #e7e5e4; callouts on the picture in the text colour with the ground's colour for their words. No other colours."
+    description: The look to draw in, the answer page's (its fonts and colours; the dashboard passes the brand theme's).
 
 outputs:
   title: string
@@ -227,12 +232,14 @@ nodes:
 
       Lay it out like this:
       - Left, about 55%: the kicker ("TL;DR · " and the title, small caps,
-        teal), then lead_label (small caps) and the lead, biggest on the
-        poster (about 64px, the display face, ink), top left. Under it, a
+        the accent), then lead_label (small caps) and the lead, biggest on
+        the poster (about 64px, the display face, the text colour), top
+        left. Under it, a
         "dropped" idea when there is one, muted, labelled "Earlier draft,
         dropped": never in quotes, never struck through, never on the
         screenshot. Then a rule, then the blocks side by side: a "change"
-        as a two-point slope with both values, the new one big in teal; a
+        as a two-point slope with both values, the new one big in the
+        accent; a
         "bars" as bars to scale with their values; each with its caption
         and source.
       - Right, about 40%: the screenshot in a plain browser frame (its
@@ -249,10 +256,9 @@ nodes:
       - Bottom: a hairline, then the confidence and the sources given in
         one line,
         muted, and "Made with sua" at the right. No date.
-      - The teal (#0f766e), ink (#1c1917), muted (#78716c) and warm ground
-        (#faf9f7) only. JetBrains Mono for display and labels, system sans
-        for the rest. Nothing anyone must read under 26px, except the
-        frame's bar. No numbers but those given.
+      - The answer page's look: {{inputs.STYLE}} Nothing anyone must
+        read under 26px, except the frame's bar. No numbers but those
+        given.
 
       Then look at it once, before replying:
       1. Call picture-from-svg with the whole draft and draft: true, once.

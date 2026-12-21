@@ -24,6 +24,18 @@ export const TLDR_WIDTH = 1080;
 const MAX_BARS = 8;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).replace(/\s+\S*$/, '')}…` : s);
+/**
+ * Whole sentences up to `n` characters: a lead never stops mid-thought (one
+ * long first sentence is cut at a word, as clip does).
+ */
+export function sentences(s: string, n: number): string {
+  if (s.length <= n) return s;
+  const parts = s.match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) ?? [s];
+  let out = '';
+  for (const p of parts) { if ((out + p).trim().length > n) break; out += p; }
+  return out.trim() || clip(s, n);
+}
+
 /** Markdown's bold and links as plain words (the picture has no links). */
 const plain = (md: string) => md.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim();
 
@@ -77,15 +89,18 @@ export interface TldrData {
  * picture an agent made for the answer (under Pictures on its page): shown
  * whole, never cropped, credited as drawn; `at` is when it was added.
  */
-export interface TldrPhoto { src: string; credit: string; name: string; kind?: 'illustration'; at?: string }
+export interface TldrPhoto { src: string; credit: string; name: string; kind?: 'illustration'; at?: string; /** An answer poster (agents/examples/answer-poster.yaml): it is the card, edge to edge. */ poster?: true }
 
 /** A picture added to the answer, as one of the card's photos. Pure. */
-export function illustrationTldrPhoto(p: { src: string; title: string; by?: string; at?: string }): TldrPhoto {
-  return { src: p.src, credit: p.by ?? '', name: p.title, kind: 'illustration', ...(p.at ? { at: p.at } : {}) };
+export function illustrationTldrPhoto(p: { src: string; title: string; by?: string; at?: string; agentId?: string }): TldrPhoto {
+  return { src: p.src, credit: p.by ?? '', name: p.title, kind: 'illustration', ...(p.at ? { at: p.at } : {}), ...(p.agentId === ANSWER_POSTER_ID ? { poster: true as const } : {}) };
 }
 
+/** The agent whose picture is an answer's whole TL;DR (lib/notebook-poster.ts). */
+export const ANSWER_POSTER_ID = 'answer-poster';
+
 /** The newest picture added to the answer (they come oldest first), as the TL;DR's illustration. Pure. */
-export const tldrIllustrationsOf = (added: readonly { src: string; title: string; by?: string; at?: string }[] | undefined): TldrPhoto[] => (added ?? []).slice(-1).map(illustrationTldrPhoto);
+export const tldrIllustrationsOf = (added: readonly { src: string; title: string; by?: string; at?: string; agentId?: string }[] | undefined): TldrPhoto[] => (added ?? []).slice(-1).map(illustrationTldrPhoto);
 
 /** How a photo shown large is credited: a photo by who took it, an illustration by what drew it. */
 export const creditLine = (x: Pick<TldrPhoto, 'credit' | 'kind'>): string => (x.kind === 'illustration' ? `Drawn by ${x.credit}` : `Photo: ${x.credit}`);
@@ -259,7 +274,7 @@ function tldrDataOf(nb: Notebook, entries: readonly NotebookEntry[], history?: N
   const written = nb.answer?.text ? d.answer : undefined;
   // It wrote an answer: that leads, in its words, over the bars.
   if (written && chart) {
-    return { title: nb.title, leadLabel: written.label, lead: clip(plain(written.text), 320), leadFacts: [], sentence: true, stats: stats.slice(0, 3), chart, points: [], ...withOptionPhotos };
+    return { title: nb.title, leadLabel: written.label, lead: sentences(plain(written.text), 320), leadFacts: [], sentence: true, stats: stats.slice(0, 3), chart, points: [], ...withOptionPhotos };
   }
   if (lead && chart) {
     return {
@@ -313,11 +328,16 @@ function tldrDataOf(nb: Notebook, entries: readonly NotebookEntry[], history?: N
       points: talk.slice(0, 4).map((p) => clip(plain(p.text), 170)), pointsLabel: 'Talking points',
     };
   }
+  // A written answer's numbers are about the answer: its sources and findings, not options to choose between or how they split.
+  const answerStats: TldrData['stats'] = written ? [
+    ...(active.length ? [{ value: String(active.length), label: active.length === 1 ? 'source' : 'sources' }] : []),
+    ...(d.findings.length ? [{ value: String(d.findings.length), label: d.findings.length === 1 ? 'finding' : 'findings' }] : []),
+  ] : [];
   return {
     title: nb.title, leadLabel: written ? written.label : nb.status === 'decided' ? 'Decided' : 'Where it stands',
-    lead: clip(plain(written ? written.text : nb.status === 'decided' && nb.decision ? nb.decision : d.summary), 320),
+    lead: sentences(plain(written ? written.text : nb.status === 'decided' && nb.decision ? nb.decision : d.summary), 320),
     // A briefing's options are its sources.
-    leadFacts: [], stats: stats.slice(0, 3).map((x) => (nb.briefOn && /^options? in the running$/.test(x.label) ? { ...x, label: x.value === '1' ? 'source' : 'sources' } : x)),
+    leadFacts: [], stats: written ? answerStats : stats.slice(0, 3).map((x) => (nb.briefOn && /^options? in the running$/.test(x.label) ? { ...x, label: x.value === '1' ? 'source' : 'sources' } : x)),
     points: d.findings.slice(0, 3).map((f) => clip(plain(f.text), 170)),
     ...(photos.length ? { photos } : {}),
   };
@@ -361,6 +381,9 @@ export const TLDR_CSS = `
 .tl__points { margin: 0; padding: 0; list-style: none; counter-reset: tl; display: grid; gap: 14px; }
 .tl__points li { counter-increment: tl; display: grid; grid-template-columns: 34px minmax(0, 1fr); font-size: 18px; line-height: 1.45; }
 .tl__points li::before { content: counter(tl); font: 700 20px/1.3 var(--mono); color: var(--accent); }
+.tl--poster { padding: 0; gap: 0; }
+.tl--poster .tl__poster { display: block; width: 100%; height: auto; background: #fff; }
+.tl--poster .tl__foot { padding: 12px 24px 16px; }
 .tl__foot { display: flex; justify-content: space-between; gap: 24px; padding-top: 16px; border-top: 1px solid var(--line); font: 500 12px/1.4 var(--mono); color: var(--subtle); }
 /* A redraw's words: the notebook's title as a line over the headline written for it, and a takeaway under it. */
 .tl__kicker { margin: 12px 0 0; font: 600 15px/1.3 var(--mono); color: var(--muted); }
@@ -679,6 +702,14 @@ export function tldrCard(t: TldrData, o: { now?: Date; spec?: TldrSpec } = {}): 
   const size = TLDR_SIZES[spec?.size ?? 'standard'];
   // Composed as a view (ADR-0096): its parts are drawn as the stacked card draws them, and placed where the view says.
   const composed = spec?.view?.length ? spec.view : undefined;
+  // An answer poster leads: it already says the point, the numbers and where they're from, so it is the card, edge to edge.
+  const poster = !composed ? t.photos?.find((x) => x.poster) : undefined;
+  if (poster && t.photos?.[0] === poster) {
+    return html`<article class="tl tl--poster" aria-label="${t.title}, in short">
+  <img class="tl__poster" src="${poster.src}" alt="${poster.name}">
+  <footer class="tl__foot"><span>${creditLine(poster)} from the written answer, ${date}</span></footer>
+</article>`;
+  }
   const layout = composed ? 'stack' : tldrLayoutFor(t, spec);
   const parts = spec?.parts ?? ['lead', 'photos', 'stats', 'bars', 'points'];
   // A fixed box holds less when more is stacked in it: the hero's big number, a cover's picture, and each line written for it, cost a bar or two.

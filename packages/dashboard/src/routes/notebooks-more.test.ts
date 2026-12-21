@@ -946,7 +946,7 @@ describe("redrawing a notebook's TL;DR picture", () => {
     // The share menu links it; the page starts on the standard picture with one-press starters.
     expect((await get(`/notebooks/${nb.id}`)).text).toContain(`<a href="/notebooks/${nb.id}/tldr" title="Say how you want the picture drawn: for LinkedIn, more editorial, more creative" aria-label="Redraw the TL;DR picture">Redraw…</a>`);
     const page = (await get(`/notebooks/${nb.id}/tldr`)).text;
-    expect(page).toContain(`<img src="/notebooks/${nb.id}/tldr.png?v=standard"`);
+    expect(page).toMatch(new RegExp(`<img src="/notebooks/${nb.id}/tldr\\.png\\?v=[^"]+\\.standard"`));
     expect(page).toContain('The standard picture: as tall as it needs, plain, everything in one column.');
     expect(page).toContain('<button type="submit" name="ask" value="Make it suitable for sharing on LinkedIn" class="nbd-chip nbd-chip--add"');
     expect(page).not.toContain('Back to the standard picture');
