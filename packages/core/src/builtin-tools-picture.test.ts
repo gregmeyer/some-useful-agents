@@ -16,10 +16,14 @@ vi.mock('./web-fetch/browser.js', async (orig) => ({
     return { available: true, data: opts.keep === false ? Buffer.alloc(0) : Buffer.from('png'), ...(opts.view ? { view: Buffer.from('jpeg') } : {}) };
   }),
   // A page's screenshot, with where the phrases asked for sit on it.
-  screenshotWithBrowser: vi.fn(async (_url: string, opts: { find?: string[] }) => ({
-    available: true, png: Buffer.from('shot'), title: 'Rooms', finalUrl: 'https://rooms.example/', status: 200, width: 1280, height: 900, views: [],
-    ...(opts.find ? { found: [{ text: opts.find[0], x: 64, y: 546, width: 325, height: 20 }] } : {}),
-  })),
+  screenshotWithBrowser: vi.fn(async (url: string, opts: { find?: string[]; phone?: boolean; outline?: boolean }) => (url.includes('/login')
+    ? { available: false, wall: 'login', reason: 'The page is behind a sign-in, so what a visitor sees can\'t be read. Give the public page instead.' }
+    : {
+      available: true, png: Buffer.from('shot'), title: 'Rooms', finalUrl: 'https://rooms.example/', status: 200, width: 1280, height: 900, views: [], notes: opts.outline ? ['Declined a cookie banner (nothing accepted).'] : [],
+      ...(opts.find ? { found: [{ text: opts.find[0], x: 64, y: 546, width: 325, height: 20 }] } : {}),
+      ...(opts.phone ? { phone: { png: Buffer.from('phone'), view: Buffer.from('pv'), visible: 'Rooms\nGive your agents room', width: 390, height: 844 } } : {}),
+      ...(opts.outline ? { outline: [{ kind: 'heading', level: 1, text: 'Give your agents room', y: 288 }, { kind: 'action', text: 'Request beta access', y: 666, href: '/beta' }], text: 'Give your agents room. Request beta access.' } : {}),
+    })),
 }));
 const { getBuiltinTool } = await import('./builtin-tools.js');
 
@@ -69,6 +73,20 @@ describe('picture-from-svg notes and look', () => {
       expect(out.notes).toEqual([expect.stringMatching(/1 piece of text sits straight on a picture \("On the picture"\)/)]);
       const bad = await getBuiltinTool('picture-from-svg')!.execute({ svg: '<svg viewBox="0 0 10 10"><image href="run:other-9.png"/></svg>' }, { runFiles: { runId: 'r1', nodeId: 'draw', dir } });
       expect(bad).toMatchObject({ isError: true, error: 'This run has no picture named other-9.png.' });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('a page read whole: the phone first screen kept too, its outline and words, what got in the way; a sign-in stops it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sua-shot-'));
+    try {
+      const tool = getBuiltinTool('web-screenshot')!;
+      const out = await tool.execute({ url: 'https://rooms.example/', phone: true, outline: true }, { runFiles: { runId: 'r1', nodeId: 'look', dir } });
+      expect(out).toMatchObject({ file: 'look-1.png', phone_file: 'look-2.png', phone_visible: 'Rooms\nGive your agents room', text: 'Give your agents room. Request beta access.', notes: ['Declined a cookie banner (nothing accepted).'] });
+      expect(out.outline).toEqual([{ kind: 'heading', level: 1, text: 'Give your agents room', y: 288 }, { kind: 'action', text: 'Request beta access', y: 666, href: '/beta' }]);
+      expect(String(out.result)).toContain('Outline: H1 "Give your agents room" @288; [Request beta access] @666.');
+      expect(out.images).toHaveLength(1);
+      const wall = await tool.execute({ url: 'https://rooms.example/login' }, { runFiles: { runId: 'r1', nodeId: 'look', dir } });
+      expect(wall).toMatchObject({ isError: true, wall: 'login', error: expect.stringContaining('behind a sign-in') });
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
