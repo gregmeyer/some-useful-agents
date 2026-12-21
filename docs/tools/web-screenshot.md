@@ -10,6 +10,8 @@ Take a **picture of a web page** as a browser shows it, and keep it with the run
 | `full_page` | boolean | no | The whole page (`true`, cut at 8000px tall) or just the first screen (`false`, the default) |
 | `width` | number | no | Browser width in px, 320–1920 (default 1280) |
 | `find` | array | no | Up to 8 phrases to locate on the picture, in the page's own words |
+| `phone` | boolean | no | Also the first screen on a phone (390 wide), as a second picture |
+| `outline` | boolean | no | Also the page's outline and all its words. The page is scrolled through first. |
 | `timeout` | number | no | Timeout in seconds (default 30) |
 
 ## Outputs
@@ -23,14 +25,28 @@ Take a **picture of a web page** as a browser shows it, and keep it with the run
 | `width`, `height` | number | Picture size, px |
 | `status` | number | HTTP status of the page |
 | `found` | array | Each phrase from `find` that shows on the picture: `{text, x, y, width, height}` in the picture's pixels |
-| `visible` | string | The words that show on the picture, in page order, one piece per line (text further down the page is left out) |
+| `visible` | string | The words on the first screen, in page order, one piece per line |
+| `phone_file`, `phone_visible` | string | With `phone`: the phone picture's name with the run, and the words on its first screen |
+| `outline` | array | With `outline`: headings `{kind: heading, level, text, y}` and calls to action `{kind: action, text, y, href}`, top to bottom (at most 80) |
+| `text` | string | With `outline`: all the page's words as a visitor reads them (up to 60,000 characters), what a quote from the page is checked against |
+| `notes` | array | What got in the way and what was done ("Declined a cookie banner (nothing accepted).") |
+| `wall` | string | `login`, `bot-check` or `refused`, when a wall stopped it (with `error`) |
 | `error` | string | Plain-English failure reason, or null on success |
 
 `result` says what was taken and where it's kept: `Took a screenshot of https://… ("Title"): 1280×900px, kept with the run as research-1.png (/runs/<id>/files/research-1.png).`
 
+## Reading a page as a visitor does
+
+- **Loading:** it waits for the page to load, then briefly for it to go quiet, then a moment to settle. A page that keeps polling still gets read instead of timing out.
+- **Browser:** it presents itself as an ordinary browser, so the site serves what its visitors see.
+- **Scrolling:** with `outline` (or `full_page`), it scrolls through the page first, so sections that load or fade in as you scroll are in the picture and the outline. A model is shown the top 4,200px; the outline covers the rest, and a note says so.
+- **Cookie banners:** declined when the banner offers that (reject, necessary only, close), and **never accepted**. A banner that can only be accepted is left in place, as a visitor sees it, and noted.
+- **Walls:** a sign-in (a password box on the first screen, or a sign-in address), a bot check, or a page that refuses the visit (401, 403, 429) stops it, with the reason in `error` and the kind in `wall`. It never tries to get past one.
+- **Phone:** with `phone`, the first screen is also taken as a phone shows it: 390 wide, with a phone's browser. The fold, the headline's wrap and the button can all differ from the desktop's.
+
 ## Finding phrases on the picture
 
-`find` lists phrases to locate, in the page's own words ("Manage multiple agents working in parallel"). Each one found comes back in `found` with the box it fills on the picture, so a drawing can ring or point at it exactly. The match ignores case and spacing and must be within one piece of the page's text. A phrase split across links or elements, or one below the picture (further down than the first screen), isn't returned, and nothing should be drawn for it. `result` lists what was found and how to use the picture in a drawing: `<image href="run:research-1.png" …/>` (see [picture-from-svg](picture-from-svg.md#pictures-from-the-same-run)).
+`find` lists phrases to locate, in the page's own words ("Manage multiple agents working in parallel"). Each one found comes back in `found` with the box it fills on the picture, so a drawing can ring or point at it exactly. The match ignores case and spacing. A phrase split across styled parts (a headline with one word in another colour) is found in the smallest element that holds it. A phrase below the picture isn't returned, and nothing should be drawn for it. `result` lists what was found and how to use the picture in a drawing: `<image href="run:research-1.png" …/>` (see [picture-from-svg](picture-from-svg.md#pictures-from-the-same-run)).
 
 ## Where it's kept
 

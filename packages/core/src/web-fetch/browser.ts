@@ -60,25 +60,51 @@ export async function renderWithBrowser(
 }
 
 export type BrowserShot =
-  | { available: true; png: Buffer; title: string; finalUrl: string; status: number; width: number; height: number; views: Buffer[]; found?: PhraseBox[]; visible?: string }
-  | { available: false; reason: string };
+  | {
+    available: true; png: Buffer; title: string; finalUrl: string; status: number; width: number; height: number; views: Buffer[]; found?: PhraseBox[]; visible?: string;
+    /** The first screen on a phone (390 wide), when asked: its picture, what a model sees of it, and the words on it. */
+    phone?: { png: Buffer; view: Buffer; visible: string; width: number; height: number };
+    /** The page's outline, when asked: its headings and its calls to action, top to bottom. */
+    outline?: OutlineItem[];
+    /** All the page's words, when asked (the outline's): what a quote from it is checked against. */
+    text?: string;
+    /** What got in the way and what was done about it ("Declined a cookie banner."). */
+    notes: string[];
+  }
+  | { available: false; reason: string; /** It stopped at a wall: a login, a bot check, a page that refused. */ wall?: 'login' | 'bot-check' | 'refused' };
+
+/** One line of a page's outline: a heading (its level) or a call to action (its link), where it sits from the top. */
+export type OutlineItem = { kind: 'heading'; level: 1 | 2 | 3; text: string; y: number } | { kind: 'action'; text: string; y: number; href?: string };
 
 /** The tallest full-page shot kept (px); a longer page is cut at this height. */
 export const SHOT_MAX_HEIGHT = 8000;
 /** What a model is shown of a page: JPEG views from the top, each this tall at most, this many at most. */
 export const SHOT_VIEW_HEIGHT = 1400;
 export const SHOT_MAX_VIEWS = 3;
+/** The most of a page's words kept as its text. */
+export const SHOT_TEXT_CHARS = 60_000;
+
+/** A browser as people use one, so a site serves what its visitors see (a bot's user agent can get another page, or none). */
+const DESKTOP_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+const PHONE = { width: 390, height: 844 };
 
 /**
  * A picture of a page as a browser shows it: the window (`fullPage` false)
  * or the whole page, cut at SHOT_MAX_HEIGHT. Every request the page makes is
  * checked (assertSafeUrl), not only the first, so a redirect or a script
- * can't reach a private address. Never throws; a missing browser says how to
+ * can't reach a private address. It waits for the page to load and settle
+ * (not for the network to go quiet, which a page that keeps polling never
+ * does); a cookie banner is declined when it offers that (never accepted),
+ * else noted; a login or bot check stops it, saying so (never got past).
+ * With `outline`, the page is scrolled through first (so what loads as you
+ * scroll is there) and its outline and words come back; with `phone`, its
+ * first screen on a phone too. Never throws; a missing browser says how to
  * install it.
  */
 export async function screenshotWithBrowser(
   url: string,
-  opts: { timeoutSec?: number; fullPage?: boolean; width?: number; find?: readonly string[] } = {},
+  opts: { timeoutSec?: number; fullPage?: boolean; width?: number; find?: readonly string[]; outline?: boolean; phone?: boolean } = {},
 ): Promise<BrowserShot> {
   try {
     await assertSafeUrl(url);
@@ -97,20 +123,29 @@ export async function screenshotWithBrowser(
   const width = Math.min(1920, Math.max(320, Math.round(opts.width ?? 1280)));
   const timeoutMs = (opts.timeoutSec ?? DEFAULT_TIMEOUT_SEC) * 1000;
   let browser: import('playwright').Browser | undefined;
+  const guard = async (page: import('playwright').Page) => page.route('**/*', async (route) => {
+    const u = route.request().url();
+    if (/^(data|blob):/i.test(u)) return route.continue();
+    try { await assertSafeUrl(u); } catch { return route.abort('blockedbyclient'); }
+    return route.continue();
+  });
   try {
     browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage({ viewport: { width, height: 900 }, userAgent: 'Mozilla/5.0 (compatible; sua-web-screenshot)' });
-    await page.route('**/*', async (route) => {
-      const u = route.request().url();
-      if (/^(data|blob):/i.test(u)) return route.continue();
-      try { await assertSafeUrl(u); } catch { return route.abort('blockedbyclient'); }
-      return route.continue();
-    });
-    const response = await page.goto(url, { waitUntil: 'networkidle', timeout: timeoutMs });
+    const page = await browser.newPage({ viewport: { width, height: 900 }, userAgent: DESKTOP_UA });
+    await guard(page);
+    const response = await openPage(page, url, timeoutMs);
+    const notes: string[] = [];
+    const wall = await wallOf(page, response?.status() ?? 200);
+    if (wall) return { available: false, reason: wall.reason, wall: wall.kind };
+    const banner = await handleBanner(page);
+    if (banner) notes.push(banner);
     const title = await page.title();
     const full = opts.fullPage === true;
+    // What loads as you scroll (lazy pictures, sections that fade in) is there before the picture and the outline.
+    if (full || opts.outline) await scrollThrough(page);
     const pageHeight = full ? Number(await page.evaluate('document.documentElement.scrollHeight')) : 900;
     const height = Math.min(SHOT_MAX_HEIGHT, Math.max(1, pageHeight));
+    if (full && pageHeight > SHOT_MAX_HEIGHT) notes.push(`The page is ${String(pageHeight)}px tall; the picture stops at ${String(SHOT_MAX_HEIGHT)}px.`);
     const png = await page.screenshot(full ? { clip: { x: 0, y: 0, width, height }, fullPage: true } : {});
     // For a model to look at: the page from the top in views it can read (a tall
     // picture would be shrunk until its text is too small), as smaller JPEGs.
@@ -118,14 +153,129 @@ export async function screenshotWithBrowser(
     for (let y = 0; y < height && views.length < SHOT_MAX_VIEWS; y += SHOT_VIEW_HEIGHT) {
       views.push(await page.screenshot({ type: 'jpeg', quality: 70, fullPage: full, clip: { x: 0, y, width, height: Math.min(SHOT_VIEW_HEIGHT, height - y) } }));
     }
+    if (full && height > SHOT_MAX_VIEWS * SHOT_VIEW_HEIGHT) notes.push(`A model sees the top ${String(SHOT_MAX_VIEWS * SHOT_VIEW_HEIGHT)}px of the picture; the outline covers the rest.`);
     const found = opts.find?.length ? await phraseBoxes(page, opts.find, height) : undefined;
-    const visible = await visibleText(page, height);
-    return { available: true, png, title, finalUrl: page.url(), status: response?.status() ?? 200, width, height, views, visible, ...(found ? { found } : {}) };
+    const visible = await visibleText(page, 900);
+    const outline = opts.outline ? await outlineOf(page) : undefined;
+    const text = opts.outline ? await pageText(page) : undefined;
+    // The first screen on a phone: its fold, its headline's wrap and its button aren't the desktop's.
+    let phone: Extract<BrowserShot, { available: true }>['phone'];
+    if (opts.phone) {
+      const ctx = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_UA });
+      const p2 = await ctx.newPage();
+      await guard(p2);
+      try {
+        await openPage(p2, url, timeoutMs);
+        await handleBanner(p2);
+        phone = { png: await p2.screenshot(), view: await p2.screenshot({ type: 'jpeg', quality: 70 }), visible: await visibleText(p2, PHONE.height), ...PHONE };
+      } catch (err) {
+        notes.push(`The phone picture didn't load: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`);
+      } finally { await ctx.close().catch(() => undefined); }
+    }
+    return { available: true, png, title, finalUrl: page.url(), status: response?.status() ?? 200, width, height, views, visible, notes, ...(found ? { found } : {}), ...(outline ? { outline } : {}), ...(text !== undefined ? { text } : {}), ...(phone ? { phone } : {}) };
   } catch (err) {
     return { available: false, reason: err instanceof Error ? err.message : String(err) };
   } finally {
     try { await browser?.close(); } catch { /* best-effort */ }
   }
+}
+
+/** Open a page: loaded, then a little quiet if it comes (a page that keeps polling never goes quiet), then a moment to settle. */
+async function openPage(page: import('playwright').Page, url: string, timeoutMs: number): Promise<import('playwright').Response | null> {
+  const response = await page.goto(url, { waitUntil: 'load', timeout: timeoutMs });
+  await page.waitForLoadState('networkidle', { timeout: Math.min(6000, timeoutMs) }).catch(() => undefined);
+  await page.waitForTimeout(600);
+  return response;
+}
+
+/** Scroll down a screen at a time (at most 20) and back, so what loads as you scroll has loaded. */
+async function scrollThrough(page: import('playwright').Page): Promise<void> {
+  try {
+    await page.evaluate(`(async () => {
+      const step = Math.max(400, innerHeight - 100);
+      for (let i = 0; i < 20 && scrollY + innerHeight < document.documentElement.scrollHeight; i++) { scrollBy(0, step); await new Promise((r) => setTimeout(r, 250)); }
+      scrollTo(0, 0);
+      await new Promise((r) => setTimeout(r, 400));
+    })()`);
+  } catch { /* the picture is as it is */ }
+}
+
+/**
+ * A wall in front of the page: a login (a password box on the first
+ * screen, or sent to a sign-in address), a bot check, or a page that
+ * refused (401, 403, 429). Detected only: never got past.
+ */
+async function wallOf(page: import('playwright').Page, status: number): Promise<{ kind: 'login' | 'bot-check' | 'refused'; reason: string } | undefined> {
+  if (status === 401 || status === 403 || status === 429) return { kind: 'refused', reason: `The page refused the visit (HTTP ${String(status)}), so there's nothing of it to read.` };
+  try {
+    const seen = await page.evaluate(`(() => {
+      const pw = [...document.querySelectorAll('input[type=password]')].some((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.top < innerHeight; });
+      const words = (document.body?.innerText || '').slice(0, 3000).toLowerCase();
+      return { pw, words, url: location.href };
+    })()`) as { pw: boolean; words: string; url: string };
+    if (/verify you are (a )?human|are you a robot|captcha|checking your browser|unusual traffic/.test(seen.words)) return { kind: 'bot-check', reason: 'The page shows a bot check instead of itself, so it can\'t be read (sua doesn\'t get past those).' };
+    if (seen.pw || /\/(login|log-in|signin|sign-in|auth)(\/|\?|$)/i.test(new URL(seen.url).pathname + new URL(seen.url).search)) return { kind: 'login', reason: 'The page is behind a sign-in, so what a visitor sees can\'t be read. Give the public page instead.' };
+  } catch { /* nothing to say */ }
+  return undefined;
+}
+
+/**
+ * A cookie or consent banner: declined when it has a way to decline (reject,
+ * necessary only, close), never accepted. One that can only be accepted is
+ * left, and said, since it covers part of what a visitor sees first.
+ */
+async function handleBanner(page: import('playwright').Page): Promise<string | undefined> {
+  try {
+    const out = await page.evaluate(`(() => {
+      const boxes = [...document.querySelectorAll('body *')].filter((e) => {
+        const cs = getComputedStyle(e);
+        if (cs.position !== 'fixed' && cs.position !== 'sticky') return false;
+        const t = (e.innerText || '').toLowerCase();
+        return /cookie|consent|gdpr|privacy choices/.test(t) && t.length < 3000;
+      });
+      if (!boxes.length) return '';
+      const no = /^(reject( all)?|decline( all)?|deny|only (the )?(necessary|essential)( cookies)?|(use )?necessary (cookies )?only|essential only|refuse|close|dismiss|no,? thanks)$/i;
+      for (const b of boxes) {
+        const btn = [...b.querySelectorAll('button, a, [role=button]')].find((x) => no.test((x.innerText || x.getAttribute('aria-label') || '').trim()));
+        if (btn) { btn.click(); return 'declined'; }
+      }
+      return 'covered';
+    })()`) as string;
+    if (out === 'declined') { await page.waitForTimeout(400); return 'Declined a cookie banner (nothing accepted).'; }
+    if (out === 'covered') return 'A cookie banner that can only be accepted covers part of the page; it was left as a visitor sees it.';
+  } catch { /* nothing to say */ }
+  return undefined;
+}
+
+/** The page's headings (h1–h3) and calls to action (buttons and button-like links, short words), top to bottom, at most 80. */
+async function outlineOf(page: import('playwright').Page): Promise<OutlineItem[]> {
+  try {
+    return await page.evaluate(`(() => {
+      const out = [];
+      const shown = (e) => { const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return b.width > 0 && b.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+      const words = (e) => (e.innerText || e.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+      for (const h of document.querySelectorAll('h1, h2, h3')) {
+        if (!shown(h) || !words(h)) continue;
+        out.push({ kind: 'heading', level: Number(h.tagName[1]), text: words(h).slice(0, 200), y: Math.round(h.getBoundingClientRect().top + scrollY) });
+      }
+      const seen = new Set();
+      for (const a of document.querySelectorAll('button, [role=button], a[class*=btn], a[class*=button], a[class*=cta], a[class*=Button]')) {
+        const t = words(a);
+        if (!shown(a) || !t || t.length > 40 || seen.has(t.toLowerCase())) continue;
+        seen.add(t.toLowerCase());
+        out.push({ kind: 'action', text: t, y: Math.round(a.getBoundingClientRect().top + scrollY), ...(a.getAttribute('href') ? { href: a.getAttribute('href').slice(0, 200) } : {}) });
+      }
+      return out.sort((x, y) => x.y - y.y).slice(0, 80);
+    })()`) as OutlineItem[];
+  } catch { return []; }
+}
+
+/** All the page's words, as a visitor reads them (spacing kept short), up to SHOT_TEXT_CHARS. */
+async function pageText(page: import('playwright').Page): Promise<string> {
+  try {
+    const t = await page.evaluate('document.body ? document.body.innerText : ""') as string;
+    return t.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, SHOT_TEXT_CHARS);
+  } catch { return ''; }
 }
 
 /** Phrases looked for on a screenshot, at most, and how long one may be. */
@@ -172,6 +322,17 @@ async function phraseBoxes(page: import('playwright').Page, find: readonly strin
         out.push({ text: shown[i], x: Math.round(b.left + scrollX), y: Math.round(b.top + scrollY), width: Math.round(b.width), height: Math.round(b.height) });
         break;
       }
+      // Not within one piece of text (a headline with a styled word in it): the smallest element whose words hold it.
+      if (out.length && out[out.length - 1].text === shown[i]) return;
+      let best = null;
+      for (const e of document.querySelectorAll('h1, h2, h3, h4, p, li, a, button, span, div')) {
+        const t = (e.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        if (!t.includes(p) || (best && t.length >= best.len)) continue;
+        const b = e.getBoundingClientRect();
+        if (!b.width || !b.height) continue;
+        best = { len: t.length, b };
+      }
+      if (best) out.push({ text: shown[i], x: Math.round(best.b.left + scrollX), y: Math.round(best.b.top + scrollY), width: Math.round(best.b.width), height: Math.round(best.b.height) });
     });
     return out;
   })()`;
