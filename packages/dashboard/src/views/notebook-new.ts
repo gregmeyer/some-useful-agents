@@ -9,7 +9,7 @@ import { html, render, unsafeHtml, type SafeHtml } from './html.js';
 import { layout } from './layout.js';
 import { working } from './working.js';
 import { formatAge } from './components.js';
-import { isMeetingNotebook, type NotebookField, type NotebookMeeting, type NotebookStep, type NotebookTemplate } from '@some-useful-agents/core';
+import { isMeetingNotebook, type NotebookField, type NotebookMeeting, type NotebookStep, type NotebookTemplate, type NotebookPart } from '@some-useful-agents/core';
 import type { NotebookDraft, DraftState } from '../lib/notebook-draft.js';
 import { suaStepAgentName } from '../lib/notebook-step-agents.js';
 
@@ -260,6 +260,8 @@ export interface SetupValues {
   pipeline: readonly string[]; cadence: string;
   /** The meeting it prepares for (shown for a meeting notebook). */
   meeting?: NotebookMeeting;
+  /** The question's parts (ADR-0106), each researched on its own. */
+  parts?: readonly NotebookPart[];
 }
 
 /** When, your goal and what you know, for a meeting notebook: the date and time apart, so either can be left out. */
@@ -303,6 +305,7 @@ export function notebookSetupEditor(v: SetupValues, agents: ReadonlyArray<{ id: 
             <textarea name="statement" rows="2" class="form-field" data-nbd-autosize>${v.statement}</textarea></label>
           <div class="nbd-field"><span class="nbd-field__label">Limits</span>${chips('params', v.params, 'Limit')}</div>
           <div class="nbd-field"><span class="nbd-field__label">Done when</span>${rows('criteria', v.criteria, 'Done when', v.met)}</div>
+          ${v.parts?.length ? html`<div class="nbd-field"><span class="nbd-field__label">In parts</span>${rows('part', v.parts.map((p) => p.question), 'A part of the question')}<span class="nbd-field__hint">sua looks into each part on its own, then answers across them. ${v.parts.filter((p) => p.where).map((p) => `${p.question.replace(/\?$/, '')}: ${p.where}`).join(' · ')}</span></div>` : html``}
           ${isMeetingNotebook({ steps: v.steps as NotebookStep[] | undefined, meeting: v.meeting }) ? meetingRow(v.meeting) : html``}
           ${v.steps?.length ? stepRows(v.steps, agents, editing) : html``}
         </div>

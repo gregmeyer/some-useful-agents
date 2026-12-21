@@ -51,6 +51,8 @@ export interface NewNotebookSetup {
   briefOn?: unknown;
   /** sua decides its page even when it is a briefing on someone (a template's notebook: its own page, or the one its kind gets). */
   decidePage?: boolean;
+  /** The question's parts (ADR-0106). */
+  parts?: unknown;
   /** Pages cited in the conversation it came from: kept as evidence not checked yet, before any step runs (lib/notebook-carry.ts). */
   carried?: readonly CarriedSource[];
 }
@@ -67,6 +69,7 @@ export function createNotebookFrom(ctx: Ctx, input: NewNotebookSetup): Notebook 
     ...(input.asked ? { asked: input.asked } : {}),
     ...(input.given ? { given: input.given } : {}),
     ...(input.briefOn ? { briefOn: input.briefOn } : {}),
+    ...(input.parts ? { parts: input.parts } : {}),
   });
   // Pages the conversation it came from cited: sources not checked yet, which its check step traces like any other.
   for (const c of input.carried ?? []) {
@@ -132,6 +135,7 @@ export function rerunSetup(nb: Notebook): NewNotebookSetup {
     ...(nb.asked ? { asked: nb.asked } : {}),
     ...(nb.given?.length ? { given: nb.given } : {}),
     ...(nb.briefOn ? { briefOn: nb.briefOn } : {}),
+    ...(nb.parts?.length ? { parts: nb.parts } : {}),
   };
 }
 

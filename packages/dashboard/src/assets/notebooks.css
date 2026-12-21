@@ -1430,3 +1430,9 @@ body.has-sua-panel .nb-toast { display: none; }
 
 /* The sua drawer is open beside an answer: it is the conversation, so the side ask card steps aside (the inbox cleanup). */
 body.has-sua-panel [data-nb-askcard] { display: none; }
+
+/* A question in parts (ADR-0106): its sub-questions above its steps, numbered as asked. */
+.nb-parts { display: grid; gap: var(--space-1); margin-bottom: var(--space-3); }
+.nb-parts__label { font: 600 var(--font-size-xs) var(--font-mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-text-muted); }
+.nb-parts__list { margin: 0; padding-left: 1.25em; display: grid; gap: var(--space-1); font-size: var(--font-size-sm); }
+.nb-parts__where { color: var(--color-text-muted); }

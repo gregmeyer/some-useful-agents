@@ -104,6 +104,12 @@ nodes:
           each side, two at least}. Disagreement isn't a gap to smooth
           over: name it here, and let the answer say which side it takes
           and why.
+        - When the notebook has "parts" (a question in parts), cover
+          each: the first sections are one "text" section per part, in
+          order, titled with its question, saying what the sources show
+          for it (or that they show nothing yet), citing them; then the
+          answer concludes across the parts. A part nothing above speaks
+          to says so; don't fill it from elsewhere.
         - "against": when the answer recommends or concludes something,
           the strongest case against it, in one sentence, {"text": "…",
           "from": the ids it rests on, one at least}; a source that says

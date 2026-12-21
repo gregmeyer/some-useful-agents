@@ -670,6 +670,7 @@ function hero(nb: Notebook, stages: PipelineStage[], running?: { step: number; o
         <details class="nb-details" data-nb-details${stuck ? html` open data-nb-details-needs` : html``}>
           <summary class="nb-details__summary">Steps and details</summary>
           <div class="nb-details__body">
+            ${nb.parts?.length ? html`<div class="nb-parts"><span class="nb-parts__label">In parts</span><ol class="nb-parts__list">${nb.parts.map((p) => html`<li>${p.question}${p.where ? html` <span class="nb-parts__where">${p.where}</span>` : html``}</li>`) as unknown as SafeHtml[]}</ol></div>` : html``}
             ${steps}
             ${givenAdds(nb, reading)}
             ${widgets || !nb.params.length ? html`` : html`<div class="nb-hero__chips">${nb.params.map((p) => html`<span class="nb-chip">${p}</span>`) as unknown as SafeHtml[]}</div>`}
