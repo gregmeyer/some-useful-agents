@@ -40,6 +40,7 @@ Take a **picture of a web page** as a browser shows it, and keep it with the run
 - **Loading:** it waits for the page to load, then briefly for it to go quiet, then a moment to settle. A page that keeps polling still gets read instead of timing out.
 - **Browser:** it presents itself as an ordinary browser, so the site serves what its visitors see.
 - **Scrolling:** with `outline` (or `full_page`), it scrolls through the page first, so sections that load or fade in as you scroll are in the picture and the outline. A model is shown the top 4,200px; the outline covers the rest, and a note says so.
+- **Folded sections:** with `outline`, folded sections (an FAQ's answers: `<details>`, and buttons marked collapsed that say which part they open) are opened first, so their words are in `text`. At most 30 are opened. Links and forms are never touched.
 - **Cookie banners:** declined when the banner offers that (reject, necessary only, close), and **never accepted**. A banner that can only be accepted is left in place, as a visitor sees it, and noted.
 - **Walls:** a sign-in (a password box on the first screen, or a sign-in address), a bot check, or a page that refuses the visit (401, 403, 429) stops it, with the reason in `error` and the kind in `wall`. It never tries to get past one.
 - **Phone:** with `phone`, the first screen is also taken as a phone shows it: 390 wide, with a phone's browser. The fold, the headline's wrap and the button can all differ from the desktop's.
