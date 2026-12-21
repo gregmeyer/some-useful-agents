@@ -259,6 +259,10 @@ describe('a question asked in sua\'s bar starts the answer', () => {
       expect(nb.given!.map((g) => g.label)).toEqual(['the page you named, rooms.example', 'what was said in the conversation it came from']);
       expect(nb.given![0].text).toMatch(/^https:\/\/rooms\.example\/\nRooms\n\nGive your coding agents/);
       expect(notebookBrief(nb)).toContain("It's about what's at https://rooms.example/ (read above, in its own words): pages about something else with the same name don't count");
+      // The page is one of its sources, its first sentence quoted so the check step can find it.
+      const own = NotebookStore.fromHandle(S.runStore.databaseHandle()).entries(id, 100).find((e) => e.fingerprint === 'https://rooms.example/')!;
+      expect(own).toMatchObject({ kind: 'evidence', by: 'you', title: 'Rooms' });
+      expect(own.body).toMatch(/^"Give your coding agents room to build\." The page the question named/);
     } finally { ctx.notebookDrafterRun = was.drafter; ctx.notebookGivenReaderRun = was.reader; S.namedPage = undefined; }
   });
 

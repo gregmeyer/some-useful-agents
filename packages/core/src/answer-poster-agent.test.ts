@@ -29,7 +29,7 @@ function shellNode(id: string, env: Record<string, string>): Promise<Record<stri
 }
 
 const ANSWER = JSON.stringify({
-  text: 'Lead with attention: AI’s share of committed code rose from 42% to 65% in a year (Sonar, 1,026 developers).',
+  text: 'Lead with "Your coding agents are working. See which one needs you." AI’s share of committed code rose from 42% to 65% in a year (Sonar, 1,026 developers).',
   findings: [{ text: 'Jellyfish shows 84% of users peak at one or two concurrent agents, 11.4% at three and 4.7% at four or more.' }],
 });
 const PAGE = 'Give your coding agents room to build. Manage multiple agents working in parallel. Give them direction, answer questions.';
@@ -82,6 +82,8 @@ describe.skipIf(!hasPython)('answer-poster check', () => {
     const few = await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ blocks: [{ title: 'Why now', kind: 'number', items: [{ label: 'now', value: '65%' }], caption: '', source: 'Sonar' }] }) }));
     expect(few).toMatchObject({ ok: false, reason: expect.stringContaining('Fewer than two') });
     expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: pick({}) }), PAGE_URL: '' })).toMatchObject({ ok: false, reason: expect.stringContaining('named no page') });
+    // A lead in other words than the answer's misleads: no poster.
+    expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ lead: 'Agents everywhere, all the time.' }) }))).toMatchObject({ ok: false, reason: expect.stringContaining("Its lead isn't the answer's own words") });
   });
 });
 

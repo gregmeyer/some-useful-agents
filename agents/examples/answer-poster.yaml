@@ -110,7 +110,11 @@ nodes:
       Otherwise:
       - "lead_label": what the lead is, 1-3 words ("Recommended lead",
         "The answer", "Our pick", "First step").
-      - "lead": the answer's point in at most 14 words, in its words.
+      - "lead": the answer's point in at most 14 words, copied word for
+        word from the answer: its recommended line when it gives one (a
+        quoted lead, a rewrite), else a phrase from its first sentence.
+        Never reworded: a poster that says something else than the
+        answer misleads.
       - "dropped": only when the answer replaces an earlier idea:
         {"text": that idea, at most 10 words, "why": at most 8 words}.
         Never something the page says.
@@ -154,6 +158,22 @@ nodes:
           return out
 
       answer = os.environ.get("ANSWER", "")
+
+      def strings(v):
+          # Every piece of text in the answer's JSON, so "the answer's words" means its words, not its escaping.
+          if isinstance(v, str):
+              yield v
+          elif isinstance(v, dict):
+              for x in v.values():
+                  yield from strings(x)
+          elif isinstance(v, list):
+              for x in v:
+                  yield from strings(x)
+      try:
+          said = flat(" ".join(strings(json.loads(answer))))
+      except ValueError:
+          said = flat(answer)
+      said = said.replace("“", '"').replace("”", '"').replace("’", "'").replace("**", "")
       # What shows on the first screen: a mark can only be on these words (one piece per line).
       try:
           look = json.loads(os.environ.get("UPSTREAM_LOOK_OUTPUTS") or "{}")
@@ -168,8 +188,11 @@ nodes:
       if pick.get("skip"):
           emit({"ok": False, "reason": str(pick["skip"])[:200], "phrases": "", "poster": ""})
           raise SystemExit(0)
-      if not str(pick.get("lead", "")).strip():
+      lead = flat(pick.get("lead", "")).replace("“", '"').replace("”", '"').replace("’", "'").strip(' "')
+      if not lead:
           problems.append("It has no point to lead with.")
+      elif lead.rstrip(".") not in said:
+          problems.append("Its lead isn't the answer's own words: \"" + str(pick.get("lead"))[:80] + "\".")
       if not os.environ.get("PAGE_URL", "").strip():
           problems.append("The question named no page to show.")
       elif not shown:

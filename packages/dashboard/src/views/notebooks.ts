@@ -9,7 +9,7 @@ import { showsTldrCard } from './notebook-tldr.js';
 import type { NotebookMadeBy } from '../lib/notebook-made-by.js';
 import { countParts } from '../lib/notebook-card.js';
 import { shortDay, whatsNewLines, type WhatsNew } from '../lib/notebook-whats-new.js';
-import { answerTracePages, answerNewSources, answerSubjects, notebookTags, openConflicts, isMeetingNotebook, layoutPreset, NOTEBOOK_LAYOUT_PRESETS, nextFireTime, optionLink, optionPassesStep, optionSteps, criterionLink, type NotebookCriterion, notebookProgress, stepProgress, stepFacts, type NotebookStep, notebookViewData, isRange, rankOptions, type NotebookViewHistory, type NotebookViewOption, type CompiledSurface, type Notebook, type NotebookEntry, type NotebookField, type NotebookFieldValue, type NotebookGiven, type NotebookLayout } from '@some-useful-agents/core';
+import { answerTracePages, answerNewSources, answerSubjects, notebookTags, openConflicts, isMeetingNotebook, layoutPreset, NOTEBOOK_LAYOUT_PRESETS, nextFireTime, optionLink, optionPassesStep, optionSteps, criterionLink, type NotebookCriterion, notebookProgress, stepProgress, stepFacts, type NotebookStep, notebookViewData, isRange, rankOptions, type NotebookViewHistory, type NotebookViewOption, type CompiledSurface, type Notebook, type NotebookEntry, type NotebookField, type NotebookFieldValue, type NotebookGiven, type NotebookLayout, answerCitedIds } from '@some-useful-agents/core';
 import { html, render, unsafeHtml, type SafeHtml } from './html.js';
 import { notebookSetupEditor, renderDraftsStrip } from './notebook-new.js';
 import { attachPick, givenFilePick } from './given-file.js';
@@ -662,7 +662,7 @@ function hero(nb: Notebook, stages: PipelineStage[], running?: { step: number; o
         </div>
         ${String(asked).trim() ? asked : head?.statement === false || (nb.statement && sameWords(nb.statement, nb.title)) ? html`` : nb.statement ? html`<p class="nb-hero__statement">${nb.statement}</p>` : html`<p class="nb-hero__statement nb-hero__statement--empty">Say what this answer is for under Edit.</p>`}
         ${conflictLine(nb, busy.includes(CHECKING_WHO))}
-        <p class="nb-hero__meta">started ${formatAge(nb.createdAt)}${sourcesCount(entries)}${nb.askedIn ? html` · <a href="/inbox/${encodeURIComponent(nb.askedIn)}" title="The conversation you asked it in">From this conversation →</a>` : html``}</p>
+        <p class="nb-hero__meta">started ${formatAge(nb.createdAt)}${sourcesCount(entries, nb)}${nb.askedIn ? html` · <a href="/inbox/${encodeURIComponent(nb.askedIn)}" title="The conversation you asked it in">From this conversation →</a>` : html``}</p>
         ${isRunning && nb.steps?.length ? html`<div class="nb-hero__steps">${stepsCard(nb, { still: true })}</div>` : html``}
         ${liveBar(live ?? { work: [...(running ? [`Running step ${String(running.step)} of ${String(running.of)}`] : []), ...busy] }, nb)}
         ${band}
@@ -1436,8 +1436,13 @@ function askedLine(nb: Pick<Notebook, 'asked' | 'title' | 'statement'>): SafeHtm
 }
 
 /** The header's count of the pages it learned from, and how many of their quotes were found on them (" · 12 sources, 9 checked"). */
-export function sourcesCount(entries: readonly NotebookEntry[]): string {
-  const pages = answerTracePages(entries);
+export function sourcesCount(entries: readonly NotebookEntry[], nb?: Pick<Notebook, 'answer'>): string {
+  // Once it's written, the sources it rests on: the pages its answer cites, not every page it looked at.
+  const cited = nb?.answer ? new Set(answerCitedIds(nb.answer)) : undefined;
+  // An answer's sources may be its options (each a page of its own) as well as its evidence.
+  const pages = cited?.size
+    ? entries.filter((e) => (e.kind === 'evidence' || e.kind === 'option') && e.fingerprint && /^https?:\/\//i.test(e.fingerprint) && cited.has(e.id))
+    : answerTracePages(entries);
   if (!pages.length) return '';
   const found = pages.filter((e) => e.trace?.status === 'found').length;
   return ` · ${String(pages.length)} source${pages.length === 1 ? '' : 's'}${found ? `, ${String(found)} checked` : ''}`;

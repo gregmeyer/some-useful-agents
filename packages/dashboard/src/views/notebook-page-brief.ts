@@ -12,7 +12,7 @@ import { briefTheme, type BriefTheme } from '../lib/brief-theme.js';
 import { meetingWhenWords } from '../lib/notebook-edit.js';
 import { printValue } from '../lib/a2ui-print-values.js';
 import { agentFunctionValue } from '../lib/a2ui-agent-functions.js';
-import { kindLine, looksLikeRubric, notebookGivenLinks, resolveNotebookLayout, runbookPhases, resolvePointer, splitNotebookHeader, isRange, type Notebook, type NotebookEntry, type NotebookField, type ViewComponent, type NotebookViewOption } from '@some-useful-agents/core';
+import { kindLine, looksLikeRubric, notebookGivenLinks, resolveNotebookLayout, runbookPhases, resolvePointer, splitNotebookHeader, isRange, type Notebook, type NotebookEntry, type NotebookField, type ViewComponent, type NotebookViewOption, answerCitedIds } from '@some-useful-agents/core';
 import { formatFieldValue } from '../lib/field-format.js';
 import { html, render, unsafeHtml, type SafeHtml } from './html.js';
 import { notebookLayoutFlags, notebookLayoutValues, notebookWidgetData, emptyPartsGo, drawnNotebookLayout, type NotebookWidgetHistory } from '../lib/notebook-widgets.js';
@@ -546,6 +546,21 @@ function behindThePage(nb: Notebook, entries: readonly NotebookEntry[], d: Data[
     ${active.length ? html`<section class="fullset appendix"><h2>Each one in full<span class="part__note">${String(active.length)}</span></h2>${active.map((o, i) => optionInFull(nb, o, i + 1, entries, history, pic)) as unknown as SafeHtml[]}</section>` : html``}`;
 }
 
+/**
+ * The links a brief's head lists: what you gave it. Once an answer is
+ * written, only the pages it rests on (that it cites) or the page the
+ * question named, never one it looked at and didn't use. Pure.
+ */
+export function briefLinks(nb: Notebook, entries: readonly NotebookEntry[]): string[] {
+  const all = notebookGivenLinks(nb);
+  if (!nb.answer?.text) return all;
+  const key = (u: string) => u.toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[#?].*$/, '').replace(/\/+$/, '');
+  const cited = new Set(answerCitedIds(nb.answer));
+  const used = new Set(entries.filter((e) => cited.has(e.id) && e.fingerprint).map((e) => key(e.fingerprint!)));
+  const named = new Set((nb.given ?? []).filter((g) => g.label.startsWith('the page you named') && g.text).map((g) => key(g.text!.split('\n')[0])));
+  return all.filter((u) => used.has(key(u)) || named.has(key(u)));
+}
+
 export function renderPageBrief(args: { nb: Notebook; entries: readonly NotebookEntry[]; charts?: ReadonlyMap<string, string>; whatsNew?: boolean; history?: NotebookWidgetHistory & Partial<Pick<NotebookOptionHistory, 'sightings'>>; now?: Date; print?: boolean; full?: boolean; pictures?: BriefPicture; aboutPicture?: (src: string) => string | undefined; theme?: BriefTheme; /** Pictures added to the notebook (an agent's artboard). */ added?: readonly BriefAddedPicture[] }): string {
   const { nb } = args;
   // The dashboard's look (its tokens and brand theme), in your mode.
@@ -834,7 +849,7 @@ ${TLDR_CSS}
     line: `${subtitle ?? 'Answer'}${args.full ? ' · extended' : ''} · ${fmtDate(now)}`,
     title: nb.title,
     ...(nb.statement && !(header && header.statement === false) ? { statement: nb.statement } : {}),
-    links: notebookGivenLinks(nb).map((u) => ({ url: u, label: linkWords(u) })),
+    links: briefLinks(nb, args.entries).map((u) => ({ url: u, label: linkWords(u) })),
     ...(nb.meeting?.when || nb.meeting?.goal ? { meeting: { ...(nb.meeting.when ? { when: meetingWhenWords(nb.meeting.when) } : {}), ...(nb.meeting.goal ? { goal: nb.meeting.goal } : {}) } } : {}),
     ...(sideId ? { side: node(p, sideId) } : {}),
     ...(covered ? { cover: cover! } : {}),

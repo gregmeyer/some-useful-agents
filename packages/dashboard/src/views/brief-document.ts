@@ -68,7 +68,8 @@ export function briefPictures(pics: readonly BriefAddedPicture[] | undefined): S
 export function briefColophon(c: { places?: ReadonlyArray<{ name: string; found: number }>; note: string }): SafeHtml {
   const places = (c.places ?? []).filter((p) => p.name);
   const found = places.reduce((n, p) => n + p.found, 0);
-  return html`<footer class="colophon">${places.length
+  // A search that found nothing isn't the brief's account of where it looked: say nothing rather than "found 0".
+  return html`<footer class="colophon">${places.length && found > 0
     ? html`<p class="colophon__how">Looked in ${String(places.length)} ${places.length === 1 ? 'place' : 'places'} and found ${String(found)}: ${places.map((p) => `${p.name} ${String(p.found)}`).join(', ')}.</p>`
     : html``}<p>${c.note}</p></footer>`;
 }

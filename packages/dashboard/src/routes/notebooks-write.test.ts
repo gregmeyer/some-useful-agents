@@ -719,8 +719,8 @@ describe('a write step', () => {
     const caution = "All 3 sources it rests on are the subjects' own pages (CopilotKit 2, AG-UI 1); none from outside them confirms what they say.";
     expect(view.openQuestions.map((q) => q.text)).toEqual([caution, 'Who governs AG-UI.']);
     expect(view.sourceCautions).toEqual([{ text: caution }]);
-    // Each publisher once, most pages first, linked to its pages.
-    expect(view.sources.map((p) => p.text)).toEqual(['CopilotKit · its own pages · primary source and vendor · 2 pages', 'AG-UI · its own pages · primary source · 1 page', "Google · A2UI's own pages · vendor · 1 page"]);
+    // Each publisher it rests on once, most pages first, linked to its pages: Google's post, found but not cited, isn't one.
+    expect(view.sources.map((p) => p.text)).toEqual(['CopilotKit · its own pages · primary source and vendor · 2 pages', 'AG-UI · its own pages · primary source · 1 page']);
     expect(view.sources[0].refs).toEqual([expect.objectContaining({ label: 'docs.copilotkit.ai', href: 'https://docs.copilotkit.ai/concepts/architecture' }), expect.objectContaining({ label: 'copilotkit.ai', href: 'https://www.copilotkit.ai/ag-ui-and-a2ui' })]);
 
     // Two outside publishers cited: nothing to weigh.

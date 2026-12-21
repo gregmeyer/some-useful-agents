@@ -68,15 +68,24 @@ export function findingStatus(nb: Pick<Notebook, 'title' | 'statement' | 'briefO
  * - its sources not traced yet (the notebook has a check step): medium;
  * - no factual finding traced to a primary page: medium;
  * - most factual findings' quotes not found: low; some not found: medium;
- * - its sources disagree (contradictions it noted): medium.
+ * - its sources disagree (contradictions it noted): medium;
+ * - everything it cites is from one publisher: low;
+ * - it calls its own recommendation a hypothesis or untested: low.
  */
 export function answerConfidence(nb: Pick<Notebook, 'title' | 'statement' | 'briefOn' | 'steps' | 'answer'>, entries: readonly NotebookEntry[]): AnswerSureness | undefined {
   const a = nb.answer;
   if (!a?.text) return undefined;
   const byId = new Map(entries.map((e) => [e.id, e]));
-  const cited = answerCitedIds(a).map((id) => byId.get(id)).filter((e): e is NotebookEntry => !!e && e.kind === 'evidence');
-  if (!cited.length) return { said: a.confidence, shown: a.confidence, why: [] };
+  // What it rests on: its evidence, and options that are pages of their own (an answer's sources can be either).
+  const cited = answerCitedIds(a).map((id) => byId.get(id)).filter((e): e is NotebookEntry => !!e && (e.kind === 'evidence' || (e.kind === 'option' && /^https?:\/\//i.test(e.fingerprint ?? ''))));
   const caps: Array<{ to: AnswerConfidence; why: string }> = [];
+  // It calls its own recommendation a hypothesis or untested (in its answer or its parts): it can't be surer than it says.
+  const own = [a.text, ...(a.sections ?? []).map((x) => `${x.title} ${JSON.stringify(x)}`)].join(' ');
+  if (/\bhypothes[ie]s\b|\buntested\b/i.test(own)) caps.push({ to: 'low', why: 'the answer calls its own recommendation a hypothesis to test' });
+  if (!cited.length) {
+    const binding0 = caps.filter((c) => RANK[c.to] < RANK[a.confidence]);
+    return { said: a.confidence, shown: binding0.length ? 'low' : a.confidence, why: binding0.map((c) => c.why) };
+  }
   const subjects = answerSubjects(nb);
   if (subjects.length) {
     const spread = sourceSpread(cited.map((e) => evidenceOrigin(e, subjects)).filter((o): o is NonNullable<typeof o> => !!o));
@@ -95,6 +104,9 @@ export function answerConfidence(nb: Pick<Notebook, 'title' | 'statement' | 'bri
     else if (unverified) caps.push({ to: 'medium', why: `${String(unverified)} finding${unverified === 1 ? "'s" : "s'"} quote${unverified === 1 ? " wasn't" : "s weren't"} found on ${unverified === 1 ? 'its page' : 'their pages'}` });
   }
   if (a.contradictions?.length) caps.push({ to: 'medium', why: `its sources disagree${a.contradictions.length === 1 ? '' : ` in ${String(a.contradictions.length)} places`}` });
+  // One publisher behind everything it cites: nothing confirms it from a second place.
+  const hosts = new Set(cited.map((e) => { try { return new URL(e.fingerprint ?? '').hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } }).filter(Boolean));
+  if (hosts.size === 1) caps.push({ to: 'low', why: `everything it cites is from one publisher (${[...hosts][0]})` });
   const binding = caps.filter((c) => RANK[c.to] < RANK[a.confidence]);
   const shown = binding.reduce<AnswerConfidence>((m, c) => (RANK[c.to] < RANK[m] ? c.to : m), a.confidence);
   return { said: a.confidence, shown, why: binding.map((c) => c.why) };

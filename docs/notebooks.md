@@ -456,6 +456,15 @@ The writer reads all three with each source and judges how sure it is by how goo
 
 **A question in parts** ([ADR-0106](adr/0106-answers-in-parts.md)). When answering a question means finding out two or three different things in different places, the draft splits it into parts. For example: what the product does (its own site), what's changed in the market (independent surveys), how others position themselves (competitors' sites). Each part is a short question with where to look. You can edit the parts on the draft (**In parts**), and the answer page lists them under **Steps and details**. Every step looks into each part, and each source says which part it answers. The written answer covers each part in its own section, saying what was found or that nothing was, then concludes across them. Most questions are one part, and none has more than three.
 
+**What an answer shows can be trusted.**
+- **Sources:**
+  - The count under its title ("3 sources, 2 checked") and **Where its sources are from** cover only the pages the written answer cites, not every page it looked at.
+  - The page the question named is one of its sources, quoted in its own words, so the check step can confirm it.
+  - Its evidence is shown as sources: counted as sources, with no "best price", **Pick** or **Rule out**, whatever page it was drawn with.
+- **The brief:** its head lists only the links the answer rests on, and its closing note doesn't report a search that found nothing.
+- **How sure it is:** never more than **not sure** when everything it cites is from one publisher, or when the answer calls its own recommendation a hypothesis to test.
+- **The poster:** one drawn before the answer was last rewritten no longer leads the TL;DR, and the TL;DR page says it's out of date. A poster's lead is the answer's own words, checked in code.
+
 **An answer that argues.** When an answer recommends or concludes something, the writer also gives:
 
 - **The case against it:** the strongest point against the answer, in a sentence, citing the sources it rests on. It comes last among what the answer rests on, as "The case against: …", linked to those sources. One that cites nothing isn't kept.

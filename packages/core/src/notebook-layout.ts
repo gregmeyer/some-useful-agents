@@ -339,7 +339,7 @@ const ANSWER: ViewComponent[] = [
   { ...panel('evidence_p', 'The evidence', 'evidence', 'what sua found and checked'), treatment: 'feature', when: 'options' },
   {
     id: 'evidence', component: 'OptionGrid', options: { path: '/notebook/options' }, fields: { path: '/notebook/fields' }, stages: { path: '/notebook/stages' },
-    layout: L('evidenceLayout'), sort: L('sort'), actions: true, csvHref: L('csvHref'),
+    layout: L('evidenceLayout'), sort: L('sort'), actions: false, sources: true, csvHref: L('csvHref'),
   },
   { id: 'more', component: 'Columns', children: ['time_d', 'cov_d'], widths: [1, 1], align: 'start' },
   { id: 'time_d', component: 'Disclosure', label: 'Research activity', child: 'timeline' },

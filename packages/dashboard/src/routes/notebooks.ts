@@ -4,6 +4,7 @@
  * tick a criterion, edit, decide, stop / reopen. Every form redirects back
  * with a flash.
  */
+import { ANSWER_POSTER_ID } from '../views/notebook-tldr.js';
 import { clearPosterState, posterInputs, posterState, startAnswerPoster } from '../lib/notebook-poster.js';
 import { answerAgentFunction } from '../lib/a2ui-agent-functions.js';
 import { inBackground } from '../lib/background.js';
@@ -470,6 +471,16 @@ function drawOption(nb: Notebook, entry: NotebookEntry): string {
 
 /** A saved brief's pictures, inside the file: each up to 600KB, 8MB in all; past that, none. */
 const BRIEF_PICTURE_MAX = 600 * 1024;
+/**
+ * The pictures that may lead the TL;DR: an answer poster drawn before the
+ * answer was last written is out of date (its lead may not be the answer's
+ * any more), so it doesn't lead; the others do as before. Pure.
+ */
+export function freshPictures<T extends { at: string; agentId?: string }>(nb: Pick<Notebook, 'answer'>, pictures: readonly T[]): T[] {
+  const written = nb.answer?.at;
+  return pictures.filter((p) => p.agentId !== ANSWER_POSTER_ID || !written || p.at >= written);
+}
+
 /** An added picture (an artboard) is bigger than a photo and the point of it: up to 4 MB in a downloaded brief. */
 const BRIEF_ADDED_PICTURE_MAX = 4 * 1024 * 1024;
 
@@ -1581,7 +1592,7 @@ function tldrPage(req: Request, s: NotebookStore, nb: Notebook, embed: boolean):
   const chosenPath = chosenPhotoPath(nb);
   const chosen = chosenTldrPhoto(nb, chosenPath ? (embed ? embeddedAboutPicture(s, nb)(chosenPath) : chosenPath) : undefined);
   // The newest picture added to the answer (an artboard drawn for it) joins its photos; it leads when it's newer than the chosen one.
-  const illustrations = tldrIllustrationsOf(answerPictures(ctx, s, nb, entries, embed));
+  const illustrations = tldrIllustrationsOf(freshPictures(nb, answerPictures(ctx, s, nb, entries, embed)));
   const page = renderNotebookTldr({ nb, entries, history: widgetHistory(ctx, s), theme: briefTheme(dataDir ? loadBrandTheme(dataDir) : undefined, mode), pictures: embed ? embeddedPictures(s, nb, entries) : (o) => o.image, ...(aboutPicture ? { aboutPicture } : {}), ...(chosen ? { chosen } : {}), ...(illustrations.length ? { illustrations } : {}), ...(spec ? { spec } : {}) });
   return { page, width: TLDR_SIZES[spec?.size ?? 'standard'].width };
 }
@@ -1595,7 +1606,7 @@ function redrawCard(ctx: ReturnType<typeof getContext>, s: NotebookStore, nb: No
   const kept = nb.about ? s.aboutPhotos(nb.id) : new Set<string>();
   const who = nb.about?.person?.name && kept.has('person') ? 'person' as const : nb.about?.company?.name && !nb.about?.person?.name && kept.has('company') ? 'company' as const : undefined;
   const entries = s.entries(nb.id, 1000);
-  const illustrations = tldrIllustrationsOf(answerPictures(ctx, s, nb, entries, false));
+  const illustrations = tldrIllustrationsOf(freshPictures(nb, answerPictures(ctx, s, nb, entries, false)));
   return tldrData(nb, entries, widgetHistory(ctx, s), (o) => o.image, who ? { src: 'kept', ...(s.aboutPhoto(nb.id, who)?.kind === 'logo' ? { logo: true } : {}) } : undefined, nb.photo ? { src: 'chosen', credit: 'chosen', name: nb.photo.alt ?? nb.title } : undefined, illustrations);
 }
 
@@ -1615,7 +1626,10 @@ notebooksRouter.get('/notebooks/:id/tldr', (req: Request, res: Response) => {
   // The poster that's the picture now (the newest picture, leading the card), and when it was drawn.
   const lead = redrawCard(ctx, s, nb).photos?.[0];
   const leads = lead?.poster && lead.at ? new Date(lead.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : undefined;
-  res.type('html').send(renderTldrRedraw({ nb, prefer, ...(state && state.status !== 'done' ? { state } : {}), poster: { ...('reason' in can ? { cant: can.reason } : {}), ...(poster && poster.status !== 'done' ? { state: poster } : {}), ...(leads ? { leads: `on ${leads}` } : {}) }, undos: s.tldrUndos(nb.id), flash: parseFlash(req) }));
+  // A poster drawn before the answer was rewritten: it's kept under Pictures, but no longer leads.
+  const all = answerPictures(ctx, s, nb, s.entries(nb.id, 1000), false);
+  const stale = !leads && all.some((p) => p.agentId === ANSWER_POSTER_ID) && freshPictures(nb, all).every((p) => p.agentId !== ANSWER_POSTER_ID);
+  res.type('html').send(renderTldrRedraw({ nb, prefer, ...(state && state.status !== 'done' ? { state } : {}), poster: { ...('reason' in can ? { cant: can.reason } : {}), ...(poster && poster.status !== 'done' ? { state: poster } : {}), ...(leads ? { leads: `on ${leads}` } : {}), ...(stale ? { stale: true } : {}) }, undos: s.tldrUndos(nb.id), flash: parseFlash(req) }));
 });
 
 /** Whether a redraw is under way (the Redraw page polls this, and reloads when it's over). */
