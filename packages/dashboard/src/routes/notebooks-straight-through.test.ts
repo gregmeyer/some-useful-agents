@@ -189,6 +189,49 @@ describe('a question asked in sua\'s bar starts the answer', () => {
     expect(isAutoApproved(getContext(app.locals), 'notebook-ask')).toBe(true);
   });
 
+  it('carries what the conversation said: the drafter reads it, sua reads it first, cited pages wait as unchecked sources, and a need for it is dropped', async () => {
+    const app = await makeApp({ straightThrough: false });
+    const { getContext } = await import('../context.js');
+    const { startAskedNotebook } = await import('../lib/notebook-request.js');
+    const { writeBriefing } = await import('../lib/notebook-write.js');
+    const { NotebookStore } = await import('@some-useful-agents/core');
+    const ctx = getContext(app.locals);
+    const inbox = InboxStore.fromHandle(S.runStore.databaseHandle());
+    const thread = inbox.add({ priority: 'medium', source: 'manual', title: 'Rebrand', body: 'why and why now' })!;
+    inbox.addResponse(thread.id, 'user', 'What "why" and "why now" should lead a rebrand of https://agents.example/?');
+    inbox.addResponse(thread.id, 'triage', 'Why now: adoption rose from 27% to 40% in a year ([adoption source](https://research.example/state-of-ai)).');
+    const drafted: Record<string, string>[] = [];
+    const was = { drafter: ctx.notebookDrafterRun, reader: ctx.notebookGivenReaderRun };
+    ctx.notebookDrafterRun = async (inputs) => { drafted.push(inputs); return `<draft>${JSON.stringify({
+      title: 'Position the rebrand', statement: 'A sourced why and why now.', params: [], criteria: ['A lead line is recommended'], fields: [], checks: [], stages: [], pipeline: [],
+      steps: [{ title: 'Find sources', kind: 'find', target: 5 }, { title: 'Check them', kind: 'check' }, { title: 'Write the answer', kind: 'write', shape: 'answer' }],
+      needs: [{ label: 'Prior research from this thread', why: 'The answer builds on it.' }],
+    })}</draft>`; };
+    ctx.notebookGivenReaderRun = async () => `<read>${JSON.stringify({ summary: 'A conversation about a rebrand.', facts: [] })}</read>`;
+    try {
+      const out = await new Promise<{ notebook?: { id: string } } | { error: string }>((res) => startAskedNotebook(ctx, { ask: 'Make this a sourced answer', title: 'Position the rebrand', threadId: thread.id }, res));
+      const id = (out as { notebook: { id: string } }).notebook.id;
+      const store = NotebookStore.fromHandle(S.runStore.databaseHandle());
+      expect(drafted[0].CONTEXT).toContain('sua (not checked): Why now: adoption rose from 27% to 40%');
+      const nb = store.get(id)!;
+      // No need for what it already has; what was said is given (wanted, not waited on).
+      expect(nb.given!.map((g) => g.label)).toEqual(['what was said in the conversation it came from']);
+      expect(nb.given![0]).toMatchObject({ state: 'given', optional: true });
+      expect(nb.given![0].text).toContain('You: What "why" and "why now"');
+      const carried = store.entries(id, 100).filter((e) => e.by === 'conversation');
+      expect(carried).toHaveLength(1);
+      expect(carried[0]).toMatchObject({ kind: 'evidence', fingerprint: 'https://research.example/state-of-ai', title: 'adoption source' });
+      expect(carried[0].body).toMatch(/^From the conversation, not checked yet: Why now: adoption rose/);
+      // Not checked yet: the answer can't cite it, so it doesn't write from it alone.
+      const write = store.get(id)!.steps!.find((x) => x.kind === 'write')!;
+      expect(await writeBriefing(ctx, store, id, write)).toEqual(['there is nothing to answer from yet: nothing found is in the running']);
+      // Once its check finds the quote on the page, it counts.
+      store.setEntryTrace(id, carried[0].id, 'found');
+      const { hasSomethingToWriteFrom } = await import('../lib/notebook-steps.js');
+      expect(hasSomethingToWriteFrom(store.get(id)!, store.entries(id, 100), write)).toBe(true);
+    } finally { ctx.notebookDrafterRun = was.drafter; ctx.notebookGivenReaderRun = was.reader; }
+  });
+
   it('drafts it, makes it, starts it, and links it in the conversation it was asked in', async () => {
     const app = await makeApp({ straightThrough: true });
     const { getContext } = await import('../context.js');

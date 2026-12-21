@@ -5,6 +5,7 @@
  * anything the notebook already has. Entries carry the agent and run they came
  * from. One pipeline run per notebook at a time.
  */
+import { CARRIED_BY } from './notebook-carry.js';
 import { randomUUID } from 'node:crypto';
 import { inBackground } from './background.js';
 import { keeperParts } from './keeper-parts.js';
@@ -77,6 +78,17 @@ export function optionsInput(nb: Notebook, entries: readonly NotebookEntry[], fo
     const sources = [...new Set([o.link, ...Object.values(o.factMeta ?? {}).map((m) => m.source)].filter((u): u is string => !!u))].slice(0, 6);
     return { id: o.id, name: o.name, facts, sources, text: (byId.get(o.id)?.body ?? '').replace(/\s+/g, ' ').slice(0, 1500), ...(forChecks ? { left } : {}) };
   }));
+}
+
+/**
+ * Pages cited in the conversation the notebook came from that no check has
+ * found a quote on yet: a step reads each and files what it actually says,
+ * with a quote, rather than trusting what was said about it.
+ */
+export function carriedBrief(entries: readonly NotebookEntry[]): string {
+  const open = entries.filter((e) => e.kind === 'evidence' && e.by === CARRIED_BY && e.fingerprint && e.trace?.status !== 'found');
+  if (!open.length) return '';
+  return `Pages cited in the conversation this came from, not checked yet (what was said about them may be wrong): read each, and file what it actually says with a quote from the page, or say it doesn't support the claim.\n${open.slice(0, 8).map((e) => `- ${e.fingerprint} (said: ${e.body.replace(/^From the conversation, not checked yet: /, '').slice(0, 200)})`).join('\n')}`;
 }
 
 /** A step being worked on, and what it still needs (stepProgress's `missing`). */
@@ -172,6 +184,7 @@ export function notebookBrief(nb: Notebook, entries?: readonly NotebookEntry[], 
     // An answer's sources: who they're from so far, and an independent search when too few are from outside its subjects.
     ...(entries ? answerSourcesBrief(nb, entries, !job || job.step.kind === 'find') : []),
     entries ? notebookGaps(nb, entries) : '',
+    entries ? carriedBrief(entries) : '',
   ].filter(Boolean).join('\n');
 }
 

@@ -11,6 +11,7 @@
  * why, the findings it rests on (by id, the same way), and what's still
  * open (Notebook.answer); the Answer page and the brief show it.
  */
+import { CARRIED_BY } from './notebook-carry.js';
 import { agentForCopy } from './experiment-copy-agent.js';
 import { notebookAffiliations, optionFacets } from './notebook-widgets.js';
 import { NotebookStore, BRIEFING_PARTS, asksForRunbook, answerSubjects, evidenceOrigin, subjectHost, optionLink, type BriefingRules, givenForStep, givenForSteps, openConflicts, cleanBriefing, cleanAnswer, notebookAmounts, cleanPlan, extractTaggedJson, notebookViewData, rankOptions, type Notebook, type NotebookEntry, type NotebookStep } from '@some-useful-agents/core';
@@ -190,7 +191,8 @@ export async function writeBriefing(ctx: Ctx, store: NotebookStore, notebookId: 
   if (!nb) return [];
   const entries = store.entries(nb.id, 1000);
   // What it may cite: the options in the running, and for an answer or plan the pages found that explain.
-  const ids = new Set(entries.filter((e) => (e.kind === 'option' && !e.ruledOut) || (!!step.shape && e.kind === 'evidence' && !!e.fingerprint)).map((e) => e.id));
+  // A page carried in from a conversation counts once its check found what it says on it (until then it's a claim to test).
+  const ids = new Set(entries.filter((e) => (e.kind === 'option' && !e.ruledOut) || (!!step.shape && e.kind === 'evidence' && !!e.fingerprint && (e.by !== CARRIED_BY || e.trace?.status === 'found'))).map((e) => e.id));
   if (!ids.size) return [step.shape === 'answer' ? 'there is nothing to answer from yet: nothing found is in the running' : step.shape === 'plan' ? 'there is nothing to plan with yet: nothing found is in the running' : step.shape === 'writeup' ? 'there is nothing to write up yet: no options in the running' : 'there is nothing to write from yet: no themes in the running'];
   try {
     const { result, error } = await runWriter(ctx, writerInputs(nb, entries, step), onRun, nb.id);

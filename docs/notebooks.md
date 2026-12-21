@@ -67,7 +67,15 @@ Archiving doesn't ask first, since nothing is deleted.
 
 ## Starting one
 
-**Ask sua.** The quickest way is to ask your question in sua's bar ("Which noise-cancelling headphones under $300 are best for flights?", "I'm meeting Acme's CEO on Thursday, what should I know?"). When it needs research, sua answers with a **Look into** card that runs on its own: it drafts the notebook from your words (about a minute), makes it and starts it. Its steps then run straight through, and sua links the notebook in the same conversation ("It's under way: …"). Nothing to check or press, unless it gets stuck or needs something from you. A quick question sua can answer directly stays a reply. If you have a notebook like it already, sua offers that first. Spend stays under your run and day limits ([cost](cost.md)).
+**Ask sua.** The quickest way is to ask your question in sua's bar ("Which noise-cancelling headphones under $300 are best for flights?", "I'm meeting Acme's CEO on Thursday, what should I know?"). When it needs research, sua answers with a **Look into** card that runs on its own: it drafts the notebook from your words (about a minute), makes it and starts it. Its steps then run straight through, and sua links the notebook in the same conversation ("It's under way: …"). Nothing to check or press, unless it gets stuck or needs something from you. A quick question sua can answer directly stays a reply. If you have a notebook like it already, sua offers that first.
+
+**What the conversation already found comes with it.** Asked partway through a conversation ("make this into an answer"), the notebook starts from what was said there, not from scratch:
+
+- **sua reads the conversation first.** Your turns and sua's go in as something you gave it, titled "what was said in the conversation it came from", and sua reads it before any step runs. Every step then knows what you asked and what sua said. sua's lines are marked as not checked: they're claims to test, not facts.
+- **Pages sua cited become sources not checked yet.** Each goes in once, with the sentence it was cited for. The find step is asked to read each page and file what it actually says, with a quote. The answer can't cite one until its check finds that quote on the page.
+- **It never asks for what it already has.** sua drops a "needs" item that asks for the conversation itself (for example, "prior research from this thread").
+
+Up to 6,000 characters of the conversation go with it. When there's more, your turns and sua's findings with sources come first, then the rest, newest first. What you type in **Ask a question** can be up to 4,000 characters. Spend stays under your run and day limits ([cost](cost.md)).
 
 To check the setup before anything runs, use **New notebook** instead:
 

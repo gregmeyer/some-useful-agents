@@ -11,6 +11,8 @@ import { inBackground } from './background.js';
 import type { getContext } from '../context.js';
 import { createNotebookFrom, type NewNotebookSetup } from './notebook-create.js';
 import { briefOnFromDraft, discardDraft, draftSteps, readDraft, searchAgents, startNotebookDraft, type NotebookDraft } from './notebook-draft.js';
+import { asksForTheConversation, CARRY_LABEL, conversationCarry, type Carried } from './notebook-carry.js';
+import { startGivenRead } from './notebook-given-read.js';
 import { startNotebookStep } from './notebook-steps.js';
 import { startNotebookFrom } from '../routes/inbox-engine.js';
 import { publishInboxChanged, publishInboxEvent } from '../routes/inbox-shared.js';
@@ -58,9 +60,21 @@ export function setupFromDraft(ctx: Ctx, text: string, draft: NotebookDraft, tit
 
 const pause = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); });
 
-/** Draft the ask and wait for it: the draft, or why there isn't one. */
-async function draftAsk(ctx: Ctx, ask: string, requestId?: string): Promise<{ text: string; draft: NotebookDraft; draftId: string } | { error: string }> {
-  const draftId = startNotebookDraft(ctx, ask);
+/**
+ * A setup with what its conversation carries: what was said, as a given
+ * input (wanted, not needed: nothing waits on you for it), and the pages it
+ * cited. A need the drafter made for that same material ("prior research
+ * from this thread") is dropped: it's here.
+ */
+export function withCarried(setup: NewNotebookSetup, carried: Carried): NewNotebookSetup {
+  const needs = Array.isArray(setup.given) ? (setup.given as Array<{ label?: string; why?: string }>).filter((n) => !asksForTheConversation(n)) : [];
+  const said = { label: CARRY_LABEL, text: carried.text, state: 'given', optional: true, why: 'What you and sua said before you asked for this answer. sua’s lines in it are claims to test, not facts.' };
+  return { ...setup, given: [...needs, said], ...(carried.sources.length ? { carried: carried.sources } : {}) };
+}
+
+/** Draft the ask and wait for it: the draft, or why there isn't one. `context` is what its conversation already said. */
+async function draftAsk(ctx: Ctx, ask: string, requestId?: string, context?: string): Promise<{ text: string; draft: NotebookDraft; draftId: string } | { error: string }> {
+  const draftId = startNotebookDraft(ctx, ask, undefined, context ? { context } : {});
   if (typeof draftId !== 'string') return draftId;
   if (requestId) requestsOf(ctx).update(requestId, { phase: 'drafting', detail: 'sua is working out how to answer the ask (about a minute)…' });
   const until = Date.now() + DRAFT_WAIT_MS;
@@ -169,11 +183,16 @@ export function startAskedNotebook(ctx: Ctx, input: { ask: string; title?: strin
     const msg = ctx.inboxStore.addResponse(input.threadId, 'triage', body);
     publishInboxEvent(ctx, input.threadId, 'message:created', { responseId: msg.id, role: 'triage', body: msg.body, createdAt: msg.createdAt });
   };
+  // What the conversation already knows comes with it: its turns as a given input sua reads first, its cited pages as sources to check.
+  const carried = input.threadId && ctx.inboxStore ? conversationCarry(ctx.inboxStore.listResponses(input.threadId)) : undefined;
   const work = (async (): Promise<{ notebook: Notebook } | { error: string }> => {
-    const drafted = await draftAsk(ctx, input.ask);
+    const drafted = await draftAsk(ctx, input.ask, undefined, carried?.text);
     if ('error' in drafted) return drafted;
     try {
-      const nb = createNotebookFrom(ctx, setupFromDraft(ctx, drafted.text, drafted.draft, input.title));
+      const setup = setupFromDraft(ctx, drafted.text, drafted.draft, input.title);
+      const nb = createNotebookFrom(ctx, carried ? withCarried(setup, carried) : setup);
+      // sua reads what was said before any step runs (its steps wait for the reading).
+      for (const g of nb.given ?? []) if (g.state === 'given' && !g.read) startGivenRead(ctx, nb.id, g.key);
       // It links back to the conversation it was asked in, and that conversation lists it.
       if (input.threadId) { NotebookStore.fromHandle(ctx.runStore.databaseHandle()).setAskedIn(nb.id, input.threadId); return { notebook: NotebookStore.fromHandle(ctx.runStore.databaseHandle()).get(nb.id) ?? nb }; }
       return { notebook: nb };

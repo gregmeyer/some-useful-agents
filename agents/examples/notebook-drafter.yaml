@@ -38,6 +38,11 @@ inputs:
     required: false
     default: ""
     description: What to change about CURRENT.
+  CONTEXT:
+    type: string
+    required: false
+    default: ""
+    description: What was already said in the conversation the ask came from (its turns, and the pages sua cited), when there was one.
 
 nodes:
   - id: draft
@@ -54,6 +59,19 @@ nodes:
 
       What they said:
       {{inputs.TEXT}}
+
+      What was already said in the conversation this comes from (may be
+      empty):
+      {{inputs.CONTEXT}}
+      When there is one, it comes with the notebook: sua reads it before
+      any step runs, and the pages cited in it are kept as sources not yet
+      checked. Use it to understand what they want and what's known so
+      far. sua's lines in it are NOT checked: they are claims to test, not
+      facts, so don't write limits or done-whens that assume they're true.
+      Never make a need for anything in it ("the prior research", "what
+      was said in this thread"): it's already there. "sua", "SUA" and "a
+      SUA answer" mean this assistant and the answers it writes: never a
+      publisher, a site or a source to search.
 
       A draft already shown (JSON, may be empty): {{inputs.CURRENT}}
       What to change about it (may be empty): {{inputs.CHANGE}}
