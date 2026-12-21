@@ -53,6 +53,7 @@ export function setupFromDraft(ctx: Ctx, text: string, draft: NotebookDraft, tit
     asked: text,
     ...(briefOn ? { briefOn } : {}),
     ...(needs.length ? { given: needs } : {}),
+    ...(draft.parts?.length ? { parts: draft.parts } : {}),
     ...(steps ? { steps } : {}),
     ...(draft.meeting ? { meeting: draft.meeting } : {}),
     ...(draft.fields.length ? { fields: draft.fields, stages: draft.stages, checks: draft.checks } : {}),

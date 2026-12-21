@@ -238,8 +238,21 @@ nodes:
         (a shortlist, a meeting, a plan, a watch, a question that isn't
         about one named thing).
 
+      - "parts": only for a question to answer (it ends with write,
+        "shape": "answer", and isn't a briefing on one named thing), and
+        only when answering it means finding out two or three different
+        things in different places: "what does the product do" (its own
+        site), "what's changed in the market" (independent surveys), "how
+        do others position themselves" (competitors' sites). Each is
+        {"question": a short question, "where": where to look, a few
+        words}. The conclusion (what to recommend, what to do) is NOT a
+        part: the write step draws it from the parts. Most questions are
+        one part: []. Never more than three. With parts, the find step
+        finds sources for every part, and its target counts sources in
+        all (about 2 or 3 per part), not publishers of one kind.
+
       Reply with only this, as valid JSON:
       <draft>
-      {"title": "", "statement": "", "params": [], "criteria": [], "fields": [], "checks": [], "stages": [], "pipeline": [], "steps": [], "cadence": "", "meeting": {"when": "", "goal": "", "notes": ""}, "why": "", "needs": []}
+      {"title": "", "statement": "", "params": [], "criteria": [], "fields": [], "checks": [], "stages": [], "pipeline": [], "steps": [], "cadence": "", "meeting": {"when": "", "goal": "", "notes": ""}, "why": "", "needs": [], "parts": []}
       </draft>
       (add "about" only when it applies)

@@ -998,6 +998,8 @@ export interface Notebook {
    * profile, a résumé, a spec): each still missing, given (its text), or
    * skipped on purpose. Its steps wait while any is missing (ADR-0077).
    */
+  /** The question's parts (ADR-0106): two or three sub-questions it researches separately, each answered in the write-up. None: one question. */
+  parts?: NotebookPart[];
   given?: NotebookGiven[];
   /** The work in steps, in order (absent: it just runs its pipeline). */
   steps?: NotebookStep[];
@@ -1234,6 +1236,30 @@ export function subjectHost(subject: Pick<NotebookSubject, 'site'> | undefined):
 }
 
 /** Something a notebook depends on that has to come from you. */
+/** One part of a question (ADR-0106): a sub-question researched on its own, and where to look for it. */
+export interface NotebookPart { id: string; question: string; where?: string }
+
+/** The most parts a question is split into: more is a different question. */
+export const NOTEBOOK_PARTS_MAX = 3;
+
+/**
+ * A question's parts as given (ADR-0106): two or three sub-questions, each a
+ * short question with where to look. One part isn't a split (the question
+ * is its own part), so it's none; past three, the rest go; ids are p1… in
+ * order. Pure.
+ */
+export function cleanParts(raw: unknown): NotebookPart[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const parts = raw.map((x) => (typeof x === 'string' ? { question: x } : (x ?? {})) as Record<string, unknown>).map((x) => {
+    const question = typeof x.question === 'string' ? x.question.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+    const where = typeof x.where === 'string' ? x.where.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+    return { question, where };
+  }).filter((p) => { const k = p.question.toLowerCase(); if (!p.question || seen.has(k)) return false; seen.add(k); return true; }).slice(0, NOTEBOOK_PARTS_MAX);
+  if (parts.length < 2) return [];
+  return parts.map((p, i) => ({ id: `p${String(i + 1)}`, question: p.question, ...(p.where ? { where: p.where } : {}) }));
+}
+
 export interface NotebookGiven {
   key: string;
   /** What it is, as a short noun phrase ("your LinkedIn profile"). */
@@ -1388,6 +1414,8 @@ export interface NewNotebook {
   asked?: string;
   /** What it depends on from you (cleanGiven). */
   given?: unknown;
+  /** The question's parts (ADR-0106), as the drafter gave them (cleanParts). */
+  parts?: unknown;
   /** Who or what it is a briefing on (cleanSubject). */
   briefOn?: unknown;
 }
@@ -1945,7 +1973,7 @@ export class NotebookStore {
       ['notebooks', 'setup_at TEXT'], ['notebooks', "checks_json TEXT NOT NULL DEFAULT '[]'"], ['notebook_entries', 'checked_json TEXT'], ['notebook_entries', 'failed_checks_json TEXT'],
       ['notebook_searches', 'sources_json TEXT'], ['notebook_entries', 'ruled_out_gone INTEGER'], ['notebook_entries', 'fact_meta_json TEXT'],
       ['notebook_photos', "kind TEXT NOT NULL DEFAULT 'listing'"], ['notebook_photos', 'what TEXT'], ['notebook_entries', 'picture_tried_at TEXT'],
-      ['notebook_sightings', 'corrected_by TEXT'], ['notebooks', 'archived_at TEXT'], ['notebook_photos', 'tried_url TEXT'], ['notebooks', 'facets_json TEXT'], ['notebooks', 'tags_json TEXT'], ['notebooks', 'tldr_json TEXT'], ['notebooks', 'tldr_card TEXT'], ['notebooks', 'asked TEXT'], ['notebooks', 'brief_on_json TEXT'], ['notebooks', 'photo_json TEXT'], ['notebooks', 'given_json TEXT'],
+      ['notebook_sightings', 'corrected_by TEXT'], ['notebooks', 'archived_at TEXT'], ['notebook_photos', 'tried_url TEXT'], ['notebooks', 'facets_json TEXT'], ['notebooks', 'tags_json TEXT'], ['notebooks', 'tldr_json TEXT'], ['notebooks', 'tldr_card TEXT'], ['notebooks', 'asked TEXT'], ['notebooks', 'brief_on_json TEXT'], ['notebooks', 'photo_json TEXT'], ['notebooks', 'given_json TEXT'], ['notebooks', 'parts_json TEXT'],
       ['notebooks', 'steps_json TEXT'], ['notebook_entries', 'chosen_at TEXT'], ['notebook_entries', 'suggested_at TEXT'], ['notebook_entries', 'origin_json TEXT'], ['notebook_entries', 'trace_json TEXT'],
       ['notebook_templates', 'archived_at TEXT'], ['notebooks', 'layout_json TEXT'], ['notebooks', 'about_json TEXT'], ['notebooks', 'layout_by TEXT'], ['notebooks', 'briefing_json TEXT'], ['notebooks', 'answer_json TEXT'], ['notebooks', 'plan_json TEXT'], ['notebooks', 'meeting_json TEXT'], ['notebook_about_photos', 'page_url TEXT'], ['notebook_about_photos', 'why TEXT'], ['notebooks', 'experiment_id TEXT'], ['notebooks', 'experiment_run_json TEXT'], ['notebooks', 'starred_at TEXT'], ['notebooks', 'asked_in TEXT'],
     ] as const) {
@@ -2290,6 +2318,14 @@ export class NotebookStore {
   /** Keep a copy of their picture (a person's photo, a company's logo). */
   /** `from`: the page it's on and why it's taken to be them (a person's photo). */
   /** Keep the meeting it prepares for (none: forget it). */
+  /** Set (or with none, clear) a question's parts (ADR-0106). */
+  setParts(id: string, parts: unknown): Notebook {
+    this.mustGet(id);
+    const clean = cleanParts(parts);
+    this.db.prepare('UPDATE notebooks SET parts_json = ?, updated_at = ? WHERE id = ?').run(clean.length ? JSON.stringify(clean) : null, new Date().toISOString(), id);
+    return this.mustGet(id);
+  }
+
   setMeeting(id: string, meeting: NotebookMeeting | undefined): Notebook {
     this.mustGet(id);
     const m = cleanMeeting(meeting);
@@ -3190,6 +3226,8 @@ export class NotebookStore {
     const asked = (input.asked ?? '').trim().slice(0, 2000);
     const given = cleanGiven(input.given, now);
     if (asked || given.length) this.db.prepare('UPDATE notebooks SET asked = ?, given_json = ? WHERE id = ?').run(asked || null, given.length ? JSON.stringify(given) : null, id);
+    const parts = cleanParts(input.parts);
+    if (parts.length) this.db.prepare('UPDATE notebooks SET parts_json = ? WHERE id = ?').run(JSON.stringify(parts), id);
     const briefOn = cleanSubject(input.briefOn);
     if (briefOn) this.db.prepare('UPDATE notebooks SET brief_on_json = ? WHERE id = ?').run(JSON.stringify(briefOn), id);
     return this.get(id)!;
@@ -3745,6 +3783,7 @@ export class NotebookStore {
       ...(r.photo_json ? (() => { const x = parse<Partial<NotebookChosenPhoto> | undefined>(r.photo_json, undefined); return x && typeof x.image === 'string' && typeof x.at === 'string' ? { photo: x as NotebookChosenPhoto } : {}; })() : {}),
       ...(r.experiment_run_json ? (() => { const x = parse<{ experimentId?: string; label?: string } | undefined>(r.experiment_run_json, undefined); return x?.experimentId ? { experimentRun: { experimentId: String(x.experimentId), label: String(x.label ?? '') } } : {}; })() : {}),
       ...(r.given_json ? (() => { const g = cleanGiven(parse<unknown>(r.given_json, undefined)); return g.length ? { given: g } : {}; })() : {}),
+      ...(r.parts_json ? (() => { const p = cleanParts(parse<unknown>(r.parts_json, undefined)); return p.length ? { parts: p } : {}; })() : {}),
       ...(r.conversation_id ? { conversationId: String(r.conversation_id) } : {}),
       ...(typeof r.asked_in === 'string' && r.asked_in ? { askedIn: r.asked_in } : {}),
       ...(r.steps_json ? { steps: cleanSteps(parse<unknown[]>(r.steps_json, [])) } : {}),

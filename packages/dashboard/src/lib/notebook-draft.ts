@@ -13,8 +13,7 @@ import { inBackground } from './background.js';
 import { cleanSubject, type NotebookSubject,
   NotebookStore, SYSTEM_AGENT_IDS, cleanFields, cleanSteps, executeAgentDag, extractTaggedJson, validateScheduleInterval,
   type NotebookField, type NotebookStep, type NotebookMeeting, cleanMeeting,
-  clipWords, CHECK_MAX, fillerLimit,
-} from '@some-useful-agents/core';
+  clipWords, CHECK_MAX, fillerLimit, cleanParts, type NotebookPart } from '@some-useful-agents/core';
 import type { getContext } from '../context.js';
 import { ensureSystemAgentCurrent } from '../routes/inbox-catalog.js';
 import { buildLlmSettingsSnapshot } from './llm-settings-snapshot.js';
@@ -53,6 +52,8 @@ export interface NotebookDraft {
   needs?: Array<{ key: string; label: string; link?: string; why?: string }>;
   /** Who or what it is a briefing on, when the ask was to learn about one named thing (core NotebookSubject, ADR-0080). */
   about?: NotebookSubject;
+  /** The question's parts (core NotebookPart, ADR-0106): two or three sub-questions researched separately. */
+  parts?: NotebookPart[];
 }
 
 /** The first web address in what was asked. */
@@ -153,7 +154,31 @@ export function parseNotebookDraft(raw: string, agentIds: ReadonlySet<string>): 
     ...(typeof v.why === 'string' && v.why.trim() ? { why: clipSentence(v.why.replace(/\s+/g, ' ').trim(), 400) } : {}),
     ...draftNeeds(v.needs),
     ...draftAbout(v),
+    ...draftParts(v),
   };
+}
+
+/**
+ * A question's parts as the form left them (its `part` lines), keeping where
+ * to look for a part whose question didn't change; no `part` field at all,
+ * the draft's as they were. Cleaned (core cleanParts).
+ */
+export function partsFromForm(body: Record<string, unknown>, before: readonly NotebookPart[] | undefined): NotebookPart[] {
+  if (!('part' in body)) return cleanParts(before ?? []);
+  const lines = (Array.isArray(body.part) ? body.part : [body.part]).map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean);
+  return cleanParts(lines.map((q) => { const was = before?.find((p) => p.question === q); return { question: q, ...(was?.where ? { where: was.where } : {}) }; }));
+}
+
+/**
+ * A question's parts (ADR-0106): only for a question that ends in a written
+ * answer and isn't a briefing on one named thing (that has its own parts),
+ * and only two or three (core cleanParts).
+ */
+export function draftParts(v: Record<string, unknown>): Pick<NotebookDraft, 'parts'> {
+  const steps = Array.isArray(v.steps) ? v.steps as Array<Record<string, unknown>> : [];
+  if (!steps.some((s) => s?.kind === 'write' && s.shape === 'answer') || cleanSubject(v.about)) return {};
+  const parts = cleanParts(v.parts);
+  return parts.length ? { parts } : {};
 }
 
 /**
@@ -263,6 +288,7 @@ export function saveDraftEdits(ctx: Ctx, id: string, body: Record<string, unknow
     ...(() => { const m = 'meeting_goal' in body || 'meeting_date' in body ? meetingFromForm(body) : cur.draft.meeting; return m ? { meeting: m } : {}; })(),
     ...(cur.draft.why ? { why: cur.draft.why } : {}),
     ...(cur.draft.needs ? { needs: cur.draft.needs } : {}),
+    ...(() => { const parts = partsFromForm(body, cur.draft.parts); return parts.length ? { parts } : {}; })(),
   };
   draftsOf(ctx).saveDraft(id, { status: 'ready', text: cur.text, draft });
   return true;

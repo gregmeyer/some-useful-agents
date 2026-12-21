@@ -81,6 +81,15 @@ export function optionsInput(nb: Notebook, entries: readonly NotebookEntry[], fo
   }));
 }
 
+/**
+ * A question in parts (ADR-0106): each is looked into on its own, where it
+ * says to look, and each source says which part(s) it answers.
+ */
+export function partsBrief(nb: Pick<Notebook, 'parts'>): string {
+  if (!nb.parts?.length) return '';
+  return `It's a question in ${String(nb.parts.length)} parts. Look into each on its own, where it says to look, and give each source "parts": the ids of the parts it answers (one or more):\n${nb.parts.map((p) => `- ${p.id}: ${p.question}${p.where ? ` (look: ${p.where})` : ''}`).join('\n')}`;
+}
+
 /** The page the question named: what it's about, so a namesake elsewhere isn't taken for it. */
 export function namedPageBrief(nb: Pick<Notebook, 'given'>): string {
   const pages = (nb.given ?? []).filter((g) => g.state === 'given' && g.label.startsWith(NAMED_PAGE_LABEL) && g.text).map((g) => g.text!.split('\n')[0]);
@@ -193,6 +202,7 @@ export function notebookBrief(nb: Notebook, entries?: readonly NotebookEntry[], 
     entries ? notebookGaps(nb, entries) : '',
     entries ? carriedBrief(entries) : '',
     namedPageBrief(nb),
+    partsBrief(nb),
   ].filter(Boolean).join('\n');
 }
 

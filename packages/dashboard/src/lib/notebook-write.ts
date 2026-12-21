@@ -135,6 +135,8 @@ export function writerInputs(nb: Notebook, entries: readonly NotebookEntry[], st
       // A briefing on one named thing is written in parts.
       ...(nb.briefOn && step.shape === 'answer' ? { briefingOn: { name: nb.briefOn.name, kind: nb.briefOn.kind, ...(ownHost ? { ownSite: ownHost } : {}), parts: BRIEFING_PARTS.map((p) => ({ part: p.id, title: p.title, covers: p.covers })) } } : {}),
       ...(meeting && Object.keys(meeting).length ? { meeting } : {}),
+      // A question in parts (ADR-0106): the answer covers each, then concludes across them.
+      ...(nb.parts?.length && step.shape === 'answer' ? { parts: nb.parts.map((p) => ({ part: p.id, question: p.question })) } : {}),
       // A runbook's page: its answer is written as one (steps with how, what you'll see and if not; something to copy).
       // Also a notebook that asks to be taught something, on a page that's still its own (not one you changed).
       ...(step.shape === 'answer' && (nb.layout?.preset === 'runbook' || ((nb.layoutBy === 'notebook' || (!nb.layout && !nb.layoutBy)) && asksForRunbook(nb))) ? { runbook: true } : {}),

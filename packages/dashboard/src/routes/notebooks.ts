@@ -32,7 +32,7 @@ import { renderSurfaceHost } from '../lib/a2ui-surface.js';
 import { notebookSuggestions } from '../lib/notebook-suggestions.js';
 import { startConflictCheck } from '../lib/notebook-reconcile.js';
 import { CHECKING_WHO } from '../views/notebooks.js';
-import { startNotebookDraft, readDraft, searchAgents, listDrafts, discardDraft, saveDraftEdits, draftSteps, stepsFromForm, meetingFromForm, briefOnFromDraft, DRAFT_TEXT_MAX } from '../lib/notebook-draft.js';
+import { startNotebookDraft, readDraft, searchAgents, listDrafts, discardDraft, saveDraftEdits, draftSteps, stepsFromForm, meetingFromForm, briefOnFromDraft, DRAFT_TEXT_MAX, partsFromForm } from '../lib/notebook-draft.js';
 import {
   givenMissing, NOTEBOOK_GIVEN_MAX, NotebookStore, SurfaceStore, notebookLineage, notebookCsv, shortName, compileSurface, notebookEntryItems, notebookViewData, notebookPhotoPath, validateScheduleInterval, markdownToText,
   type Notebook,
@@ -336,6 +336,8 @@ notebooksRouter.post('/notebooks', (req: Request, res: Response) => {
       // A briefing on one named thing: who or what, and its own site when you gave a link in the ask.
       ...(() => { const on = from?.status === 'ready' ? briefOnFromDraft(from.text, from.draft) : undefined; return on ? { briefOn: on } : {}; })(),
       ...(given.length ? { given } : {}),
+      // The question's parts (ADR-0106), as you left them on the draft (a part you didn't change keeps where to look).
+      ...(() => { const parts = partsFromForm(req.body ?? {}, from?.status === 'ready' ? from.draft.parts : undefined); return parts.length ? { parts } : {}; })(),
       ...(steps ? { steps } : {}),
       ...(() => { const m = meetingFromForm(req.body ?? {}); return m ? { meeting: m } : {}; })(),
       ...(fields.length ? {
