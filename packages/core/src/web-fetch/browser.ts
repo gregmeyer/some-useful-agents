@@ -60,7 +60,7 @@ export async function renderWithBrowser(
 }
 
 export type BrowserShot =
-  | { available: true; png: Buffer; title: string; finalUrl: string; status: number; width: number; height: number; views: Buffer[] }
+  | { available: true; png: Buffer; title: string; finalUrl: string; status: number; width: number; height: number; views: Buffer[]; found?: PhraseBox[] }
   | { available: false; reason: string };
 
 /** The tallest full-page shot kept (px); a longer page is cut at this height. */
@@ -78,7 +78,7 @@ export const SHOT_MAX_VIEWS = 3;
  */
 export async function screenshotWithBrowser(
   url: string,
-  opts: { timeoutSec?: number; fullPage?: boolean; width?: number } = {},
+  opts: { timeoutSec?: number; fullPage?: boolean; width?: number; find?: readonly string[] } = {},
 ): Promise<BrowserShot> {
   try {
     await assertSafeUrl(url);
@@ -118,12 +118,64 @@ export async function screenshotWithBrowser(
     for (let y = 0; y < height && views.length < SHOT_MAX_VIEWS; y += SHOT_VIEW_HEIGHT) {
       views.push(await page.screenshot({ type: 'jpeg', quality: 70, fullPage: full, clip: { x: 0, y, width, height: Math.min(SHOT_VIEW_HEIGHT, height - y) } }));
     }
-    return { available: true, png, title, finalUrl: page.url(), status: response?.status() ?? 200, width, height, views };
+    const found = opts.find?.length ? await phraseBoxes(page, opts.find, height) : undefined;
+    return { available: true, png, title, finalUrl: page.url(), status: response?.status() ?? 200, width, height, views, ...(found ? { found } : {}) };
   } catch (err) {
     return { available: false, reason: err instanceof Error ? err.message : String(err) };
   } finally {
     try { await browser?.close(); } catch { /* best-effort */ }
   }
+}
+
+/** Phrases looked for on a screenshot, at most, and how long one may be. */
+export const SHOT_FIND_MAX = 8;
+const FIND_LEN = { min: 3, max: 200 };
+
+/** Where a phrase sits on a screenshot, in its pixels (the first place it shows, within the picture). */
+export interface PhraseBox { text: string; x: number; y: number; width: number; height: number }
+
+/**
+ * Where each phrase first shows on the page, within the picture's height:
+ * text matched within one text node, case and spacing aside. A phrase split
+ * across elements, or below the picture, isn't found (no box, so nothing is
+ * drawn there).
+ */
+async function phraseBoxes(page: import('playwright').Page, find: readonly string[], height: number): Promise<PhraseBox[]> {
+  const phrases = [...new Set(find.map((f) => f.replace(/\s+/g, ' ').trim()).filter((f) => f.length >= FIND_LEN.min && f.length <= FIND_LEN.max))].slice(0, SHOT_FIND_MAX);
+  if (!phrases.length) return [];
+  // Matched without regular expressions: each text node's spacing collapsed and lower-cased, with a map back to its own offsets.
+  const script = `(() => {
+    const phrases = ${JSON.stringify(phrases.map((p) => p.toLowerCase()))};
+    const shown = ${JSON.stringify(phrases)};
+    const out = [];
+    phrases.forEach((p, i) => {
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walk.nextNode())) {
+        const raw = n.textContent || '';
+        let flat = '';
+        const at = [];
+        for (let k = 0; k < raw.length; k++) {
+          const ws = raw[k] === ' ' || raw[k] === '\\n' || raw[k] === '\\t' || raw[k] === '\\r' || raw[k] === '\\u00a0';
+          if (ws && (flat.length === 0 || flat[flat.length - 1] === ' ')) continue;
+          flat += ws ? ' ' : raw[k].toLowerCase();
+          at.push(k);
+        }
+        const hit = flat.indexOf(p);
+        if (hit < 0) continue;
+        const r = document.createRange();
+        r.setStart(n, at[hit]);
+        r.setEnd(n, at[hit + p.length - 1] + 1);
+        const b = r.getBoundingClientRect();
+        if (!b.width || !b.height) continue;
+        out.push({ text: shown[i], x: Math.round(b.left + scrollX), y: Math.round(b.top + scrollY), width: Math.round(b.width), height: Math.round(b.height) });
+        break;
+      }
+    });
+    return out;
+  })()`;
+  const boxes = await page.evaluate(script) as PhraseBox[];
+  return boxes.filter((b) => b.y >= 0 && b.y + b.height <= height);
 }
 
 export type BrowserFile =

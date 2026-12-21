@@ -78,4 +78,14 @@ describe('artboardNotes', () => {
     expect(formOf('TITLE: Park\nFORM: Journey\nPLAN: …\n<svg/>')).toBe('journey');
     expect(formOf('<svg/>')).toBe('');
   });
+
+  it('text set straight on a picture is noted; on a solid callout, or off the picture, it is not', () => {
+    const pic = '<image href="data:image/png;base64,AA==" x="900" y="140" width="644" height="429"/>';
+    expect(artboardNotes(svg(`${pic}<text x="930" y="420" font-size="26">Bare on the shot</text>`)).join('\n')).toMatch(/1 piece of text sits straight on a picture \("Bare on the shot"\)/);
+    expect(artboardNotes(svg(`${pic}<rect x="910" y="380" width="400" height="80" fill="#1c1917"/><text x="930" y="420" font-size="26">On a callout</text>`))).toEqual([]);
+    expect(artboardNotes(svg(`${pic}<text font-size="26"><tspan x="56" y="420">Beside it</tspan></text>`))).toEqual([]);
+    // A see-through wash isn't a ground.
+    expect(artboardNotes(svg(`${pic}<rect x="900" y="140" width="644" height="429" fill="#fff" opacity="0.4"/><text x="930" y="420" font-size="26">Still bare</text>`)).join('\n')).toMatch(/straight on a picture/);
+  });
 });
+

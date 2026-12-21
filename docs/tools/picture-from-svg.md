@@ -33,13 +33,20 @@ Read from the drawing's text, not its picture, so they're cheap and exact but ca
 - the same person stamped with `<use>`;
 - one shape drawn three or more times exactly alike;
 - three or more matching rounded cards, unless the form is `steps`, `comparison`, `before-after` or a wireframe's own layout;
-- more than three text sizes, text under 18px (scaled to a canvas 1600 wide), captions over 8 words, text placed past the canvas edge.
+- more than three text sizes, text under 18px (scaled to a canvas 1600 wide), captions over 8 words, text placed past the canvas edge;
+- text set straight on a picture (an `<image>`, such as a screenshot) with no solid shape behind it. A see-through wash doesn't count as a ground.
 
 Notes never fail the run. They're there for the model to fix, or for a person reading the run.
 
 ## What the model sees
 
 Called as a tool by a model, it also hands back the picture as drawn: one JPEG at the drawing's own size (an artboard's 1600×1000), like [web-screenshot](web-screenshot.md#what-the-model-sees)'s views. Claude and Codex get it; an OpenAI-compatible provider only with `vision: true`. So a model can draw, call it with `draft: true`, look at the picture and the notes, fix what's wrong, and reply with the final drawing. A draft keeps no file, so drafts don't pile up with the run's pictures. [Artboard illustrator](../../agents/examples/artboard-illustrator.yaml) works this way: its draw step has the tool, calls it once with `draft: true`, and fixes the drawing before its reply is made into the kept picture. Run as a step in a flow (not by a model), nothing is attached; the outputs are the same.
+
+## Pictures from the same run
+
+A picture the run already kept, such as a screenshot from [web-screenshot](web-screenshot.md), goes into a drawing by its file name: `<image href="run:research-1.png" x="…" y="…" width="…" height="…"/>`. So a drawing can show a page and mark it up (ring a sentence, add a callout), without the model fetching or pasting the picture. The reference is held aside while the drawing is cleaned, then replaced with the picture itself.
+
+Only a picture of the same run, by its plain name, works: up to 4 in one drawing, each up to 4 MB. A name that isn't one of the run's pictures, or `run:` outside a run, is refused with the reason.
 
 ## What's taken out first
 

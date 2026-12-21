@@ -113,5 +113,45 @@ export function artboardNotes(svg: string, opts: { form?: string } = {}): string
     if (off.length) notes.push(`${plural(off.length, 'piece of text is', 'pieces of text are')} placed past the edge of the canvas ("${off[0].words.slice(0, 40)}"); move it inside the margins.`);
   }
 
+  // Text set straight on a picture (a screenshot, a photo): it needs a solid shape behind it to be read.
+  const bare = textOnPicture(svg);
+  if (bare.length) notes.push(`${plural(bare.length, 'piece of text sits', 'pieces of text sit')} straight on a picture ("${bare[0].slice(0, 40)}"); put a solid shape behind it, or move it off the picture.`);
+
   return notes;
+}
+
+/**
+ * Text whose first position falls on an <image> with no filled shape drawn
+ * after that picture and under the text. Positions are read as written
+ * (transforms aren't followed), so a text in a moved group isn't judged.
+ */
+export function textOnPicture(svg: string): string[] {
+  type Box = { x: number; y: number; w: number; h: number; at: number };
+  const box = (tag: string, at: number): Box | undefined => {
+    const x = num(attr(tag, 'x')) ?? 0, y = num(attr(tag, 'y')) ?? 0, w = num(attr(tag, 'width')), h = num(attr(tag, 'height'));
+    return w && h ? { x, y, w, h, at } : undefined;
+  };
+  const inside = (b: Box, x: number, y: number) => x >= b.x && x <= b.x + b.w && y >= b.y - 4 && y <= b.y + b.h;
+  const pictures = [...svg.matchAll(/<image\b[^>]*>/gi)].map((m) => box(m[0], m.index ?? 0)).filter((b): b is Box => !!b);
+  if (!pictures.length) return [];
+  const solid = (tag: string) => {
+    const fill = (attr(tag, 'fill') ?? /fill\s*:\s*([^;"']+)/i.exec(attr(tag, 'style') ?? '')?.[1] ?? '#000').trim().toLowerCase();
+    const opacity = num(attr(tag, 'opacity')) ?? num(attr(tag, 'fill-opacity')) ?? 1;
+    return fill !== 'none' && fill !== 'transparent' && opacity >= 0.6;
+  };
+  const grounds = [...svg.matchAll(/<rect\b[^>]*>/gi)].filter((m) => solid(m[0])).map((m) => box(m[0], m.index ?? 0)).filter((b): b is Box => !!b);
+  const out: string[] = [];
+  for (const m of svg.matchAll(/<text\b([^>]*)>([\s\S]*?)<\/text\s*>/gi)) {
+    const at = m.index ?? 0;
+    // Its position: the text's own, else its first tspan's.
+    const first = /<tspan\b([^>]*)>/i.exec(m[2])?.[1] ?? '';
+    const x = num(attr(m[1], 'x')) ?? num(attr(first, 'x')), y = num(attr(m[1], 'y')) ?? num(attr(first, 'y'));
+    if (x == null || y == null) continue;
+    const under = pictures.filter((p) => p.at < at && inside(p, x, y));
+    if (!under.length) continue;
+    const top = Math.max(...under.map((p) => p.at));
+    if (grounds.some((g) => g.at > top && g.at < at && inside(g, x, y))) continue;
+    out.push(wordsOf(m[2]));
+  }
+  return out;
 }
