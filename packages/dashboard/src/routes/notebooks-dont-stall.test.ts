@@ -65,6 +65,34 @@ describe("answers that don't stall", () => {
     expect(store.get(nb.id)!.steps!.map((x) => x.status)).toEqual(['stuck', 'todo']);
   });
 
+  it('a find step that finds nothing gets one wider try (no site limits, broader words), then stops with Move on first', async () => {
+    const { store, settle, start } = await setup(false);
+    const nb = store.create({ title: 'Position a rebrand' });
+    store.setSteps(nb.id, [{ title: 'Find 5 sources', kind: 'find', agentId: 'notebook-finder', target: 5 }, { title: 'Check them', kind: 'check' }]);
+    const asked: string[] = [];
+    S.finderReply = (inputs) => { asked.push(inputs.NOTEBOOK); return '<notebook>{"entries":[]}</notebook>'; };
+    start(nb.id);
+    await settle(nb.id);
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).not.toContain('Search wider');
+    expect(asked[1]).toContain('Search wider than the last try: drop any limit to particular sites or publishers');
+    expect(store.get(nb.id)!.steps![0]).toMatchObject({ status: 'stuck', stalled: true, tries: 2 });
+    expect(store.get(nb.id)!.lastRunNote).toContain('nothing new: one wider search');
+  });
+
+  it("straight through, a check with nothing to write from stops there and says so, rather than write from nothing", async () => {
+    const { store, settle, said, start } = await setup();
+    const nb = store.create({ title: 'Position a rebrand' });
+    store.setSteps(nb.id, [{ title: 'Find sources', kind: 'find', status: 'done', target: 5, note: '0 of 5 publishers, moved on' }, { title: 'Check the claims', kind: 'check' }, { title: 'Write the answer', kind: 'write', shape: 'answer' }]);
+    start(nb.id);
+    await settle(nb.id);
+    expect(store.get(nb.id)!.steps!.map((x) => x.status)).toEqual(['done', 'stuck', 'todo']);
+    const stop = said(nb.id).find((b) => b.startsWith('**Check the claims** had nothing to check'))!;
+    expect(stop).toContain("nothing found is in the running, so I've stopped here rather than write from nothing.");
+    expect(stop).toContain('**Find sources** came back short (0 of 5 publishers, moved on).');
+    expect(said(nb.id).some((b) => b.includes('Going on to **Write the answer**'))).toBe(false);
+  });
+
   it('a check try that checks options through keeps going, as before', async () => {
     const { store, settle, start } = await setup(false);
     const { nb, ids } = shortlist(store, [{ title: 'Check them', kind: 'check' }, { title: 'Pick one', kind: 'decide', target: 1 }]);

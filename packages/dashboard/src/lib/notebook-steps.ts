@@ -239,11 +239,23 @@ export function nextOnItsOwn(ctx: Ctx, nb: Notebook, step: NotebookStep): Notebo
  * worth stopping for. Not when steps wait (tests), for an experiment's copy,
  * or a closed notebook.
  */
-export function goesOnPastShortCheck(ctx: Ctx, nb: Notebook, step: NotebookStep): NotebookStep | undefined {
+export function goesOnPastShortCheck(ctx: Ctx, nb: Notebook, step: NotebookStep, entries?: readonly NotebookEntry[]): NotebookStep | undefined {
   if (step.kind !== 'check' || ctx.notebookStepsWait || nb.experimentRun || nb.status !== 'active' || nb.archivedAt) return undefined;
   const steps = nb.steps ?? [];
   const next = steps.slice(steps.findIndex((x) => x.id === step.id) + 1).find((x) => x.status !== 'done');
-  return next?.kind === 'write' ? next : undefined;
+  if (next?.kind !== 'write') return undefined;
+  // Nothing to write from (nothing found is in the running, no sourced note): it stops here rather than write from nothing.
+  return !entries || hasSomethingToWriteFrom(nb, entries, next) ? next : undefined;
+}
+
+/**
+ * Something the next write-up can cite, as the writer counts it
+ * (lib/notebook-write.ts): an option still in the running, or for an answer
+ * or plan a page found that explains.
+ */
+export function hasSomethingToWriteFrom(nb: Notebook, entries: readonly NotebookEntry[], write?: NotebookStep): boolean {
+  const shaped = !!(write ?? (nb.steps ?? []).find((s) => s.kind === 'write' && s.status !== 'done'))?.shape;
+  return entries.some((e) => (e.kind === 'option' && !e.ruledOut) || (shaped && e.kind === 'evidence' && !!e.fingerprint));
 }
 
 /** Say something in the notebook's conversation (no card). */
@@ -259,7 +271,7 @@ function continueOnItsOwn(ctx: Ctx, notebookId: string, stepId: string): void {
   const nb = stores(ctx).get(notebookId);
   const step = nb?.steps?.find((x) => x.id === stepId);
   // A check that stopped short, with a write-up next: it goes on with what it confirmed (the write-up marks the rest unconfirmed).
-  if (nb && step?.status === 'stuck' && goesOnPastShortCheck(ctx, nb, step)) {
+  if (nb && step?.status === 'stuck' && goesOnPastShortCheck(ctx, nb, step, stores(ctx).entries(nb.id, 1000))) {
     const out = moveOnFromStep(ctx, notebookId, { stepId, auto: true });
     if (!out.moved || (out.next && !out.next.started && out.next.reason)) sayInThread(ctx, nb, `I couldn't go on past **${step.title}**: ${out.reason ?? out.next?.reason ?? 'it can’t move on yet'}`);
     return;
@@ -896,6 +908,8 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
   let spreadNote = '';
   let spreadHad = 0;
   let overBudget = '';
+  // A find step that got no closer gets one wider try (no site or publisher limits, broader words) before it stops and asks.
+  let widened = false;
   for (let i = 0; i < MAX_TRIES; i++) {
     // Another try costs money: none once the question has spent its budget (write steps return earlier: never held back).
     if (i > 0) {
@@ -960,9 +974,18 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
     // A check step is judged by its option-by-check pairs: a try that settles under a quarter of the open ones (and checks no option through) is its last.
     const closer = step.kind === 'check' && before.cells && now.cells
       ? now.have > before.have || before.cells.open - now.cells.open >= Math.max(1, Math.ceil(before.cells.open * CHECK_PROGRESS_SHARE))
-      : now.have > before.have || now.missing.join('\n') !== before.missing.join('\n');
+      : now.have > before.have || now.missing.join('\n') !== before.missing.filter((m) => m !== WIDER_SEARCH).join('\n');
     before = now;
-    if (!closer) { noCloser = true; break; }
+    if (!closer) {
+      if (step.kind === 'find' && !widened && i < MAX_TRIES - 1) {
+        widened = true;
+        notes.push('nothing new: one wider search');
+        before = { ...now, missing: [...now.missing, WIDER_SEARCH] };
+        continue;
+      }
+      noCloser = true;
+      break;
+    }
     gained = true;
     // Short of the count, and what it has leans on one site: the next try is told to look elsewhere now, not after another try at the same site.
     const lean = step.kind === 'find' && !spreadTried ? findSpread(nb, store.entries(nb.id, 1000), step) : undefined;
@@ -983,6 +1006,13 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
   const stalled = stopped || !gained || !!overBudget;
   return finish(ctx, store, notebookId, { ...step, tries }, before, notes, stalled, overBudget || stepWhy(step, last, { stalled: noCloser || last?.status !== 'completed', tries }));
 }
+
+/**
+ * What a find step's wider try is told, after a try that found nothing new:
+ * drop the limits it searched within and use broader words, but stay on the
+ * question (a different thing with the same name doesn't count).
+ */
+export const WIDER_SEARCH = 'Search wider than the last try: drop any limit to particular sites or publishers, use broader and different words, and look for independent sources. Stay on what the notebook is about: something else with the same name doesn’t count.';
 
 /** A check try must settle this share of the open option-by-check pairs (or check one option through) to earn another try. */
 export const CHECK_PROGRESS_SHARE = 0.25;
@@ -1209,7 +1239,11 @@ export function postStepCard(ctx: Ctx, nb: Notebook, stepId: string, p: Notebook
   const stalled = !p.met && !!step.stalled;
   const onward = next ? `goes on to **${next.title}**` : 'finishes';
   // Met, and sua goes straight on: said, with no card to press.
-  const going = p.met ? nextOnItsOwn(ctx, nb, step) : !p.met && step.status === 'stuck' ? goesOnPastShortCheck(ctx, nb, step) : undefined;
+  const entries = stores(ctx).entries(nb.id, 1000);
+  const going = p.met ? nextOnItsOwn(ctx, nb, step) : !p.met && step.status === 'stuck' ? goesOnPastShortCheck(ctx, nb, step, entries) : undefined;
+  // A check with nothing to write from: it stops and says the find came back short, rather than write from nothing.
+  const empty = !p.met && step.kind === 'check' && next?.kind === 'write' && !hasSomethingToWriteFrom(nb, entries, next);
+  const finder = empty ? steps.slice(0, i).reverse().find((s) => s.kind === 'find') : undefined;
   const settled = p.cells ? p.cells.total - p.cells.open : 0;
   // The last of sua's steps (none after it, or the next is yours): one Done message with the way to the answer.
   const done = p.met && !going && (!next || isYourStep(next)) ? doneWords(ctx, nb, next) : undefined;
@@ -1217,6 +1251,8 @@ export function postStepCard(ctx: Ctx, nb: Notebook, stepId: string, p: Notebook
     ? `**${step.title}** stopped after ${String(step.tries)} ${step.tries === 1 ? 'try' : 'tries'} (${words}${p.cells?.total ? `; ${String(settled)} of ${String(p.cells.total)} checks confirmed or ruled out` : ''}).${step.why ? ` ${step.why}` : ''} Going on to **${going.title}**: it marks what wasn’t confirmed as unconfirmed. You can check the best few again from its step on the page.`
     : p.met
     ? `Step ${String(i + 1)} of ${String(steps.length)} is done: **${step.title}** (${words}).${going ? ` Going on to **${going.title}**${going.agentId ? `, with ${going.agentId}` : ''}.` : next ? ` Next is **${next.title}**${next.agentId ? `, with ${next.agentId}` : ''}.` : ' That was the last step.'}`
+    : empty
+      ? `**${step.title}** had nothing to check: nothing found is in the running, so I've stopped here rather than write from nothing.${finder ? ` **${finder.title}** came back short (${finder.note ?? 'nothing found'}).` : ''} Tell me where to look or what to change, or **Move on** to finish without an answer.`
     : stalled
       ? `**${step.title}** couldn't get any further (${words}). ${step.why ?? 'Its last run found nothing new.'} Its agent may not be able to do the rest. Still needed:\n${missing}\n\n**Move on** keeps what it found and ${onward}. **Try again** runs it once more. Or tell me what to do differently, for example a different agent for this step.`
       : `**${step.title}** stopped short after ${String(step.tries)} ${step.tries === 1 ? 'try' : 'tries'} (${words})${step.why && !/^It was still getting closer/.test(step.why) ? `. ${step.why}` : ', still getting closer.'} Still needed:\n${missing}\n\n**Try again** keeps going. **Move on** keeps what it found and ${onward}.`);
