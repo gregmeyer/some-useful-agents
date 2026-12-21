@@ -1,0 +1,222 @@
+# Site reader — reads a page the way a first-time visitor does and says
+# how it reads: what a stranger takes from the first screen (on a desktop
+# and a phone), the call to action, what's claimed and what proves it, the
+# objections it answers or doesn't, words a stranger won't know, and what
+# works. Every note quotes the page's own words, and code checks each quote
+# against the page's text: one that isn't there word for word is dropped,
+# and the run says how many were.
+#
+#   look    the page, scrolled through: its outline (headings, calls to
+#           action) and all its words, and a phone first screen (code)
+#   read    Fable looks at the page itself (it takes its own screenshots, so
+#           it sees the pictures) with the outline beside it, and writes the
+#           read
+#   check   code: every quote must be on the page word for word (curly
+#           quotes, dashes, spacing and capitals aside); the rest go, counted
+#
+# Its result is the read as JSON (<siteread>), for a site-read answer to file
+# (docs/notebooks.md "A site read"). It never gets past a sign-in, a bot
+# check or a cookie banner it would have to accept (web-screenshot stops or
+# notes it).
+id: site-reader
+name: Site reader
+description: >
+  Reads a web page as a first-time visitor would, on a desktop and a phone,
+  and says how it reads, quoting the page's own words (each quote checked).
+status: active
+source: examples
+mcp: false
+tags:
+  - website
+  - messaging
+  - review
+  - copy
+
+inputs:
+  URL:
+    type: string
+    required: true
+    description: The page to read (a home page, a landing page).
+  BUYER:
+    type: string
+    required: false
+    default: ""
+    description: Who the page is for, as its owner says (blank, the read infers it and says so).
+  GOAL:
+    type: string
+    required: false
+    default: ""
+    description: The one thing the page must get a visitor to do (blank, the read infers it and says so).
+  TRAFFIC:
+    type: string
+    required: false
+    default: ""
+    description: Where its visitors come from (search, an ad, a friend's link), when known.
+
+nodes:
+  - id: look
+    type: shell
+    tool: web-screenshot
+    toolInputs:
+      url: "{{inputs.URL}}"
+      full_page: "true"
+      outline: "true"
+      phone: "true"
+
+  - id: read
+    type: llm-prompt
+    dependsOn: [look]
+    provider: claude
+    model: fable
+    tools: [web-screenshot]
+    maxTurns: 4
+    timeout: 900
+    outputContract:
+      mustMatch: '<siteread>[\s\S]*?</siteread>'
+      description: a <siteread> JSON block
+    prompt: |
+      Read this page the way a first-time visitor does, and say how it reads.
+      You're helping its founder: be specific and fair. Lead with what works,
+      criticise the line, never the person, and say whether each note is
+      what you observed or your opinion.
+
+      The page: {{inputs.URL}}
+      Who it's for, as its owner says (blank: work it out from the page and
+      say it's assumed): {{inputs.BUYER}}
+      What it must get a visitor to do (blank: work it out, say assumed):
+      {{inputs.GOAL}}
+      Where visitors come from (may be blank): {{inputs.TRAFFIC}}
+
+      Its outline (headings and calls to action, top to bottom, with where
+      each sits) and what got in the way, from a first look:
+      {{upstream.look.result}}
+
+      All its words, top to bottom (the pictures show only the top of a
+      long page: read the rest here, and quote from it too):
+      {{upstream.look.text}}
+
+      First, call web-screenshot once with url {{inputs.URL}}, full_page
+      true and phone true, and look at the pictures: the page from the top
+      on a desktop, then its first screen on a phone. Don't call it again.
+
+      Then write the read. Quote the page's own words exactly, as they
+      appear (whole sentences, qualifiers kept, never two fragments joined);
+      a quote that isn't on the page word for word is thrown out.
+      - "buyer": {"who": one sentence, "given": true when the owner said it}.
+      - "goal": {"what": the one action, "given": true when the owner said it}.
+      - "five_second": for "desktop" and "phone", what the first screen
+        says {"is": what the product is, "for": who, "do": what to do next,
+        "repeat_back": what a stranger would say after five seconds, in a
+        stranger's words, "matches": true when that's what the page means
+        to say}.
+      - "works": up to 3 things the page does well, each {"quote", "why"}.
+      - "observations": up to 10, the most important first, each {"quote":
+        the page's words, "section": the heading it's under, "viewport":
+        "desktop" or "phone", "job": what that part is trying to do,
+        "verdict": "works" | "weak" | "broken", "kind": "observation" |
+        "opinion", "why": one sentence}.
+      - "cta": {"quote": the main call to action's words, "competing": how
+        many other actions compete with it on the first screen, "after":
+        what happens after the click, as far as the page says, "fits": true
+        when the ask fits where the product is (a beta that isn't open
+        doesn't), "why"}.
+      - "proof": up to 6 claims the page makes, each {"claim": its words,
+        "proof": the page's words that back it, or null, "would_land": the
+        proof that would convince this buyer}.
+      - "objections": the 3 a buyer would have, each {"objection", "answer":
+        the page's words that answer it, or null}.
+      - "jargon": terms a stranger won't know, each {"quote": the term,
+        "explained": true when the page explains it where it first uses it}.
+      - "has": {"pricing": true or false, "social_proof": true or false}.
+      - "couldnt_see": what you couldn't see or read (a banner, a section
+        that didn't load, a picture that stayed blank), or []. A section
+        you could read in its words but not see is not one of these.
+
+      Reply with only:
+      <siteread>{"buyer": {}, "goal": {}, "five_second": {"desktop": {}, "phone": {}}, "works": [], "observations": [], "cta": {}, "proof": [], "objections": [], "jargon": [], "has": {}, "couldnt_see": []}</siteread>
+
+  - id: check
+    type: shell
+    dependsOn: [look, read]
+    timeout: 30
+    command: |
+      python3 << 'PYEOF'
+      import json, os, re
+      from sua_helpers import upstream, tagged_json, emit
+
+      def norm(s):
+          # Quotes and dashes as plain ones, spacing collapsed, capitals aside: CSS can upper-case what the page's text says in lower case.
+          s = str(s or "")
+          for a, b in (("“", '"'), ("”", '"'), ("‘", "'"), ("’", "'"), ("–", "-"), ("—", "-"), (" ", " "), ("…", "...")):
+              s = s.replace(a, b)
+          return re.sub(r"\s+", " ", s).strip().lower()
+
+      try:
+          look = json.loads(os.environ.get("UPSTREAM_LOOK_OUTPUTS") or "{}")
+      except ValueError:
+          look = {}
+      corpus = norm(" ".join([str(look.get("text") or ""), str(look.get("visible") or ""), str(look.get("phone_visible") or "")]))
+      read = tagged_json(upstream("read"), "siteread")
+      if not isinstance(read, dict) or not corpus:
+          emit({"ok": False, "reason": "There was no page text to check the read against." if not corpus else "The read didn't come back as JSON.", "read": ""})
+          raise SystemExit(0)
+
+      kept = {"total": 0, "dropped": 0, "examples": []}
+      def on_page(q):
+          q = norm(q).strip(' "\'.,;:')
+          return bool(q) and q in corpus
+
+      def keep(items, field, need=True):
+          out = []
+          for x in items if isinstance(items, list) else []:
+              if not isinstance(x, dict):
+                  continue
+              q = x.get(field)
+              if q in (None, "") and not need:
+                  out.append(x)
+                  continue
+              kept["total"] += 1
+              if on_page(q):
+                  out.append(x)
+              else:
+                  kept["dropped"] += 1
+                  if len(kept["examples"]) < 3:
+                      kept["examples"].append(str(q)[:80])
+          return out
+
+      read["works"] = keep(read.get("works"), "quote")[:3]
+      read["observations"] = keep(read.get("observations"), "quote")[:10]
+      read["jargon"] = keep(read.get("jargon"), "quote")
+      # A claim must be on the page; its proof, when it names one, too (else the claim stands with no proof).
+      proof = []
+      for p in keep(read.get("proof"), "claim")[:6]:
+          if p.get("proof") not in (None, "") and not on_page(p.get("proof")):
+              kept["total"] += 1
+              kept["dropped"] += 1
+              p = {**p, "proof": None}
+          proof.append(p)
+      read["proof"] = proof
+      objections = []
+      for o in read.get("objections") if isinstance(read.get("objections"), list) else []:
+          if isinstance(o, dict) and o.get("answer") not in (None, "") and not on_page(o.get("answer")):
+              kept["total"] += 1
+              kept["dropped"] += 1
+              o = {**o, "answer": None}
+          objections.append(o)
+      read["objections"] = objections[:3]
+      cta = read.get("cta") if isinstance(read.get("cta"), dict) else {}
+      if cta.get("quote") not in (None, ""):
+          kept["total"] += 1
+          if not on_page(cta.get("quote")):
+              kept["dropped"] += 1
+              cta = {**cta, "quote": None}
+      read["cta"] = cta
+      read["quotes"] = {"checked": kept["total"], "dropped": kept["dropped"], "examples": kept["examples"]}
+      read["notes"] = look.get("notes") or []
+      read["url"] = os.environ.get("URL", "")
+      ok = bool(read.get("five_second")) and len(read["observations"]) > 0
+      emit({"ok": ok, "reason": "" if ok else "The read had no observations left that quote the page.", "read": json.dumps(read, ensure_ascii=False)})
+      PYEOF
+
+outputs:
+  read: string

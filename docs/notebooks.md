@@ -316,6 +316,23 @@ If the agent saved its picture somewhere sua can't read (a tool server in Docker
 
 To have one **drawn** (pictures, not text in boxes), ask for an illustration, illustrated steps, a scene, a journey, a cutaway, a before-and-after or a comparison: sua uses [Artboard illustrator](../agents/examples/artboard-illustrator.yaml). It sketches the layout first as a wireframe (regions sized by importance along a reading path, not a grid of equal cards) and picks the form that fits what you asked (numbered steps only when order matters; one scene, a path through places, an object opened up, two states side by side…), or the one you name ("as a map", "before and after"), which always wins. It draws with Claude's Fable model, following the shipped `drawing-artboards` (form, layout, text) and `drawing-scenes` (people, objects, composition) skills and any saved skill that fits (an illustrate-wireframes skill for a wireframe), and [`picture-from-svg`](tools/picture-from-svg.md) turns the drawing into the picture. Before it replies, it draws a draft once, looks at the picture and the tool's notes (labels too small or far from what they name, text over a drawing, numbers where they don't belong), and fixes what's wrong, so a picture takes about two to seven minutes. Graphics creator fills the graphics server's templates (a title card, numbered text boxes) and can't draw.
 
+**Site reader.** [Site reader](../agents/examples/site-reader.yaml) reads a web page as a first-time visitor does and says how it reads. A site-read answer uses it.
+
+- **What it looks at:** the page scrolled through, with its folded sections opened, its outline and all its words, plus its first screen on a phone. Fable then looks at the page itself, with the full text beside it.
+- **What it writes:**
+  - who the page is for and what it must get a visitor to do, marked *given* or *assumed*;
+  - the five-second read on a desktop and a phone, including what a stranger would repeat back;
+  - what works;
+  - up to ten observations, each quoting the page, with its section and screen, the job that part is doing, a verdict, why, and whether it's an *observation* or an *opinion*;
+  - the call to action (how many actions compete with it, what happens after the click, and whether the ask fits);
+  - the claims and their proof;
+  - the three objections a buyer would have, and whether the page answers them;
+  - terms a stranger won't know;
+  - whether there's pricing and social proof;
+  - what it couldn't see.
+- **Quotes are checked in code:** every quote must be on the page word for word, with curly quotes, dashes, spacing and capitals aside. A quote that isn't is dropped, and the read says how many were checked and dropped.
+- **Cost:** on agentvision.app, a read took about two minutes and cost $0.79, with 29 quotes checked and none dropped.
+
 **The answer poster.** [Answer poster](../agents/examples/answer-poster.yaml) draws an answer's TL;DR as one picture to share: the answer's point first and biggest, the numbers behind it, and the page the question named, screenshotted and marked where the answer speaks to it ("Their page leads on parallel agents · 84% of Claude Code users peak at 1–2 at once (Jellyfish)"). It's drawn from the written answer only, with no new research:
 
 1. **A look at the page.** [web-screenshot](tools/web-screenshot.md) takes its first screen and the words that show on it, since a mark can only go where something is visible.

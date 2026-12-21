@@ -143,6 +143,8 @@ export async function screenshotWithBrowser(
     const full = opts.fullPage === true;
     // What loads as you scroll (lazy pictures, sections that fade in) is there before the picture and the outline.
     if (full || opts.outline) await scrollThrough(page);
+    // Folded answers (an FAQ) are part of what a visitor can read: opened before the outline and the words.
+    if (opts.outline) { const opened = await openFolds(page); if (opened) notes.push(`Opened ${String(opened)} folded section${opened === 1 ? '' : 's'} to read them.`); }
     const pageHeight = full ? Number(await page.evaluate('document.documentElement.scrollHeight')) : 900;
     const height = Math.min(SHOT_MAX_HEIGHT, Math.max(1, pageHeight));
     if (full && pageHeight > SHOT_MAX_HEIGHT) notes.push(`The page is ${String(pageHeight)}px tall; the picture stops at ${String(SHOT_MAX_HEIGHT)}px.`);
@@ -186,6 +188,29 @@ async function openPage(page: import('playwright').Page, url: string, timeoutMs:
   await page.waitForLoadState('networkidle', { timeout: Math.min(6000, timeoutMs) }).catch(() => undefined);
   await page.waitForTimeout(600);
   return response;
+}
+
+/**
+ * Open what's folded so its words can be read: <details> elements, and
+ * buttons marked collapsed that say which part of the page they open
+ * (aria-expanded false with aria-controls). Never a link, never a form: at
+ * most 30. Returns how many were opened.
+ */
+async function openFolds(page: import('playwright').Page): Promise<number> {
+  try {
+    const n = await page.evaluate(`(() => {
+      let n = 0;
+      for (const d of document.querySelectorAll('details:not([open])')) { if (n >= 30) break; d.open = true; n++; }
+      for (const b of document.querySelectorAll('button[aria-expanded="false"][aria-controls], [role=button][aria-expanded="false"][aria-controls]')) {
+        if (n >= 30) break;
+        if (b.closest('form') || b.tagName === 'A') continue;
+        b.click(); n++;
+      }
+      return n;
+    })()`) as number;
+    if (n) await page.waitForTimeout(400);
+    return n;
+  } catch { return 0; }
 }
 
 /** Scroll down a screen at a time (at most 20) and back, so what loads as you scroll has loaded. */
