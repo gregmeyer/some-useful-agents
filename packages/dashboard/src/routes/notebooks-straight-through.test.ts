@@ -232,6 +232,36 @@ describe('a question asked in sua\'s bar starts the answer', () => {
     } finally { ctx.notebookDrafterRun = was.drafter; ctx.notebookGivenReaderRun = was.reader; }
   });
 
+  it('reads the page the question names first: the drafter plans from it, sua reads it before any step, and steps are told a namesake is not it', async () => {
+    const app = await makeApp({ straightThrough: false });
+    const { getContext } = await import('../context.js');
+    const { startAskedNotebook } = await import('../lib/notebook-request.js');
+    const { notebookBrief } = await import('../lib/notebook-pipeline.js');
+    const { NotebookStore } = await import('@some-useful-agents/core');
+    const ctx = getContext(app.locals);
+    const inbox = InboxStore.fromHandle(S.runStore.databaseHandle());
+    const thread = inbox.add({ priority: 'medium', source: 'manual', title: 'Rebrand', body: 'why now' })!;
+    inbox.addResponse(thread.id, 'user', 'What should lead a rebrand of https://rooms.example/ ?');
+    inbox.addResponse(thread.id, 'triage', 'I would lead with oversight ([survey](https://survey.example/agents)).');
+    const fetched: string[] = [];
+    S.namedPage = (url) => { fetched.push(url); return { url, title: 'Rooms', content: 'Give your coding agents room to build. Direct the work, not the windows: your attention is the bottleneck.', method: 'browser', status: 200, truncated: false, error: null }; };
+    const drafted: Record<string, string>[] = [];
+    const was = { drafter: ctx.notebookDrafterRun, reader: ctx.notebookGivenReaderRun };
+    ctx.notebookDrafterRun = async (inputs) => { drafted.push(inputs); return `<draft>${JSON.stringify({ title: 'Position the rebrand', statement: 'Why and why now.', params: [], criteria: ['A lead line'], fields: [], checks: [], stages: [], pipeline: [], steps: [{ title: 'Find sources', kind: 'find', target: 4 }, { title: 'Write the answer', kind: 'write', shape: 'answer' }] })}</draft>`; };
+    ctx.notebookGivenReaderRun = async () => `<read>${JSON.stringify({ summary: 'Read.', facts: [] })}</read>`;
+    try {
+      const out = await new Promise<{ notebook?: { id: string } } | { error: string }>((res) => startAskedNotebook(ctx, { ask: 'Make this an answer', threadId: thread.id }, res));
+      const id = (out as { notebook: { id: string } }).notebook.id;
+      // Only the page you named, not the source sua cited.
+      expect(fetched).toEqual(['https://rooms.example/']);
+      expect(drafted[0].CONTEXT).toMatch(/^The page they named, https:\/\/rooms\.example\/, says .*\nGive your coding agents room to build/);
+      const nb = NotebookStore.fromHandle(S.runStore.databaseHandle()).get(id)!;
+      expect(nb.given!.map((g) => g.label)).toEqual(['the page you named, rooms.example', 'what was said in the conversation it came from']);
+      expect(nb.given![0].text).toMatch(/^https:\/\/rooms\.example\/\nRooms\n\nGive your coding agents/);
+      expect(notebookBrief(nb)).toContain("It's about what's at https://rooms.example/ (read above, in its own words): pages about something else with the same name don't count");
+    } finally { ctx.notebookDrafterRun = was.drafter; ctx.notebookGivenReaderRun = was.reader; S.namedPage = undefined; }
+  });
+
   it('drafts it, makes it, starts it, and links it in the conversation it was asked in', async () => {
     const app = await makeApp({ straightThrough: true });
     const { getContext } = await import('../context.js');

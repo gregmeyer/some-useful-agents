@@ -17,6 +17,7 @@ type Reply = ((inputs: Record<string, string>) => string | undefined) | undefine
 
 export const S = {
   dir: '',
+  namedPage: undefined as undefined | ((url: string) => import('@some-useful-agents/core').WebFetchResult),
   ctx: undefined as DashboardContext | undefined,
   runStore: undefined as unknown as RunStore,
   agentStore: undefined as unknown as AgentStore,
@@ -83,6 +84,8 @@ export async function makeApp(opts: { schedule?: string; allowHighFrequency?: bo
     // Nor a real reconciler: no conflicts unless a test says so.
     notebookReconcilerRun: async (inputs) => S.reconcilerReply?.(inputs) ?? '<conflicts>{"conflicts": []}</conflicts>',
     notebookPersonPhotoCheck: async () => ({ why: 'no network in tests' }),
+    // Nor the network for a page a question names: tests set S.namedPage.
+    notebookNamedPageFetch: async (url) => S.namedPage?.(url) ?? { url, title: null, content: null, method: 'http', status: null, truncated: false, error: 'no network in tests' },
     // (only "staff role" notebooks get set up, so other tests keep the card layout).
     // The drafter answers with a fixed draft (its CHANGE, when given, lands in the title).
     // Laying out a new notebook's steps: tests set S.stepsReply.

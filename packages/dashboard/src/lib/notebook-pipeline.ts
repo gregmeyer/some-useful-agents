@@ -5,6 +5,7 @@
  * anything the notebook already has. Entries carry the agent and run they came
  * from. One pipeline run per notebook at a time.
  */
+import { NAMED_PAGE_LABEL } from './notebook-named-page.js';
 import { CARRIED_BY } from './notebook-carry.js';
 import { randomUUID } from 'node:crypto';
 import { inBackground } from './background.js';
@@ -78,6 +79,12 @@ export function optionsInput(nb: Notebook, entries: readonly NotebookEntry[], fo
     const sources = [...new Set([o.link, ...Object.values(o.factMeta ?? {}).map((m) => m.source)].filter((u): u is string => !!u))].slice(0, 6);
     return { id: o.id, name: o.name, facts, sources, text: (byId.get(o.id)?.body ?? '').replace(/\s+/g, ' ').slice(0, 1500), ...(forChecks ? { left } : {}) };
   }));
+}
+
+/** The page the question named: what it's about, so a namesake elsewhere isn't taken for it. */
+export function namedPageBrief(nb: Pick<Notebook, 'given'>): string {
+  const pages = (nb.given ?? []).filter((g) => g.state === 'given' && g.label.startsWith(NAMED_PAGE_LABEL) && g.text).map((g) => g.text!.split('\n')[0]);
+  return pages.length ? `It's about what's at ${pages.join(' and ')} (read above, in its own words): pages about something else with the same name don't count, and a source about a different buyer or market doesn't support a claim about it.` : '';
 }
 
 /**
@@ -185,6 +192,7 @@ export function notebookBrief(nb: Notebook, entries?: readonly NotebookEntry[], 
     ...(entries ? answerSourcesBrief(nb, entries, !job || job.step.kind === 'find') : []),
     entries ? notebookGaps(nb, entries) : '',
     entries ? carriedBrief(entries) : '',
+    namedPageBrief(nb),
   ].filter(Boolean).join('\n');
 }
 

@@ -13,6 +13,7 @@ import { createNotebookFrom, type NewNotebookSetup } from './notebook-create.js'
 import { briefOnFromDraft, discardDraft, draftSteps, readDraft, searchAgents, startNotebookDraft, type NotebookDraft } from './notebook-draft.js';
 import { asksForTheConversation, CARRY_LABEL, conversationCarry, type Carried } from './notebook-carry.js';
 import { startGivenRead } from './notebook-given-read.js';
+import { namedPageGiven, namedPages, namedPagesContext, readNamedPages, type NamedPage } from './notebook-named-page.js';
 import { startNotebookStep } from './notebook-steps.js';
 import { startNotebookFrom } from '../routes/inbox-engine.js';
 import { publishInboxChanged, publishInboxEvent } from '../routes/inbox-shared.js';
@@ -60,6 +61,17 @@ export function setupFromDraft(ctx: Ctx, text: string, draft: NotebookDraft, tit
 
 const pause = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); });
 
+/** A setup with the pages its ask named, as given inputs sua reads first. */
+export function withNamedPages(setup: NewNotebookSetup, pages: readonly NamedPage[]): NewNotebookSetup {
+  if (!pages.length) return setup;
+  return { ...setup, given: [...(Array.isArray(setup.given) ? setup.given : []), ...pages.map(namedPageGiven)] };
+}
+
+/** sua reads what it was given before any step runs (its steps wait for the reading). */
+function readGivenFirst(ctx: Ctx, nb: Notebook): void {
+  for (const g of nb.given ?? []) if (g.state === 'given' && !g.read) startGivenRead(ctx, nb.id, g.key);
+}
+
 /**
  * A setup with what its conversation carries: what was said, as a given
  * input (wanted, not needed: nothing waits on you for it), and the pages it
@@ -97,10 +109,13 @@ async function make(ctx: Ctx, req: NotebookRequest): Promise<{ notebook: Noteboo
     return 'error' in made ? made : { notebook: made.notebook };
   }
   if (!input.ask) return { error: 'It asked for neither a template nor anything to draft.' };
-  const drafted = await draftAsk(ctx, input.ask, req.id);
+  // A page the ask names is read first: the draft plans from what it says.
+  const pages = await readNamedPages(namedPages(input.ask), ctx.notebookNamedPageFetch);
+  const drafted = await draftAsk(ctx, input.ask, req.id, namedPagesContext(pages) || undefined);
   if ('error' in drafted) return drafted;
   requestsOf(ctx).update(req.id, { phase: 'creating', detail: 'Making the answer…' });
-  const nb = createNotebookFrom(ctx, setupFromDraft(ctx, drafted.text, drafted.draft, input.title));
+  const nb = createNotebookFrom(ctx, withNamedPages(setupFromDraft(ctx, drafted.text, drafted.draft, input.title), pages));
+  readGivenFirst(ctx, nb);
   discardDraft(ctx, drafted.draftId);
   return { notebook: nb };
 }
@@ -185,14 +200,17 @@ export function startAskedNotebook(ctx: Ctx, input: { ask: string; title?: strin
   };
   // What the conversation already knows comes with it: its turns as a given input sua reads first, its cited pages as sources to check.
   const carried = input.threadId && ctx.inboxStore ? conversationCarry(ctx.inboxStore.listResponses(input.threadId)) : undefined;
+  // Pages you named (in the ask or your own turns, not the sources sua cited): read first, so the draft plans from what they say.
+  const yours = input.threadId && ctx.inboxStore ? ctx.inboxStore.listResponses(input.threadId).filter((r) => r.role === 'user').map((r) => r.body).join('\n') : '';
   const work = (async (): Promise<{ notebook: Notebook } | { error: string }> => {
-    const drafted = await draftAsk(ctx, input.ask, undefined, carried?.text);
+    const pages = await readNamedPages(namedPages(`${input.ask}\n${yours}`), ctx.notebookNamedPageFetch);
+    const context = [namedPagesContext(pages), carried?.text ?? ''].filter(Boolean).join('\n\n');
+    const drafted = await draftAsk(ctx, input.ask, undefined, context || undefined);
     if ('error' in drafted) return drafted;
     try {
-      const setup = setupFromDraft(ctx, drafted.text, drafted.draft, input.title);
+      const setup = withNamedPages(setupFromDraft(ctx, drafted.text, drafted.draft, input.title), pages);
       const nb = createNotebookFrom(ctx, carried ? withCarried(setup, carried) : setup);
-      // sua reads what was said before any step runs (its steps wait for the reading).
-      for (const g of nb.given ?? []) if (g.state === 'given' && !g.read) startGivenRead(ctx, nb.id, g.key);
+      readGivenFirst(ctx, nb);
       // It links back to the conversation it was asked in, and that conversation lists it.
       if (input.threadId) { NotebookStore.fromHandle(ctx.runStore.databaseHandle()).setAskedIn(nb.id, input.threadId); return { notebook: NotebookStore.fromHandle(ctx.runStore.databaseHandle()).get(nb.id) ?? nb }; }
       return { notebook: nb };

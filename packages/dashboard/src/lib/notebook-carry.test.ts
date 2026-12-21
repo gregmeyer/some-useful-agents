@@ -50,3 +50,17 @@ describe('conversationCarry', () => {
     expect(asksForTheConversation({ label: 'your LinkedIn profile' })).toBe(false);
   });
 });
+
+describe('namedPages', () => {
+  it('the web pages words name, once each, without sua\'s own or trailing punctuation', async () => {
+    const { namedPages } = await import('./notebook-named-page.js');
+    expect(namedPages('rebrand https://agentvision.example/, see http://127.0.0.1:3000/inbox/x and https://agentvision.example/ again; also https://b.example/p.')).toEqual(['https://agentvision.example/', 'https://b.example/p']);
+  });
+  it('a page with nothing to read is left out (never throws)', async () => {
+    const { readNamedPages } = await import('./notebook-named-page.js');
+    const pages = await readNamedPages(['https://a.example/', 'https://b.example/'], async (url) => (url.includes('a.')
+      ? { url, title: 'A', content: 'A page that says what it is, at some length.', method: 'browser', status: 200, truncated: false, error: null }
+      : Promise.reject(new Error('down'))));
+    expect(pages).toEqual([{ url: 'https://a.example/', host: 'a.example', title: 'A', content: 'A page that says what it is, at some length.' }]);
+  });
+});
