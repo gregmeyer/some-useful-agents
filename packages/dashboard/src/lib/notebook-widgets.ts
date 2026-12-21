@@ -962,9 +962,13 @@ function answerViews(nb: Notebook, active: readonly NotebookViewOption[], summar
     answer: writeup
       ? { question, label: `The lay of the land · ${SURE[sure.shown]}`, text: a.text, ...(how ? { next: how } : {}), nextLabel: 'How well checked:' }
       : { question, label: `${nb.briefOn ? 'Briefing' : 'Answer'} · ${SURE[sure.shown]}`, text: a.text, ...(how ? { next: how } : {}), nextLabel: 'How sure:', cover: subjectLeadPicture(nb, active) ?? answerCover(nb).src },
-    findings: a.findings.map((f) => { const t = findingStatus(nb, f, byId); return { text: f.text, refs: refs(f.from, f.text), ...(t ? { trace: t } : {}) }; }),
-    // Where its sources come from comes first when that's what to weigh, then where they disagree.
-    openQuestions: [...(caution ? [caution] : []), ...(a.contradictions ?? []).map((c) => `Sources disagree: ${c.text}`), ...a.open].map((text) => ({ text })),
+    // The case against it comes last among what it rests on, with its own sources: it's part of the argument, not a loose end.
+    findings: [
+      ...a.findings.map((f) => { const t = findingStatus(nb, f, byId); return { text: f.text, refs: refs(f.from, f.text), ...(t ? { trace: t } : {}) }; }),
+      ...(a.against ? [{ text: `The case against: ${a.against.text}`, refs: refs(a.against.from, a.against.text), trace: 'interpretation' as const }] : []),
+    ],
+    // Where its sources come from comes first when that's what to weigh, then where they disagree, then what would change it and what to test.
+    openQuestions: [...(caution ? [caution] : []), ...(a.contradictions ?? []).map((c) => `Sources disagree: ${c.text}`), ...(a.wouldChange ? [`What would change it: ${a.wouldChange}`] : []), ...(a.testNext ?? []).map((t) => `Test next: ${t}`), ...a.open].map((text) => ({ text })),
     answerSections,
     sources: sourcePoints(nb, entries),
     sourceCautions: caution ? [{ text: caution }] : [],

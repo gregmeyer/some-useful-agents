@@ -30,10 +30,10 @@ export function posterInputs(nb: Notebook, style?: string): { inputs: Record<str
   const page = (nb.given ?? []).find((g) => g.state === 'given' && g.label.startsWith(NAMED_PAGE_LABEL) && g.text);
   const url = page?.text?.split('\n')[0]?.trim() ?? '';
   if (!/^https?:\/\//i.test(url)) return { reason: 'A poster shows the page the question named, and this question named none.' };
-  const { question, text, confidence, basis, findings, open, contradictions, sections } = nb.answer;
+  const { question, text, confidence, basis, findings, open, contradictions, against, wouldChange, testNext, sections } = nb.answer;
   return {
     inputs: {
-      ANSWER: JSON.stringify({ question, text, confidence, basis, findings, open, contradictions, sections }),
+      ANSWER: JSON.stringify({ question, text, confidence, basis, findings, open, contradictions, against, wouldChange, testNext, sections }),
       PAGE_URL: url,
       PAGE_TEXT: (page!.text ?? '').split('\n').slice(1).join('\n').trim().slice(0, 6000),
       TITLE: nb.title,
