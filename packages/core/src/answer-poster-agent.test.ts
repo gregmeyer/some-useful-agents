@@ -1,0 +1,112 @@
+/**
+ * The answer-poster example agent: a model picks what goes on the poster
+ * and Fable draws it, but code decides what may be on it. Every number has
+ * to be the answer's, every phrase to mark has to be on the page, every
+ * quote the page's or the answer's, and the page's screenshot has to be in
+ * it. These run those steps on fixtures (no model, no network).
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn, spawnSync } from 'node:child_process';
+import { withShellHelpers } from './node-spawner.js';
+import { parseAgent } from './agent-yaml.js';
+
+const yaml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'agents', 'examples', 'answer-poster.yaml'), 'utf8');
+const hasPython = spawnSync('python3', ['--version']).status === 0;
+
+function shellNode(id: string, env: Record<string, string>): Promise<Record<string, unknown>> {
+  const node = parseAgent(yaml).nodes.find((n) => n.id === id) as { command: string };
+  return new Promise((resolve, reject) => {
+    const p = spawn('bash', ['-c', node.command], { env: withShellHelpers({ ...process.env, ...env } as Record<string, string>) });
+    let out = '';
+    let err = '';
+    p.stdout.on('data', (d) => { out += String(d); });
+    p.stderr.on('data', (d) => { err += String(d); });
+    p.on('close', (code) => { if (code !== 0) reject(new Error(err)); else resolve(JSON.parse(out.trim().split('\n').at(-1)!) as Record<string, unknown>); });
+  });
+}
+
+const ANSWER = JSON.stringify({
+  text: 'Lead with attention: AI’s share of committed code rose from 42% to 65% in a year (Sonar, 1,026 developers).',
+  findings: [{ text: 'Jellyfish shows 84% of users peak at one or two concurrent agents, 11.4% at three and 4.7% at four or more.' }],
+});
+const PAGE = 'Give your coding agents room to build. Manage multiple agents working in parallel. Give them direction, answer questions.';
+const pick = (p: Record<string, unknown>) => `<poster>${JSON.stringify({ skip: '', lead_label: 'Recommended lead', lead: 'Your coding agents are working. See which one needs you.', dropped: null, confidence: 'fairly sure', sources: ['Sonar', 'Jellyfish'],
+  blocks: [{ title: 'Why now', kind: 'change', items: [{ label: 'then', value: '42%' }, { label: 'now', value: '65%' }], caption: 'of code AI-made or assisted', source: 'Sonar' }],
+  marks: [{ phrase: 'Manage multiple agents working in parallel', note: '84% of Claude Code users peak at 1–2 at once', source: 'Jellyfish' }], ...p })}</poster>`;
+/** What shows on the page's first screen, one piece per line (web-screenshot's `visible`). */
+const SHOWN = 'Give your coding agents room to build.\nManage multiple agents working in parallel. Give them direction, answer questions.';
+const env = (extra: Record<string, string>) => ({ ANSWER, PAGE_TEXT: `${PAGE} Agents now do the bulk of the coding.`, PAGE_URL: 'https://rooms.example/', UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ visible: SHOWN }), ...extra });
+
+describe('answer-poster wiring', () => {
+  it('picks, checks in code, screenshots with the phrases, draws on Fable with one look, verifies, fixes only when needed, renders', () => {
+    const agent = parseAgent(yaml);
+    expect(agent.nodes.map((n) => n.id)).toEqual(['look', 'pick', 'check', 'shot', 'draw', 'verify', 'fix', 'final', 'render']);
+    // It looks at the page first, so a mark is chosen from what shows.
+    expect(agent.nodes.find((n) => n.id === 'look')).toMatchObject({ tool: 'web-screenshot', optional: true });
+    expect(agent.nodes.find((n) => n.id === 'pick')!.prompt).toContain('{{upstream.look.visible}}');
+    expect(agent.skills).toEqual(['drawing-artboards', 'drawing-scenes']);
+    expect(agent.nodes.find((n) => n.id === 'shot')).toMatchObject({ tool: 'web-screenshot', onlyIf: { upstream: 'check', field: 'ok', equals: true }, toolInputs: { find: '{{upstream.check.phrases}}' } });
+    expect(agent.nodes.find((n) => n.id === 'draw')).toMatchObject({ provider: 'claude', model: 'fable', tools: ['picture-from-svg'], maxTurns: 4 });
+    expect(agent.nodes.find((n) => n.id === 'fix')).toMatchObject({ onlyIf: { upstream: 'verify', field: 'ok', equals: false }, maxTurns: 1 });
+    expect(agent.nodes.find((n) => n.id === 'render')).toMatchObject({ tool: 'picture-from-svg', onlyIf: { upstream: 'final', field: 'ok', equals: true }, toolInputs: { svg: '{{upstream.final.svg}}', form: 'annotated-page' } });
+    // Only the drawing step has a tool; the pick never researches.
+    expect(agent.nodes.filter((n) => n.type === 'llm-prompt' && n.tools?.length).map((n) => n.id)).toEqual(['draw']);
+  });
+});
+
+describe.skipIf(!hasPython)('answer-poster check', () => {
+  it('a good pick passes, with the phrases to find; a mark not on the first screen is dropped; its sources are what it shows', async () => {
+    const out = await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ sources: ['Made-up Inc'], marks: [
+      { phrase: 'Manage multiple agents working in parallel', note: 'Most peak at 1–2 at once', source: 'Jellyfish' },
+      { phrase: 'Agents that never sleep', note: 'Not on the page', source: '' },
+      // On the page, but further down than the picture shows.
+      { phrase: 'Agents now do the bulk of the coding', note: 'Below the first screen', source: 'Sonar' },
+    ] }) }));
+    expect(out).toMatchObject({ ok: true, phrases: 'Manage multiple agents working in parallel', dropped_marks: 2 });
+    const poster = JSON.parse(String(out.poster)) as { marks: unknown[]; sources: string[] };
+    expect(poster.marks).toHaveLength(1);
+    expect(poster.sources).toEqual(['Sonar', 'Jellyfish']);
+  });
+
+  it("no picture of the page: no poster, and it says so", async () => {
+    expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({}), UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ visible: '' }) }))).toMatchObject({ ok: false, reason: "Couldn't take a picture of the page." });
+  });
+
+  it('no poster: when the model says why, a number the answer never gave, too few numbers, or no page', async () => {
+    expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: '<poster>{"skip": "The answer has no clear point."}</poster>' }))).toMatchObject({ ok: false, reason: 'The answer has no clear point.' });
+    const stray = await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ blocks: [{ title: 'Why now', kind: 'change', items: [{ label: 'then', value: '42%' }, { label: 'now', value: '71%' }], caption: '', source: 'Sonar' }] }) }));
+    expect(stray).toMatchObject({ ok: false, reason: expect.stringContaining("Numbers that aren't in the answer: 71.") });
+    const few = await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ blocks: [{ title: 'Why now', kind: 'number', items: [{ label: 'now', value: '65%' }], caption: '', source: 'Sonar' }] }) }));
+    expect(few).toMatchObject({ ok: false, reason: expect.stringContaining('Fewer than two') });
+    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: pick({}) }), PAGE_URL: '' })).toMatchObject({ ok: false, reason: expect.stringContaining('named no page') });
+  });
+});
+
+describe.skipIf(!hasPython)('answer-poster verify and final', () => {
+  const good = '<svg viewBox="0 0 1600 1000" width="1600" height="1000"><image href="run:shot-1.png" x="900" y="146" width="644" height="429"/><text x="56" y="222" font-size="64">Your coding agents are working.</text><text x="324" y="694">65%</text><text x="66" y="796">42%</text><text x="924" y="690">84% peak at 1–2 at once</text></svg>';
+
+  it('a drawing with only the answer\'s numbers, no made-up quotes and the screenshot in it passes, as the svg alone', async () => {
+    const out = await shellNode('verify', env({ UPSTREAM_DRAW_RESULT: `TITLE: Poster\nFORM: annotated-page\n${good}` }));
+    expect(out).toEqual({ ok: true, problems: '', svg: good });
+  });
+
+  it('a stray number, a quote that is neither the page\'s nor the answer\'s, or no screenshot fails, saying what', async () => {
+    const bad = good.replace('65%', '72%').replace('Your coding agents are working.', '“Agents that never sleep, ever again”').replace('href="run:shot-1.png"', 'href="#x"');
+    const out = await shellNode('verify', env({ UPSTREAM_DRAW_RESULT: bad }));
+    expect(out.ok).toBe(false);
+    expect(String(out.problems)).toContain("Numbers that aren't in the answer: 72.");
+    expect(String(out.problems)).toContain('Quotes that aren\'t the page\'s or the answer\'s words: "Agents that never sleep, ever again"');
+    expect(String(out.problems)).toContain("The page's screenshot isn't in it");
+    // A quote that is the page's own words is fine.
+    expect(await shellNode('verify', env({ UPSTREAM_DRAW_RESULT: good.replace('Your coding agents are working.', '“Manage multiple agents working in parallel.”') }))).toMatchObject({ ok: true });
+  });
+
+  it('final takes the fixed drawing when a fix ran, else the first', async () => {
+    const fixed = good.replace('Your coding agents are working.', 'Fixed lead.');
+    expect(await shellNode('final', env({ UPSTREAM_DRAW_RESULT: good.replace('65%', '72%'), UPSTREAM_FIX_RESULT: fixed }))).toEqual({ ok: true, problems: '', svg: fixed });
+    expect(await shellNode('final', env({ UPSTREAM_DRAW_RESULT: good, UPSTREAM_FIX_RESULT: '' }))).toEqual({ ok: true, problems: '', svg: good });
+  });
+});

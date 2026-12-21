@@ -60,7 +60,7 @@ export async function renderWithBrowser(
 }
 
 export type BrowserShot =
-  | { available: true; png: Buffer; title: string; finalUrl: string; status: number; width: number; height: number; views: Buffer[]; found?: PhraseBox[] }
+  | { available: true; png: Buffer; title: string; finalUrl: string; status: number; width: number; height: number; views: Buffer[]; found?: PhraseBox[]; visible?: string }
   | { available: false; reason: string };
 
 /** The tallest full-page shot kept (px); a longer page is cut at this height. */
@@ -119,7 +119,8 @@ export async function screenshotWithBrowser(
       views.push(await page.screenshot({ type: 'jpeg', quality: 70, fullPage: full, clip: { x: 0, y, width, height: Math.min(SHOT_VIEW_HEIGHT, height - y) } }));
     }
     const found = opts.find?.length ? await phraseBoxes(page, opts.find, height) : undefined;
-    return { available: true, png, title, finalUrl: page.url(), status: response?.status() ?? 200, width, height, views, ...(found ? { found } : {}) };
+    const visible = await visibleText(page, height);
+    return { available: true, png, title, finalUrl: page.url(), status: response?.status() ?? 200, width, height, views, visible, ...(found ? { found } : {}) };
   } catch (err) {
     return { available: false, reason: err instanceof Error ? err.message : String(err) };
   } finally {
@@ -176,6 +177,40 @@ async function phraseBoxes(page: import('playwright').Page, find: readonly strin
   })()`;
   const boxes = await page.evaluate(script) as PhraseBox[];
   return boxes.filter((b) => b.y >= 0 && b.y + b.height <= height);
+}
+
+/** The most visible text kept from a screenshot, in characters. */
+export const SHOT_VISIBLE_CHARS = 3000;
+
+/**
+ * The words that show on the picture (each text node that's at least partly
+ * within its height and drawn), in page order, one per line: what a drawing
+ * can mark, unlike text further down the page. Never throws.
+ */
+async function visibleText(page: import('playwright').Page, height: number): Promise<string> {
+  try {
+    const lines = await page.evaluate(`(() => {
+      const out = [];
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walk.nextNode())) {
+        const t = (n.textContent || '').replace(/\\s+/g, ' ').trim();
+        if (!t) continue;
+        const el = n.parentElement;
+        if (!el) continue;
+        const cs = getComputedStyle(el);
+        if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        const b = r.getBoundingClientRect();
+        const top = b.top + scrollY;
+        if (!b.width || !b.height || top >= ${String(height)} || top + b.height <= 0) continue;
+        out.push(t);
+      }
+      return out;
+    })()`) as string[];
+    return lines.join('\n').slice(0, SHOT_VISIBLE_CHARS);
+  } catch { return ''; }
 }
 
 export type BrowserFile =

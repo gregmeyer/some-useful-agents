@@ -568,6 +568,7 @@ const BUILTINS: BuiltinToolEntry[] = [
       url: { type: 'string', description: 'Final URL after redirects.' },
       title: { type: 'string', description: 'Page title.' },
       found: { type: 'array', description: 'Each phrase found: {text, x, y, width, height}, in the picture\'s pixels (none found: []).' },
+      visible: { type: 'string', description: 'The words that show on the picture, in page order, one piece per line (what a drawing can mark; text further down the page is left out).' },
       file: { type: 'string', description: "The picture's name with the run (e.g. research-1.png)." },
       path: { type: 'string', description: 'Where the picture is on disk.' },
       width: { type: 'number', description: 'Picture width, px.' },
@@ -589,7 +590,7 @@ const BUILTINS: BuiltinToolEntry[] = [
       const file = saveRunFile(ctx.runFiles, shot.png);
       const path = join(ctx.runFiles.dir, file);
       return {
-        url: shot.finalUrl, title: shot.title, file, path, width: shot.width, height: shot.height, status: shot.status, found: shot.found ?? [], error: null,
+        url: shot.finalUrl, title: shot.title, file, path, width: shot.width, height: shot.height, status: shot.status, found: shot.found ?? [], visible: shot.visible ?? '', error: null,
         result: `Took a screenshot of ${shot.finalUrl}${shot.title ? ` ("${shot.title}")` : ''}: ${String(shot.width)}×${String(shot.height)}px, kept with the run as ${file} (/runs/${ctx.runFiles.runId}/files/${file}). To put it in a drawing: <image href="run:${file}" …/>.${find.length ? ` Found ${String(shot.found?.length ?? 0)} of ${String(find.length)} phrases: ${JSON.stringify(shot.found ?? [])}.` : ''}${shot.views.length ? ` Attached: ${shot.views.length === 1 ? 'the page as it shows' : `the top of the page in ${String(shot.views.length)} pictures, in order`}${shot.views.length * SHOT_VIEW_HEIGHT < shot.height ? ` (the first ${String(shot.views.length * SHOT_VIEW_HEIGHT)}px)` : ''}.` : ''}`,
         // The model looks at these (if it can see images); they aren't kept as outputs.
         images: shot.views.map((v) => ({ data: v.toString('base64'), mimeType: 'image/jpeg' as const })),

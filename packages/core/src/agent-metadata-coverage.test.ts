@@ -73,6 +73,7 @@ export const METADATA_EXEMPT_AGENT_IDS: Readonly<Record<string, string>> = {
   'tool-refactorer': "sua's tool-refactor only: drafts the tool several agents share, never proposed",
   'agent-retooler': "sua's tool-refactor only: rewrites one agent to call the shared tool, never proposed",
   'notebook-drafter': 'New notebook only: drafts a notebook from a sentence, never proposed',
+  'answer-poster': "an answer's TL;DR only: drawn from that answer's own data, never proposed",
   'notebook-suggester': 'New notebook only: suggests notebooks from recent conversations, never proposed',
   'edition-editor': "Pulse's edition only: turns an ask about Today's edition into the changes it takes, never proposed",
   'board-reviewer': "a board's Improve button only: suggests agents to add or leave out for its goal, never proposed",

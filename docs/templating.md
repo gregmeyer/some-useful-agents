@@ -116,7 +116,7 @@ Downstream nodes reach those fields via the same `{{upstream.<id>.<field>}}` sha
     data: "{{upstream.parse.result}}"     # the stringified JSON
 ```
 
-For shell downstream nodes, each declared output is exported as `$UPSTREAM_<NODEID>_<FIELD>`.
+For shell downstream nodes, an upstream's outputs come as one JSON object in `$UPSTREAM_<NODEID>_OUTPUTS` (left out when it's too big for the environment); read a field from it, as in `json.loads(os.environ['UPSTREAM_LOOK_OUTPUTS'])['visible']`.
 
 ## Output widget placeholders
 
