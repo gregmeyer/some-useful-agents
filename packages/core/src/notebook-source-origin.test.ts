@@ -57,5 +57,8 @@ describe('where an answer\'s sources come from (ADR-0081)', () => {
     const two = sourceSpread([...urls, 'https://thenewstack.io/a', 'https://infoq.com/b'].map((u) => sourceOrigin(u, subjects)));
     expect(sourceSpreadCaution(two)).toBeUndefined();
     expect(sourceSpreadCaution(sourceSpread([]))).toBeUndefined();
+    // One outside publisher and nothing else: it rests on one source, not "the rest are their own pages ()".
+    const single = sourceSpread(['https://jellyfish.example/a', 'https://jellyfish.example/b'].map((u) => sourceOrigin(u, subjects)));
+    expect(sourceSpreadCaution(single)).toBe('It rests on one publisher (jellyfish.example); no second source confirms what it says.');
   });
 });

@@ -543,6 +543,12 @@ export interface NotebookAnswer {
   open: string[];
   /** Where its sources disagree (ADR-0083). */
   contradictions?: NotebookAnswerContradiction[];
+  /** The strongest case against what it concludes, citing what it rests on. */
+  against?: NotebookAnswerContradiction;
+  /** What, if it turned out true, would change the answer. */
+  wouldChange?: string;
+  /** What to try or check next to settle what's still uncertain (up to 3). */
+  testNext?: string[];
   /** What the answer was asked to give, as its own parts: the steps to take, a rubric or comparison, a few paragraphs. */
   sections?: NotebookAnswerSection[];
   /** A runbook at a glance (a recipe's card): how long it takes in all, for whom, and what you end with. */
@@ -4780,6 +4786,8 @@ export function cleanAnswer(raw: unknown, optionIds: ReadonlySet<string>, questi
     if (!t) return undefined;
     const from = (Array.isArray(o.from) ? o.from : []).filter((id): id is string => typeof id === 'string' && optionIds.has(id));
     const kind = o.kind === 'fact' || o.kind === 'interpretation' ? o.kind : undefined;
+    // A judgment says what it rests on: one that cites nothing isn't kept.
+    if (kind === 'interpretation' && !from.length) return undefined;
     // A finding about a group cites each of them (a row naming 12 jobs, 12 sources), not the first few.
     return { text: t, from: [...new Set(from)].slice(0, ANSWER_CITES), ...(kind ? { kind } : {}) };
   }).filter((f): f is NotebookAnswerFinding => !!f).slice(0, 6);
@@ -4791,13 +4799,20 @@ export function cleanAnswer(raw: unknown, optionIds: ReadonlySet<string>, questi
     const from = [...new Set((Array.isArray(o.from) ? o.from : []).filter((id): id is string => typeof id === 'string' && optionIds.has(id)))];
     return t && from.length >= 2 ? { text: t, from: from.slice(0, ANSWER_CITES) } : undefined;
   }).filter((c): c is NotebookAnswerContradiction => !!c).slice(0, 3);
+  // The case against it, what would change it, what to test next: the case against cites what it rests on, or it isn't one.
+  const ag = (v.against && typeof v.against === 'object' ? v.against : typeof v.against === 'string' ? { text: v.against } : {}) as Record<string, unknown>;
+  const agText = line(ag.text, 300);
+  const agFrom = [...new Set((Array.isArray(ag.from) ? ag.from : []).filter((id): id is string => typeof id === 'string' && optionIds.has(id)))];
+  const against = agText && agFrom.length ? { text: agText, from: agFrom.slice(0, ANSWER_CITES) } : undefined;
+  const wouldChange = line(v.would_change ?? v.wouldChange, 240);
+  const testNext = (Array.isArray(v.test_next ?? v.testNext) ? (v.test_next ?? v.testNext) as unknown[] : []).map((x) => line(x, 200)).filter(Boolean).slice(0, 3);
   const sections = cleanAnswerSections(v.sections, optionIds, opts.criteria ?? [], line, opts.amounts ?? [], opts.briefing);
   // A runbook at a glance: each a short line, kept only when the answer has steps to take.
   const g = (v.glance && typeof v.glance === 'object' ? v.glance : {}) as Record<string, unknown>;
   const glance = sections.some((x) => x.kind === 'steps') ? { ...(line(g.time, 40) ? { time: line(g.time, 40) } : {}), ...(line(g.level, 60) ? { level: line(g.level, 60) } : {}), ...(line(g.makes, 120) ? { makes: line(g.makes, 120) } : {}) } : {};
   // A runbook as a lesson: kept only with steps to take, and only when it says something.
   const lesson = sections.some((x) => x.kind === 'steps') ? cleanRunbookLesson(v.lesson, line) : undefined;
-  return { question: line(question, 240), text, confidence, ...(basis ? { basis } : {}), findings, open, ...(contradictions.length ? { contradictions } : {}), ...(sections.length ? { sections } : {}), ...(Object.keys(glance).length ? { glance } : {}), ...(lesson ? { lesson } : {}), at, by };
+  return { question: line(question, 240), text, confidence, ...(basis ? { basis } : {}), findings, open, ...(contradictions.length ? { contradictions } : {}), ...(against ? { against } : {}), ...(wouldChange ? { wouldChange } : {}), ...(testNext.length ? { testNext } : {}), ...(sections.length ? { sections } : {}), ...(Object.keys(glance).length ? { glance } : {}), ...(lesson ? { lesson } : {}), at, by };
 }
 
 /** One part of a briefing on a subject (ADR-0080): its title on the page, and how a done-when names it. */

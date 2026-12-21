@@ -154,5 +154,7 @@ export function sourceSpreadCaution(spread: SourceSpread): string | undefined {
   const own = spread.byPublisher.filter((p) => p.whose).map((p) => `${p.publisher} ${String(p.pages)}`).join(', ');
   const pages = `${String(spread.pages)} source${spread.pages === 1 ? '' : 's'}`;
   if (spread.outside === 0) return `All ${pages} it rests on are the subjects' own pages (${own}); none from outside them confirms what they say.`;
+  // One publisher, from outside, and nothing else: no second source confirms it (there are no own pages to compare with).
+  if (!own) return `It rests on one publisher (${spread.byPublisher.find((p) => !p.whose)!.publisher}); no second source confirms what it says.`;
   return `Only one of its ${String(spread.publishers)} publishers is from outside the subjects (${spread.byPublisher.find((p) => !p.whose)!.publisher}); the rest are their own pages (${own}).`;
 }
