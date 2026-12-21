@@ -364,6 +364,8 @@ export interface DashboardContext {
   notebookPhotoDeps?: import('./lib/notebook-photo-action.js').PhotoDeps;
   /** Test seam: how an answer's check step reads a page for a quote (ADR-0082); real reads otherwise. */
   notebookTrace?: (url: string, quote: string) => Promise<'found' | 'missing' | 'unread' | 'no-quote'>;
+  /** Tests: read a page a question names (lib/notebook-named-page.ts) without the network. */
+  notebookNamedPageFetch?: (url: string) => Promise<import('@some-useful-agents/core').WebFetchResult>;
   /** Tests only: check a page for a person's photo without the network (core findPersonPhoto). */
   notebookPersonPhotoCheck?: (page: string, name: string, want?: string) => Promise<import('@some-useful-agents/core').PersonPhotoFound | { why: string }>;
   /** Tests only: answer for research-one in a profile step (lib/notebook-profile.ts) instead of running it. */

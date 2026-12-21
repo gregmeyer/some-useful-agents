@@ -232,6 +232,64 @@ describe('a question asked in sua\'s bar starts the answer', () => {
     } finally { ctx.notebookDrafterRun = was.drafter; ctx.notebookGivenReaderRun = was.reader; }
   });
 
+  it('reads the page the question names first: the drafter plans from it, sua reads it before any step, and steps are told a namesake is not it', async () => {
+    const app = await makeApp({ straightThrough: false });
+    const { getContext } = await import('../context.js');
+    const { startAskedNotebook } = await import('../lib/notebook-request.js');
+    const { notebookBrief } = await import('../lib/notebook-pipeline.js');
+    const { NotebookStore } = await import('@some-useful-agents/core');
+    const ctx = getContext(app.locals);
+    const inbox = InboxStore.fromHandle(S.runStore.databaseHandle());
+    const thread = inbox.add({ priority: 'medium', source: 'manual', title: 'Rebrand', body: 'why now' })!;
+    inbox.addResponse(thread.id, 'user', 'What should lead a rebrand of https://rooms.example/ ?');
+    inbox.addResponse(thread.id, 'triage', 'I would lead with oversight ([survey](https://survey.example/agents)).');
+    const fetched: string[] = [];
+    S.namedPage = (url) => { fetched.push(url); return { url, title: 'Rooms', content: 'Give your coding agents room to build. Direct the work, not the windows: your attention is the bottleneck.', method: 'browser', status: 200, truncated: false, error: null }; };
+    const drafted: Record<string, string>[] = [];
+    const was = { drafter: ctx.notebookDrafterRun, reader: ctx.notebookGivenReaderRun };
+    ctx.notebookDrafterRun = async (inputs) => { drafted.push(inputs); return `<draft>${JSON.stringify({ title: 'Position the rebrand', statement: 'Why and why now.', params: [], criteria: ['A lead line'], fields: [], checks: [], stages: [], pipeline: [], steps: [{ title: 'Find sources', kind: 'find', target: 4 }, { title: 'Write the answer', kind: 'write', shape: 'answer' }] })}</draft>`; };
+    ctx.notebookGivenReaderRun = async () => `<read>${JSON.stringify({ summary: 'Read.', facts: [] })}</read>`;
+    try {
+      const out = await new Promise<{ notebook?: { id: string } } | { error: string }>((res) => startAskedNotebook(ctx, { ask: 'Make this an answer', threadId: thread.id }, res));
+      const id = (out as { notebook: { id: string } }).notebook.id;
+      // Only the page you named, not the source sua cited.
+      expect(fetched).toEqual(['https://rooms.example/']);
+      expect(drafted[0].CONTEXT).toMatch(/^The page they named, https:\/\/rooms\.example\/, says .*\nGive your coding agents room to build/);
+      const nb = NotebookStore.fromHandle(S.runStore.databaseHandle()).get(id)!;
+      expect(nb.given!.map((g) => g.label)).toEqual(['the page you named, rooms.example', 'what was said in the conversation it came from']);
+      expect(nb.given![0].text).toMatch(/^https:\/\/rooms\.example\/\nRooms\n\nGive your coding agents/);
+      expect(notebookBrief(nb)).toContain("It's about what's at https://rooms.example/ (read above, in its own words): pages about something else with the same name don't count");
+    } finally { ctx.notebookDrafterRun = was.drafter; ctx.notebookGivenReaderRun = was.reader; S.namedPage = undefined; }
+  });
+
+  it('with something to read first, its first step starts by itself once sua has read it (the greeting came while it was reading)', async () => {
+    const app = await makeApp({ straightThrough: true });
+    const { getContext } = await import('../context.js');
+    const { startAskedNotebook } = await import('../lib/notebook-request.js');
+    const { NotebookStore } = await import('@some-useful-agents/core');
+    const ctx = getContext(app.locals);
+    const inbox = InboxStore.fromHandle(S.runStore.databaseHandle());
+    const thread = inbox.add({ priority: 'medium', source: 'manual', title: 'Headphones', body: 'headphones' })!;
+    inbox.addResponse(thread.id, 'user', 'Best noise-cancelling headphones under $300 for flights?');
+    inbox.addResponse(thread.id, 'triage', 'Two good ones are on [this list](https://reviews.example/headphones).');
+    let letGo: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { letGo = r; });
+    const was = ctx.notebookGivenReaderRun;
+    ctx.notebookGivenReaderRun = async () => { await gate; return `<read>${JSON.stringify({ summary: 'A question about headphones.', facts: [{ label: 'Budget', value: 'under $300', quote: 'Best noise-cancelling headphones under $300 for flights?' }] })}</read>`; };
+    S.finderReply = () => '<notebook>{"entries":[{"kind":"option","title":"Pair A"},{"kind":"option","title":"Pair B"},{"kind":"option","title":"Pair C"},{"kind":"option","title":"Pair D"},{"kind":"option","title":"Pair E"}]}</notebook>';
+    try {
+      const out = await new Promise<{ notebook?: { id: string } } | { error: string }>((res) => startAskedNotebook(ctx, { ask: 'Best noise-cancelling headphones under $300 for flights', threadId: thread.id }, res));
+      const id = (out as { notebook: { id: string } }).notebook.id;
+      const store = NotebookStore.fromHandle(S.runStore.databaseHandle());
+      await new Promise((r) => setTimeout(r, 200));
+      // Still reading: nothing has started.
+      expect(store.get(id)!.steps![0].status).toBe('todo');
+      letGo();
+      for (let i = 0; i < 200 && store.get(id)!.steps![0].status === 'todo'; i++) await new Promise((r) => setTimeout(r, 25));
+      expect(store.get(id)!.steps![0].status).not.toBe('todo');
+    } finally { ctx.notebookGivenReaderRun = was; S.finderReply = undefined; }
+  });
+
   it('drafts it, makes it, starts it, and links it in the conversation it was asked in', async () => {
     const app = await makeApp({ straightThrough: true });
     const { getContext } = await import('../context.js');
