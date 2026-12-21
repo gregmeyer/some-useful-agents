@@ -11,10 +11,15 @@ import { join } from 'node:path';
 const drawn: Array<Record<string, unknown>> = [];
 vi.mock('./web-fetch/browser.js', async (orig) => ({
   ...(await orig<typeof import('./web-fetch/browser.js')>()),
-  htmlToPng: vi.fn(async (_html: string, opts: Record<string, unknown>) => {
-    drawn.push(opts);
+  htmlToPng: vi.fn(async (html: string, opts: Record<string, unknown>) => {
+    drawn.push({ ...opts, html });
     return { available: true, data: opts.keep === false ? Buffer.alloc(0) : Buffer.from('png'), ...(opts.view ? { view: Buffer.from('jpeg') } : {}) };
   }),
+  // A page's screenshot, with where the phrases asked for sit on it.
+  screenshotWithBrowser: vi.fn(async (_url: string, opts: { find?: string[] }) => ({
+    available: true, png: Buffer.from('shot'), title: 'Rooms', finalUrl: 'https://rooms.example/', status: 200, width: 1280, height: 900, views: [],
+    ...(opts.find ? { found: [{ text: opts.find[0], x: 64, y: 546, width: 325, height: 20 }] } : {}),
+  })),
 }));
 const { getBuiltinTool } = await import('./builtin-tools.js');
 
@@ -49,6 +54,21 @@ describe('picture-from-svg notes and look', () => {
       expect(drawn[0]).toMatchObject({ keep: false, view: true });
       expect(readdirSync(dir)).toEqual([]);
       expect(await tool.execute({ svg: reply, draft: 'true' }, {})).toMatchObject({ draft: true, error: null });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('a screenshot this run took goes into a drawing by name, and says where the phrases asked for sit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sua-svg-'));
+    try {
+      const shot = await getBuiltinTool('web-screenshot')!.execute({ url: 'https://rooms.example/', find: ['Manage multiple agents working in parallel', 'not there'] }, { runFiles: { runId: 'r1', nodeId: 'shot', dir } });
+      expect(shot).toMatchObject({ file: 'shot-1.png', found: [{ text: 'Manage multiple agents working in parallel', x: 64, y: 546, width: 325, height: 20 }] });
+      expect(String(shot.result)).toContain('To put it in a drawing: <image href="run:shot-1.png" …/>');
+      const out = await getBuiltinTool('picture-from-svg')!.execute({ svg: '<svg viewBox="0 0 1600 1000"><image href="run:shot-1.png" x="900" y="140" width="644" height="429"/><text x="930" y="420" font-size="26">On the picture</text></svg>' }, { runFiles: { runId: 'r1', nodeId: 'draw', dir } });
+      expect(out.error).toBeNull();
+      expect(String(drawn.at(-1)!.html)).toContain(`href="data:image/png;base64,${Buffer.from('shot').toString('base64')}"`);
+      expect(out.notes).toEqual([expect.stringMatching(/1 piece of text sits straight on a picture \("On the picture"\)/)]);
+      const bad = await getBuiltinTool('picture-from-svg')!.execute({ svg: '<svg viewBox="0 0 10 10"><image href="run:other-9.png"/></svg>' }, { runFiles: { runId: 'r1', nodeId: 'draw', dir } });
+      expect(bad).toMatchObject({ isError: true, error: 'This run has no picture named other-9.png.' });
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

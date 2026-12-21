@@ -20,6 +20,7 @@ import { htmlToPng, screenshotWithBrowser, SHOT_VIEW_HEIGHT } from './web-fetch/
 import { cleanSvg } from './svg-clean.js';
 import { artboardNotes, formOf } from './svg-lint.js';
 import { saveRunFile } from './run-files.js';
+import { holdRunPictures } from './svg-run-pictures.js';
 import { notebookTags, type Notebook } from './notebooks.js';
 import { findNotebook, notebookReadoutJson, notebookReadoutText, NOTEBOOK_READ_PARTS, type NotebookReadPart } from './notebook-readout.js';
 import { ExperimentStore, type Experiment } from './experiments.js';
@@ -560,11 +561,13 @@ const BUILTINS: BuiltinToolEntry[] = [
       url: { type: 'string', description: 'Absolute http(s) URL of the page.', required: true },
       full_page: { type: 'boolean', description: 'The whole page (true), or just the first screen (false).', default: false },
       width: { type: 'number', description: 'Browser width in px (320-1920).', default: 1280 },
+      find: { type: 'array', description: "Phrases to locate on the picture (up to 8, words as the page shows them): each one found comes back in `found` with where it sits, in the picture's pixels, so a drawing can mark it exactly. One not found (split across the page's parts, or below the picture) isn't returned." },
       timeout: { type: 'number', description: 'Timeout in seconds.', default: 30 },
     },
     {
       url: { type: 'string', description: 'Final URL after redirects.' },
       title: { type: 'string', description: 'Page title.' },
+      found: { type: 'array', description: 'Each phrase found: {text, x, y, width, height}, in the picture\'s pixels (none found: []).' },
       file: { type: 'string', description: "The picture's name with the run (e.g. research-1.png)." },
       path: { type: 'string', description: 'Where the picture is on disk.' },
       width: { type: 'number', description: 'Picture width, px.' },
@@ -575,7 +578,9 @@ const BUILTINS: BuiltinToolEntry[] = [
     async (inputs, ctx) => {
       const url = String(inputs.url ?? '');
       if (!ctx.runFiles) return { error: 'No place to keep a screenshot here (it is kept with a run).', result: 'No place to keep a screenshot here (it is kept with a run).', isError: true };
+      const find = (Array.isArray(inputs.find) ? inputs.find : typeof inputs.find === 'string' ? String(inputs.find).split('\n') : []).map(String).filter((f) => f.trim());
       const shot = await screenshotWithBrowser(url, {
+        ...(find.length ? { find } : {}),
         fullPage: inputs.full_page === true || inputs.full_page === 'true',
         ...(inputs.width != null ? { width: Number(inputs.width) } : {}),
         ...(inputs.timeout != null ? { timeoutSec: Number(inputs.timeout) } : {}),
@@ -584,8 +589,8 @@ const BUILTINS: BuiltinToolEntry[] = [
       const file = saveRunFile(ctx.runFiles, shot.png);
       const path = join(ctx.runFiles.dir, file);
       return {
-        url: shot.finalUrl, title: shot.title, file, path, width: shot.width, height: shot.height, status: shot.status, error: null,
-        result: `Took a screenshot of ${shot.finalUrl}${shot.title ? ` ("${shot.title}")` : ''}: ${String(shot.width)}×${String(shot.height)}px, kept with the run as ${file} (/runs/${ctx.runFiles.runId}/files/${file}).${shot.views.length ? ` Attached: ${shot.views.length === 1 ? 'the page as it shows' : `the top of the page in ${String(shot.views.length)} pictures, in order`}${shot.views.length * SHOT_VIEW_HEIGHT < shot.height ? ` (the first ${String(shot.views.length * SHOT_VIEW_HEIGHT)}px)` : ''}.` : ''}`,
+        url: shot.finalUrl, title: shot.title, file, path, width: shot.width, height: shot.height, status: shot.status, found: shot.found ?? [], error: null,
+        result: `Took a screenshot of ${shot.finalUrl}${shot.title ? ` ("${shot.title}")` : ''}: ${String(shot.width)}×${String(shot.height)}px, kept with the run as ${file} (/runs/${ctx.runFiles.runId}/files/${file}). To put it in a drawing: <image href="run:${file}" …/>.${find.length ? ` Found ${String(shot.found?.length ?? 0)} of ${String(find.length)} phrases: ${JSON.stringify(shot.found ?? [])}.` : ''}${shot.views.length ? ` Attached: ${shot.views.length === 1 ? 'the page as it shows' : `the top of the page in ${String(shot.views.length)} pictures, in order`}${shot.views.length * SHOT_VIEW_HEIGHT < shot.height ? ` (the first ${String(shot.views.length * SHOT_VIEW_HEIGHT)}px)` : ''}.` : ''}`,
         // The model looks at these (if it can see images); they aren't kept as outputs.
         images: shot.views.map((v) => ({ data: v.toString('base64'), mimeType: 'image/jpeg' as const })),
       };
@@ -595,7 +600,7 @@ const BUILTINS: BuiltinToolEntry[] = [
   def(
     'picture-from-svg',
     'Picture from a drawing',
-    "Turn an SVG drawing into a PNG picture kept with the run, so it can be shown and added to an answer. Give it the drawing (one <svg> with a width and height or a viewBox; text around it is ignored). Scripts, event handlers, embedded pages and anything it would fetch are taken out first. Returns where the picture is kept, notes on what in the drawing breaks an artboard's rules (number badges outside steps, stamped people, a grid of matching cards, text too small or in too many sizes), and the picture itself for a model that can see. draft: true draws it to look at without keeping it. Its result is JSON with title, graphic_path, width, height and notes.",
+    "Turn an SVG drawing into a PNG picture kept with the run, so it can be shown and added to an answer. Give it the drawing (one <svg> with a width and height or a viewBox; text around it is ignored). A picture already kept with this run (a screenshot from web-screenshot) goes in as <image href=\"run:NAME.png\" …/>, by its file name. Scripts, event handlers, embedded pages and anything it would fetch are taken out first. Returns where the picture is kept, notes on what in the drawing breaks an artboard's rules (number badges outside steps, stamped people, a grid of matching cards, text too small or in too many sizes), and the picture itself for a model that can see. draft: true draws it to look at without keeping it. Its result is JSON with title, graphic_path, width, height and notes.",
     {
       svg: { type: 'string', description: 'The drawing: one <svg>…</svg> (a reply holding one is fine).', required: true },
       title: { type: 'string', description: "What it is, for the picture's caption (blank: a `TITLE: …` line in the svg input).", default: '' },
@@ -617,8 +622,12 @@ const BUILTINS: BuiltinToolEntry[] = [
       const draft = inputs.draft === true || inputs.draft === 'true';
       if (!draft && !ctx.runFiles) return fail('No place to keep a picture here (it is kept with a run).');
       const text = String(inputs.svg ?? '');
-      const clean = cleanSvg(text);
-      if ('error' in clean) return fail(clean.error);
+      // Pictures kept with this run, by name: held aside while the drawing is cleaned, then put in as data.
+      const held = holdRunPictures(text, ctx.runFiles?.dir);
+      if ('error' in held) return fail(held.error);
+      const cleaned = cleanSvg(held.svg);
+      if ('error' in cleaned) return fail(cleaned.error);
+      const clean = { ...cleaned, svg: held.restore(cleaned.svg) };
       // Drawn at its own size (up to 2000px wide), twice as sharp; the view for a model is at its own size.
       const shown = Math.min(2000, clean.width);
       const html = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#fff}svg{display:block;width:${String(shown)}px;height:auto}</style>${clean.svg}`;
@@ -627,7 +636,7 @@ const BUILTINS: BuiltinToolEntry[] = [
       // A blank title falls back to a `TITLE: …` line the drawing's reply gives; the same for FORM.
       const given = String(inputs.title ?? '').trim() || (/^\s*TITLE:\s*(.+)$/im.exec(text)?.[1] ?? '');
       const title = given.replace(/\s+/g, ' ').trim().slice(0, 160);
-      const notes = artboardNotes(clean.svg, { form: String(inputs.form ?? '').trim() || formOf(text) });
+      const notes = artboardNotes(cleaned.svg, { form: String(inputs.form ?? '').trim() || formOf(text) });
       // The model looks at this (if it can see images); it isn't kept as an output.
       const view = png.view && png.view.length * 4 / 3 <= 1_500_000 ? [{ data: png.view.toString('base64'), mimeType: 'image/jpeg' as const }] : [];
       if (draft) {

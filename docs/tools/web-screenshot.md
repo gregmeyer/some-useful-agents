@@ -9,6 +9,7 @@ Take a **picture of a web page** as a browser shows it, and keep it with the run
 | `url` | string | yes | Absolute `http(s)` URL of the page |
 | `full_page` | boolean | no | The whole page (`true`, cut at 8000px tall) or just the first screen (`false`, the default) |
 | `width` | number | no | Browser width in px, 320–1920 (default 1280) |
+| `find` | array | no | Up to 8 phrases to locate on the picture, in the page's own words |
 | `timeout` | number | no | Timeout in seconds (default 30) |
 
 ## Outputs
@@ -21,9 +22,14 @@ Take a **picture of a web page** as a browser shows it, and keep it with the run
 | `path` | string | Where the picture is on disk |
 | `width`, `height` | number | Picture size, px |
 | `status` | number | HTTP status of the page |
+| `found` | array | Each phrase from `find` that shows on the picture: `{text, x, y, width, height}` in the picture's pixels |
 | `error` | string | Plain-English failure reason, or null on success |
 
 `result` says what was taken and where it's kept: `Took a screenshot of https://… ("Title"): 1280×900px, kept with the run as research-1.png (/runs/<id>/files/research-1.png).`
+
+## Finding phrases on the picture
+
+`find` lists phrases to locate, in the page's own words ("Manage multiple agents working in parallel"). Each one found comes back in `found` with the box it fills on the picture, so a drawing can ring or point at it exactly. The match ignores case and spacing and must be within one piece of the page's text. A phrase split across links or elements, or one below the picture (further down than the first screen), isn't returned, and nothing should be drawn for it. `result` lists what was found and how to use the picture in a drawing: `<image href="run:research-1.png" …/>` (see [picture-from-svg](picture-from-svg.md#pictures-from-the-same-run)).
 
 ## Where it's kept
 
