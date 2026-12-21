@@ -14,8 +14,8 @@
 #   check   code: every quote must be on the page word for word (curly
 #           quotes, dashes, spacing and capitals aside); the rest go, counted
 #
-# Its result is the read as JSON (<siteread>), for a site-read answer to file
-# (docs/notebooks.md "A site read"). It never gets past a sign-in, a bot
+# Its result is the read as JSON (<siteread>), the evidence a site review files
+# (docs/notebooks.md "Site reader"). It never gets past a sign-in, a bot
 # check or a cookie banner it would have to accept (web-screenshot stops or
 # notes it).
 id: site-reader
