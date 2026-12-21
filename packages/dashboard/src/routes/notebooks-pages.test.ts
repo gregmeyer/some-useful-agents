@@ -918,8 +918,8 @@ describe('notebook pipeline (G2–G3)', () => {
     await settle();
     steps = store.get(nb.id)!.steps!;
     expect(steps[0].status).toBe('done');
-    // Its agent found nothing new: the step stalled, and Move on comes first.
-    expect(steps[1]).toMatchObject({ status: 'stuck', stalled: true, tries: 1, note: '3 of 5 found' });
+    // Its agent found nothing new, then nothing on one wider try: the step stalled, and Move on comes first.
+    expect(steps[1]).toMatchObject({ status: 'stuck', stalled: true, tries: 2, note: '3 of 5 found' });
     said = thread();
     // It says why, on the step and in its card.
     expect(steps[1].why).toBe('Its last search found no new ones.');
