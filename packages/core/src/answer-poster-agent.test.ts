@@ -75,13 +75,21 @@ describe.skipIf(!hasPython)('answer-poster check', () => {
     expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({}), UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ visible: '' }) }))).toMatchObject({ ok: false, reason: "Couldn't take a picture of the page." });
   });
 
+  it('an answer without numbers: two lines it quotes are enough; a quote that is not the answer\'s words is not', async () => {
+    const said = JSON.stringify({ text: 'Your coding agents are working. See which one needs you.', findings: [{ text: 'Dictionary.com calls a hot dog "a sandwich consisting of a frankfurter in a split roll".' }, { text: 'Hodgman says sandwiches are "meant to be cut in half".' }] });
+    const quotes = (lines: string[]) => pick({ blocks: [{ title: 'Who says', kind: 'quotes', items: lines.map((value, i) => ({ label: `Source ${String(i + 1)}`, value })), caption: 'The split', source: 'Dictionary.com' }], marks: [] });
+    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: quotes(['a sandwich consisting of a frankfurter in a split roll', '“meant to be cut in half”']) }), ANSWER: said })).toMatchObject({ reason: '', ok: true });
+    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: quotes(['a sandwich consisting of a frankfurter in a split roll', 'a hot dog is a taco']) }), ANSWER: said })).toMatchObject({ ok: false, reason: expect.stringContaining("Quoted lines that aren't the answer's words: \"a hot dog is a taco") });
+    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: quotes(['meant to be cut in half']) }), ANSWER: said })).toMatchObject({ ok: false, reason: expect.stringContaining('Fewer than two') });
+  });
+
   it('no poster: when the model says why, a number the answer never gave, too few numbers, or no page', async () => {
     expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: '<poster>{"skip": "The answer has no clear point."}</poster>' }))).toMatchObject({ ok: false, reason: 'The answer has no clear point.' });
     const stray = await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ blocks: [{ title: 'Why now', kind: 'change', items: [{ label: 'then', value: '42%' }, { label: 'now', value: '71%' }], caption: '', source: 'Sonar' }] }) }));
     expect(stray).toMatchObject({ ok: false, reason: expect.stringContaining("Numbers that aren't in the answer: 71.") });
     const few = await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ blocks: [{ title: 'Why now', kind: 'number', items: [{ label: 'now', value: '65%' }], caption: '', source: 'Sonar' }] }) }));
     expect(few).toMatchObject({ ok: false, reason: expect.stringContaining('Fewer than two') });
-    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: pick({}) }), PAGE_URL: '' })).toMatchObject({ ok: false, reason: expect.stringContaining('named no page') });
+    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: pick({}) }), PAGE_URL: '' })).toMatchObject({ ok: false, reason: expect.stringContaining('no page to show') });
     // A lead in other words than the answer's misleads: no poster.
     expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ lead: 'Agents everywhere, all the time.' }) }))).toMatchObject({ ok: false, reason: expect.stringContaining("Its lead isn't the answer's own words") });
   });

@@ -1,12 +1,13 @@
 /**
  * An answer's poster: its TL;DR as one picture to share, drawn by the
- * answer-poster agent from the written answer and the page its question
- * named (agents/examples/answer-poster.yaml). Made on demand from the TL;DR
+ * answer-poster agent from the written answer and a page: the one its
+ * question named, else the web page its answer cites most
+ * (agents/examples/answer-poster.yaml). Made on demand from the TL;DR
  * page ("Make a poster"), in the background, within the question's budget;
  * the run counts toward that budget. The picture is filed with the answer's
  * pictures, and the newest one leads the TL;DR as the whole card.
  */
-import { NotebookStore, loadBrandTheme, perQuestionBudget, type Notebook } from '@some-useful-agents/core';
+import { NotebookStore, loadBrandTheme, perQuestionBudget, type Notebook, type NotebookEntry } from '@some-useful-agents/core';
 import { pictureStyle } from './brief-theme.js';
 import type { getContext } from '../context.js';
 import { inBackground } from './background.js';
@@ -24,22 +25,60 @@ export interface PosterState { since: string; status: 'working' | 'done' | 'fail
 /** A poster still "working" after this long failed somewhere it couldn't say (a restart): it shows as failed. */
 const STALE_MS = 15 * 60 * 1000;
 
-/** What a poster is drawn from: the answer, and the page its question named. Or why there can't be one. */
-export function posterInputs(nb: Notebook, style?: string): { inputs: Record<string, string> } | { reason: string } {
+/** How often each entry is cited across the answer's findings and sections, in the order first cited. */
+function citations(a: NonNullable<Notebook['answer']>): Map<string, number> {
+  const out = new Map<string, number>();
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    if (!v || typeof v !== 'object') return;
+    for (const [k, x] of Object.entries(v)) {
+      if (k === 'from' && Array.isArray(x)) x.forEach((id) => { if (typeof id === 'string') out.set(id, (out.get(id) ?? 0) + 1); });
+      else if (k !== 'previous') walk(x);
+    }
+  };
+  walk(a.findings);
+  walk(a.sections);
+  return out;
+}
+
+/** The page a poster shows: the one the question named, else the web page the answer cites most (first cited wins a tie). */
+export function posterPage(nb: Notebook, entries: readonly NotebookEntry[]): { url: string; text: string; about: string; named: boolean } | undefined {
+  const given = (nb.given ?? []).find((g) => g.state === 'given' && g.label.startsWith(NAMED_PAGE_LABEL) && g.text);
+  const named = given?.text?.split('\n')[0]?.trim() ?? '';
+  if (/^https?:\/\//i.test(named)) return { url: named, text: (given!.text ?? '').split('\n').slice(1).join('\n').trim(), about: 'The page the question named', named: true };
+  if (!nb.answer) return undefined;
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  let best: { e: NotebookEntry; n: number } | undefined;
+  for (const [id, n] of citations(nb.answer)) {
+    const e = byId.get(id);
+    if (!e || (e.kind !== 'evidence' && e.kind !== 'option') || !e.fingerprint || !/^https?:\/\//i.test(e.fingerprint)) continue;
+    if (!best || n > best.n) best = { e, n };
+  }
+  return best ? { url: best.e.fingerprint!, text: best.e.body ?? '', about: 'The source the answer cites most', named: false } : undefined;
+}
+
+/** What a poster is drawn from: the answer and its page (posterPage). Or why there can't be one. */
+export function posterInputs(nb: Notebook, entries: readonly NotebookEntry[], style?: string): { inputs: Record<string, string>; page: { url: string; named: boolean } } | { reason: string } {
   if (!nb.answer?.text) return { reason: 'There is no written answer to make a poster of yet.' };
-  const page = (nb.given ?? []).find((g) => g.state === 'given' && g.label.startsWith(NAMED_PAGE_LABEL) && g.text);
-  const url = page?.text?.split('\n')[0]?.trim() ?? '';
-  if (!/^https?:\/\//i.test(url)) return { reason: 'A poster shows the page the question named, and this question named none.' };
+  const page = posterPage(nb, entries);
+  if (!page) return { reason: 'A poster marks up a web page: the one the question named, or a source the answer cites. This answer has neither, so there is nothing to show.' };
   const { question, text, confidence, basis, findings, open, contradictions, against, wouldChange, testNext, sections } = nb.answer;
   return {
     inputs: {
       ANSWER: JSON.stringify({ question, text, confidence, basis, findings, open, contradictions, against, wouldChange, testNext, sections }),
-      PAGE_URL: url,
-      PAGE_TEXT: (page!.text ?? '').split('\n').slice(1).join('\n').trim().slice(0, 6000),
+      PAGE_URL: page.url,
+      PAGE_ABOUT: page.about,
+      PAGE_TEXT: page.text.slice(0, 6000),
       TITLE: nb.title,
       ...(style ? { STYLE: style } : {}),
     },
+    page: { url: page.url, named: page.named },
   };
+}
+
+/** Whether a "redraw the picture" ask is really asking for the poster (a marked-up page). */
+export function asksForPoster(ask: string): boolean {
+  return /\b(poster|annotat\w*|mark(?:ed)?[- ]up|screenshot|screen shot|ring(?:ed)? the|call[- ]?outs?)\b/i.test(ask);
 }
 
 /** The poster being drawn for a notebook, or how the last one ended. */
@@ -65,7 +104,7 @@ export function startAnswerPoster(ctx: Ctx, notebookId: string, onDone?: (p: Pro
   if (!nb) return { started: false, reason: 'No such notebook.' };
   if (posterState(ctx, notebookId)?.status === 'working') return { started: false, reason: 'sua is already drawing a poster for it.' };
   // In the answer page's look: its fonts and colours, the brand theme's when there is one.
-  const from = posterInputs(nb, pictureStyle(ctx.dataDir ? loadBrandTheme(ctx.dataDir) : undefined));
+  const from = posterInputs(nb, store.entries(nb.id, 1000), pictureStyle(ctx.dataDir ? loadBrandTheme(ctx.dataDir) : undefined));
   if ('reason' in from) return { started: false, reason: from.reason };
   const spent = questionSpend(ctx, store, notebookId);
   const budget = perQuestionBudget(ctx.llmSettingsStore?.get().spendLimits);

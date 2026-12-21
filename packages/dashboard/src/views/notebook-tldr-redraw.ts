@@ -34,7 +34,12 @@ export function tldrSpecWords(spec: TldrSpec | undefined): string {
   return `${size.name}${size.height ? ` ${String(size.width)}×${String(size.height)}` : ''} · ${spec.tone} · ${lay}${spec.picture === 'drawing' ? ' · its drawing' : spec.picture === 'none' ? ' · no picture' : ''}${spec.headline ? ' · with a headline' : ''}`;
 }
 
-export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; /** The answer poster: why there can't be one (`cant`), and the one being drawn or how the last ended. */ poster?: { cant?: string; state?: PosterState; /** When the poster that's the picture now was drawn (it leads the card). */ leads?: string; /** The answer was rewritten after its poster: the poster no longer leads. */ stale?: boolean }; undos: number; /** What the notebook's page prefers, in words (tldrPreferenceWords). */ prefer?: string; flash?: { kind: 'error' | 'info' | 'ok'; message: string } }): string {
+/** A page's address without https:// and www, for saying which page. */
+function hostOf(url: string): string {
+  try { const u = new URL(url); return (u.hostname.replace(/^www\./, '') + (u.pathname.length > 1 ? u.pathname : '')).slice(0, 80); } catch { return url.slice(0, 80); }
+}
+
+export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; /** The answer poster: why there can't be one (`cant`), and the one being drawn or how the last ended. */ poster?: { cant?: string; /** The page it would mark up, and whether the question named it (else it's the source the answer cites most). */ page?: { url: string; named: boolean }; state?: PosterState; /** When the poster that's the picture now was drawn (it leads the card). */ leads?: string; /** The answer was rewritten after its poster: the poster no longer leads. */ stale?: boolean }; undos: number; /** What the notebook's page prefers, in words (tldrPreferenceWords). */ prefer?: string; flash?: { kind: 'error' | 'info' | 'ok'; message: string } }): string {
   const { nb, state } = args;
   const id = encodeURIComponent(nb.id);
   const spec = nb.tldr;
@@ -63,11 +68,14 @@ export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; 
         </section>
         ${drawing ? working({ size: 'panel', title: 'sua is drawing a poster', text: 'Looking at the page, choosing what goes on it from the answer, drawing it and checking every number and quote. About five minutes. You can leave this page: the picture changes when it\'s done.', since: args.poster!.state!.since }) : html``}
         ${args.poster?.state?.status === 'failed' ? html`<div class="flash flash--error nbt__failed" role="alert"><p>${args.poster.state.error ?? 'sua couldn\'t draw a poster.'} The picture is as it was.</p></div>` : html``}
-        ${!args.poster?.cant ? html`<section class="nbt__poster" aria-labelledby="nbt-poster-h">
+        ${args.poster ? html`<section class="nbt__poster" aria-labelledby="nbt-poster-h">
           <h2 class="nbt__h" id="nbt-poster-h">Make a poster</h2>
-          ${args.poster?.stale ? html`<p class="nbt__about"><strong>The poster is out of date:</strong> the answer was rewritten after it was drawn, so it no longer leads the picture. Make a new one.</p>` : html``}
-          <p class="nbt__about">One picture of the answer: its point first, the numbers behind it, and the page the question named, marked where the answer speaks to it. Every number and quote is checked against the answer and the page. About five minutes and a dollar or two, within this question's budget.</p>
-          ${form('poster', 'Make a poster', 'btn btn--primary btn--sm')}
+          ${args.poster.stale ? html`<p class="nbt__about"><strong>The poster is out of date:</strong> the answer was rewritten after it was drawn, so it no longer leads the picture. Make a new one.</p>` : html``}
+          <p class="nbt__about">One picture of the answer: its point first, the numbers or quoted lines behind it, and a web page marked where the answer speaks to it. Every number and quote is checked against the answer and the page. About five minutes and a dollar or two, within this question's budget.</p>
+          ${args.poster.cant
+            ? html`<p class="nbt__about nbt__cant">${args.poster.cant}</p>`
+            : html`<p class="nbt__about">It marks up ${args.poster.page ? html`<strong>${hostOf(args.poster.page.url)}</strong>, ${args.poster.page.named ? 'the page the question named' : 'the source the answer cites most'}` : 'the page'}. You can also type “make it a poster” below.</p>
+          ${form('poster', 'Make a poster', 'btn btn--primary btn--sm')}`}
         </section>` : html``}
         ${state?.status === 'working' ? working({ size: 'panel', title: 'sua is redrawing the picture', said: state.ask, text: 'Composing the card: its size, tone and what leads. Usually under a minute. You can leave this page: the picture changes when it\'s done.', since: state.since }) : html``}
         ${state?.status === 'failed' ? html`<div class="flash flash--error nbt__failed" role="alert"><p>${state.error ?? 'sua couldn\'t redraw it.'} The picture is as it was.</p>

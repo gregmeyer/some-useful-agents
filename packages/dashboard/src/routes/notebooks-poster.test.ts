@@ -18,7 +18,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 describe('Make a poster', () => {
   const get = async (app: Awaited<ReturnType<typeof makeApp>>, path: string) => (await request(app).get(path).set('Host', `127.0.0.1:${PORT}`).set('Cookie', COOKIE)).text;
-  const post = (app: Awaited<ReturnType<typeof makeApp>>, path: string) => request(app).post(path).set('Host', `127.0.0.1:${PORT}`).set('Origin', `http://127.0.0.1:${PORT}`).set('Cookie', COOKIE).type('form').send({});
+  const post = (app: Awaited<ReturnType<typeof makeApp>>, path: string, body: Record<string, string> = {}) => request(app).post(path).set('Host', `127.0.0.1:${PORT}`).set('Origin', `http://127.0.0.1:${PORT}`).set('Cookie', COOKIE).type('form').send(body);
   const answered = async (named = true) => {
     const app = await makeApp();
     const { NotebookStore } = await import('@some-useful-agents/core');
@@ -32,14 +32,46 @@ describe('Make a poster', () => {
   it('what it is drawn from: the answer and the named page, in the answer page\'s look; or why not', async () => {
     const { posterInputs } = await import('../lib/notebook-poster.js');
     const { nb, store } = await answered();
-    const from = posterInputs(nb, 'Fonts: Charter.');
+    const from = posterInputs(nb, [], 'Fonts: Charter.');
     if ('reason' in from) throw new Error(from.reason);
-    expect(from.inputs).toMatchObject({ PAGE_URL: 'https://rooms.example/', PAGE_TEXT: 'Rooms\n\nGive your coding agents room to build.', TITLE: 'Position the rebrand', STYLE: 'Fonts: Charter.' });
+    expect(from.inputs).toMatchObject({ PAGE_URL: 'https://rooms.example/', PAGE_ABOUT: 'The page the question named', PAGE_TEXT: 'Rooms\n\nGive your coding agents room to build.', TITLE: 'Position the rebrand', STYLE: 'Fonts: Charter.' });
     expect(JSON.parse(from.inputs.ANSWER)).toMatchObject({ text: expect.stringContaining('42% to 65%'), findings: [{ text: 'Sonar: 65% of committed code.' }, { text: 'Jellyfish: 84% peak at one or two.' }] });
     const unanswered = store.create({ title: 'Nothing yet' });
-    expect(posterInputs(unanswered)).toEqual({ reason: 'There is no written answer to make a poster of yet.' });
+    expect(posterInputs(unanswered, [])).toEqual({ reason: 'There is no written answer to make a poster of yet.' });
     const { nb: noPage } = await answered(false);
-    expect(posterInputs(noPage)).toEqual({ reason: 'A poster shows the page the question named, and this question named none.' });
+    expect(posterInputs(noPage, [])).toEqual({ reason: 'A poster marks up a web page: the one the question named, or a source the answer cites. This answer has neither, so there is nothing to show.' });
+  });
+
+  it('no page named: it marks up the source the answer cites most; the TL;DR page says which, and a typed "poster" ask makes one', async () => {
+    const { posterInputs, asksForPoster } = await import('../lib/notebook-poster.js');
+    const { app, store, nb: noPage, ctx } = await answered(false);
+    const once = store.addEntry(noPage.id, { kind: 'evidence', title: 'NBC', body: 'covers a split roll', by: 'you', source: 'https://nbc.example/hot-dog' });
+    const most = store.addEntry(noPage.id, { kind: 'evidence', title: 'Dictionary', body: 'a sandwich consisting of a frankfurter in a split roll', by: 'you', source: 'https://www.dict.example/browse/hot-dog' });
+    const unsourced = store.addEntry(noPage.id, { kind: 'evidence', title: 'A note', body: 'no page', by: 'you' });
+    store.setAnswer(noPage.id, { question: 'Is a hot dog a sandwich?', by: 'agent:notebook-writer', text: 'Yes, by the dictionary.', confidence: 'medium', basis: 'Dictionaries.', findings: [{ text: 'NBC covers a split roll.', from: [once.id] }, { text: 'The dictionary calls it a sandwich.', from: [most.id, unsourced.id] }, { text: 'Both sides disagree on the definition.', from: [most.id, once.id, unsourced.id, unsourced.id] }], open: [], at: new Date().toISOString() });
+    const nb = store.get(noPage.id)!;
+    // Cited twice each; the first cited wins the tie. A note with no page never counts.
+    const from = posterInputs(nb, store.entries(nb.id, 100));
+    if ('reason' in from) throw new Error(from.reason);
+    expect(from.inputs).toMatchObject({ PAGE_URL: 'https://nbc.example/hot-dog', PAGE_ABOUT: 'The source the answer cites most', PAGE_TEXT: 'covers a split roll' });
+    expect(from.page).toEqual({ url: 'https://nbc.example/hot-dog', named: false });
+    const page = await get(app, `/notebooks/${nb.id}/tldr`);
+    expect(page).toContain('<strong>nbc.example/hot-dog</strong>, the source the answer cites most');
+    expect(asksForPoster('make an annotated tldr')).toBe(true);
+    expect(asksForPoster('Make it a poster')).toBe(true);
+    expect(asksForPoster('Make it suitable for sharing on LinkedIn')).toBe(false);
+    let ran = false;
+    ctx.notebookPosterRun = async () => { ran = true; return { runId: 'run-poster-3', status: 'completed', result: JSON.stringify({ ok: false, reason: 'x' }) }; };
+    try {
+      expect((await post(app, `/notebooks/${nb.id}/tldr/redraw`, { ask: 'make an annotated tldr' })).headers.location).toBe(`/notebooks/${nb.id}/tldr`);
+      for (let i = 0; i < 100 && ctx.notebookPosters?.get(nb.id)?.status === 'working'; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(ran).toBe(true);
+    } finally { ctx.notebookPosterRun = undefined; }
+    // No page at all: the TL;DR page says why instead of hiding the option, and so does a typed ask.
+    const bare = store.create({ title: 'Nothing to mark up' } as never);
+    store.setAnswer(bare.id, { question: 'Why?', by: 'agent:notebook-writer', text: 'Because.', confidence: 'low', basis: '', findings: [], open: [], at: new Date().toISOString() });
+    expect(await get(app, `/notebooks/${bare.id}/tldr`)).toContain('This answer has neither, so there is nothing to show.');
+    expect(decodeURIComponent((await post(app, `/notebooks/${bare.id}/tldr/redraw`, { ask: 'annotate it' })).headers.location)).toContain('This answer has neither');
   });
 
   it('from the TL;DR page: it works in the background, files the picture, and the poster becomes the whole card', async () => {

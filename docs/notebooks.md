@@ -333,7 +333,7 @@ To have one **drawn** (pictures, not text in boxes), ask for an illustration, il
 - **Quotes are checked in code:** every quote must be on the page word for word, with curly quotes, dashes, spacing and capitals aside. A quote that isn't is dropped, and the read says how many were checked and dropped.
 - **Cost:** on agentvision.app, a read took about two minutes and cost $0.79, with 29 quotes checked and none dropped.
 
-**The answer poster.** [Answer poster](../agents/examples/answer-poster.yaml) draws an answer's TL;DR as one picture to share: the answer's point first and biggest, the numbers behind it, and the page the question named, screenshotted and marked where the answer speaks to it ("Their page leads on parallel agents · 84% of Claude Code users peak at 1–2 at once (Jellyfish)"). It's drawn from the written answer only, with no new research:
+**The answer poster.** [Answer poster](../agents/examples/answer-poster.yaml) draws an answer's TL;DR as one picture to share: the answer's point first and biggest, the numbers or quoted lines behind it, and the page the question named, screenshotted and marked where the answer speaks to it ("Their page leads on parallel agents · 84% of Claude Code users peak at 1–2 at once (Jellyfish)"). It's drawn from the written answer only, with no new research:
 
 1. **A look at the page.** [web-screenshot](tools/web-screenshot.md) takes its first screen and the words that show on it, since a mark can only go where something is visible.
 2. **What goes on it.** A model picks the lead, at most two blocks of numbers, an earlier idea the answer replaced, and up to three places on the page to mark.
@@ -343,6 +343,12 @@ To have one **drawn** (pictures, not text in boxes), ask for an illustration, il
 6. **Code checks the drawing.** Numbers on it must be the answer's, quotes must be the page's or the answer's, and the screenshot must be in it. One fix is tried when something's wrong; then it's kept, or there's no poster.
 
 It takes about the time and cost of an artboard: on the AgentVision answer, about four minutes and $1.64. You start it from an answer's TL;DR page, with **Make a poster** (see [The TL;DR picture](#the-tldr-picture)).
+
+**Which page it marks up.** It uses the page the question named. When the question named none, it uses the web page the answer cites most (the first one cited wins a tie). The TL;DR page says which page it will use. When there's no page at all, it says why instead of hiding **Make a poster**.
+
+**Answers without numbers.** An answer that rests on what sources say, like a definition or a ruling, can show two or three of the lines it quotes instead of numbers. Code checks that each line is the answer's own words.
+
+**Asking for it in words.** Typing "make it a poster", "annotated" or "mark up the page" into **Redraw it** makes the poster, or says why it can't.
 
 The photo of who a notebook is **about** (a person's photo on a person or meeting briefing, their company's logo) is part of what sua learned about them, so it's a correction: give a link, or ask for a new one and sua finds one that is clearly them, shows it, and offers the change.
 

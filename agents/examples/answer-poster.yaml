@@ -1,6 +1,7 @@
 # Answer poster — an answer's TL;DR as one picture you can share: the
-# answer's point first and biggest, the numbers behind it, and the page the
-# question named, screenshotted and marked where the answer speaks to it.
+# answer's point first and biggest, the numbers (or quoted lines) behind
+# it, and a page screenshotted and marked where the answer speaks to it:
+# the page the question named, else the source the answer cites most.
 # Drawn from the written answer only: no new research.
 #
 #   look    the page's first screen: the words that show on it (a mark can
@@ -28,8 +29,8 @@ id: answer-poster
 name: Answer poster
 description: >
   Draws an answer's TL;DR as one shareable picture: the point first, the
-  numbers behind it, and the page the question named, marked where the
-  answer speaks to it.
+  numbers or quoted lines behind it, and a page (the one the question
+  named, else the source it cites most) marked where the answer speaks to it.
 status: active
 source: examples
 mcp: false
@@ -52,7 +53,12 @@ inputs:
   PAGE_URL:
     type: string
     required: true
-    description: The page the question named (the subject's own site).
+    description: The page to show (the one the question named, else the source the answer cites most).
+  PAGE_ABOUT:
+    type: string
+    required: false
+    default: "The page the question named"
+    description: What that page is to the answer, in a few words ("The page the question named", "The source the answer cites most").
   PAGE_TEXT:
     type: string
     required: false
@@ -98,14 +104,15 @@ nodes:
       add nothing it doesn't say.
 
       The answer (JSON): {{inputs.ANSWER}}
-      The page the question named: {{inputs.PAGE_URL}}
+      {{inputs.PAGE_ABOUT}}: {{inputs.PAGE_URL}}
       What that page says: {{inputs.PAGE_TEXT}}
       What shows on its first screen, one piece per line (marks come only
       from these words): {{upstream.look.visible}}
 
       Say there's no poster ("skip": why, in one sentence) when the answer
-      has no clear point to lead with, fewer than two numbers with a named
-      source, or its confidence is low.
+      has no clear point to lead with, or its confidence is low, or it has
+      neither two numbers with a named source nor two lines it quotes from
+      named sources.
 
       Otherwise:
       - "lead_label": what the lead is, 1-3 words ("Recommended lead",
@@ -120,7 +127,11 @@ nodes:
         Never something the page says.
       - "blocks": one or two, each the reason for the lead:
         {"title": 1-4 words ("Why now"), "kind": "change" (a value then
-        and now), "bars" (2-4 values of one measure) or "number",
+        and now), "bars" (2-4 values of one measure), "number", or
+        "quotes" (2-3 lines the answer quotes, each "label" the source's
+        name and "value" its words copied exactly as the answer quotes
+        them, at most 20 words: for an answer that rests on what sources
+        say, not on numbers),
         "items": [{"label": 1-3 words, "value": as the answer writes it,
         "%" and all}], "caption": at most 8 words, "source": the
         publisher's name}.
@@ -129,7 +140,8 @@ nodes:
         what shows on its first screen (not further down the page), "note": at most 14 words in the answer's
         terms, "source": the publisher behind a number in the note, or
         ""}. Mark what the page claims, fairly: describe and cite, never
-        mock.
+        mock. When the page is a source rather than the subject, mark the
+        lines the answer rests on.
       - "confidence": the answer's ("fairly sure").
 
       Reply with only:
@@ -194,13 +206,20 @@ nodes:
       elif lead.rstrip(".") not in said:
           problems.append("Its lead isn't the answer's own words: \"" + str(pick.get("lead"))[:80] + "\".")
       if not os.environ.get("PAGE_URL", "").strip():
-          problems.append("The question named no page to show.")
+          problems.append("There's no page to show: the question named none and the answer cites no web page.")
       elif not shown:
           problems.append("Couldn't take a picture of the page.")
       blocks = [b for b in (pick.get("blocks") or []) if isinstance(b, dict)][:2]
       values = [i.get("value") for b in blocks for i in (b.get("items") or []) if isinstance(i, dict)]
-      if len([v for v in values if numbers(v)]) < 2:
-          problems.append("Fewer than two of the answer's numbers to show.")
+      # Quoted lines must be the answer's words (as it quotes them); an answer with no numbers can show two of those instead.
+      def quoted(b):
+          return [flat(i.get("value")).replace("“", '"').replace("”", '"').replace("’", "'").strip(' "') for i in (b.get("items") or []) if isinstance(i, dict) and i.get("value")]
+      lines = [q for b in blocks if b.get("kind") == "quotes" for q in quoted(b)]
+      bad = [q for q in lines if q.rstrip(".") not in said]
+      if bad:
+          problems.append("Quoted lines that aren't the answer's words: \"" + bad[0][:60] + "\".")
+      if len([v for v in values if numbers(v)]) < 2 and len([q for q in lines if q.rstrip(".") in said]) < 2:
+          problems.append("Fewer than two of the answer's numbers or quoted lines to show.")
       words = [pick.get("lead"), (pick.get("dropped") or {}).get("text") if isinstance(pick.get("dropped"), dict) else ""]
       words += [b.get("caption") for b in blocks] + values + [m.get("note") for m in (pick.get("marks") or []) if isinstance(m, dict)]
       stray = sorted({n for w in words for n in numbers(w) if n not in have})
@@ -263,7 +282,10 @@ nodes:
         screenshot. Then a rule, then the blocks side by side: a "change"
         as a two-point slope with both values, the new one big in the
         accent; a
-        "bars" as bars to scale with their values; each with its caption
+        "bars" as bars to scale with their values; "quotes" as short
+        pull quotes stacked (each line in curly quotes, its source's name
+        under it, small caps; when the answer sides with one, that one in
+        the accent); each with its caption
         and source.
       - Right, about 40%: the screenshot in a plain browser frame (its
         address, {{inputs.PAGE_URL}} without https://, written as text in

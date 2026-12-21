@@ -5,7 +5,7 @@
  * with a flash.
  */
 import { ANSWER_POSTER_ID } from '../views/notebook-tldr.js';
-import { clearPosterState, posterInputs, posterState, startAnswerPoster } from '../lib/notebook-poster.js';
+import { asksForPoster, clearPosterState, posterInputs, posterState, startAnswerPoster } from '../lib/notebook-poster.js';
 import { answerAgentFunction } from '../lib/a2ui-agent-functions.js';
 import { inBackground } from '../lib/background.js';
 import { briefChartPictures } from '../lib/brief-charts.js';
@@ -1622,14 +1622,14 @@ notebooksRouter.get('/notebooks/:id/tldr', (req: Request, res: Response) => {
   clearTldrRedraw(ctx, nb.id);
   clearPosterState(ctx, nb.id);
   const prefer = tldrPreferenceWords(tldrPreferenceFor(nb, redrawCard(ctx, s, nb)));
-  const can = posterInputs(nb);
+  const can = posterInputs(nb, s.entries(nb.id, 1000));
   // The poster that's the picture now (the newest picture, leading the card), and when it was drawn.
   const lead = redrawCard(ctx, s, nb).photos?.[0];
   const leads = lead?.poster && lead.at ? new Date(lead.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : undefined;
   // A poster drawn before the answer was rewritten: it's kept under Pictures, but no longer leads.
   const all = answerPictures(ctx, s, nb, s.entries(nb.id, 1000), false);
   const stale = !leads && all.some((p) => p.agentId === ANSWER_POSTER_ID) && freshPictures(nb, all).every((p) => p.agentId !== ANSWER_POSTER_ID);
-  res.type('html').send(renderTldrRedraw({ nb, prefer, ...(state && state.status !== 'done' ? { state } : {}), poster: { ...('reason' in can ? { cant: can.reason } : {}), ...(poster && poster.status !== 'done' ? { state: poster } : {}), ...(leads ? { leads: `on ${leads}` } : {}), ...(stale ? { stale: true } : {}) }, undos: s.tldrUndos(nb.id), flash: parseFlash(req) }));
+  res.type('html').send(renderTldrRedraw({ nb, prefer, ...(state && state.status !== 'done' ? { state } : {}), poster: { ...('reason' in can ? { cant: can.reason } : { page: can.page }), ...(poster && poster.status !== 'done' ? { state: poster } : {}), ...(leads ? { leads: `on ${leads}` } : {}), ...(stale ? { stale: true } : {}) }, undos: s.tldrUndos(nb.id), flash: parseFlash(req) }));
 });
 
 /** Whether a redraw is under way (the Redraw page polls this, and reloads when it's over). */
@@ -1657,6 +1657,12 @@ notebooksRouter.post('/notebooks/:id/tldr/redraw', (req: Request, res: Response)
   if (!nb) { res.redirect(303, `/notebooks?flash=${encodeURIComponent('No such notebook.')}`); return; }
   const ask = str(req.body?.ask).trim();
   if (!ask) { res.redirect(303, to('Say how you want it drawn.')); return; }
+  // "Make it an annotated poster": that's the poster (a marked-up page), not a redraw; say why when there can't be one.
+  if (asksForPoster(ask)) {
+    const out = startAnswerPoster(ctx, nb.id);
+    res.redirect(303, to(out.started ? undefined : `${out.reason ?? 'sua couldn\'t start a poster.'}`));
+    return;
+  }
   const started = startTldrRedraw(ctx, nb.id, redrawCard(ctx, s, nb), ask);
   res.redirect(303, started ? to() : to('sua is already redrawing it. Ask again when it\'s done.'));
 });

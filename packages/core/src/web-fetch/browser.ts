@@ -184,7 +184,9 @@ export async function screenshotWithBrowser(
 
 /** Open a page: loaded, then a little quiet if it comes (a page that keeps polling never goes quiet), then a moment to settle. */
 async function openPage(page: import('playwright').Page, url: string, timeoutMs: number): Promise<import('playwright').Response | null> {
-  const response = await page.goto(url, { waitUntil: 'load', timeout: timeoutMs });
+  // Its content first (a page heavy with ads may never fire "load"), then up to 10s for the rest and 6s for quiet.
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+  await page.waitForLoadState('load', { timeout: Math.min(10000, timeoutMs) }).catch(() => undefined);
   await page.waitForLoadState('networkidle', { timeout: Math.min(6000, timeoutMs) }).catch(() => undefined);
   await page.waitForTimeout(600);
   return response;
