@@ -323,6 +323,8 @@ const OptionGrid = define('OptionGrid', 'sua-a2ui-option-grid',
     actions: z.boolean().optional(), maxItems: z.number().int().min(1).max(100).optional(),
     csvHref: z.string().max(300).regex(/^\/[^\s"'<>?#]*$/).optional(),
     onlyChosen: z.boolean().optional(),
+    // An answer's sources (not options to pick): counted as sources, no "best price".
+    sources: z.boolean().optional(),
     stageChips: z.boolean().optional(),
     filters: z.array(z.union([z.string().max(64), z.object({ key: z.string().max(64), label: z.string().max(60).optional() }).strict()])).max(8).optional(),
   }).strict(),
@@ -531,7 +533,7 @@ const OptionGrid = define('OptionGrid', 'sua-a2ui-option-grid',
       ${choices.map((f) => html`<div class="frow"><span class="flabel">${f.label}</span><span class="fchips">
         ${f.choices.map((c) => html`<button type="button" class="fchip ${c.count ? '' : 'none'}" aria-pressed=${sel[f.key] === c.value ? 'true' : 'false'} @click=${() => pick(f.key, c.value)}>${c.value}<span class="n">${c.count}</span></button>`)}</span></div>`)}
       ${filtered ? html`<button type="button" class="fclear" @click=${() => keepSel({})}>Clear filters</button>` : nothing}</div>` : nothing;
-    const toggle = html`<div class="bar"><span>${onlyChosen ? `${filtered ? `${shownActive} of ` : ''}${chosenCount} chosen, of ${all.filter((o) => !o.ruledOut).length} in the running` : `${filtered ? `${shownActive} of ${active.length}` : active.length} in the running`}</span>
+    const toggle = html`<div class="bar"><span>${onlyChosen ? `${filtered ? `${shownActive} of ` : ''}${chosenCount} chosen, of ${all.filter((o) => !o.ruledOut).length} in the running` : `${filtered ? `${shownActive} of ${active.length}` : active.length} ${p.sources ? (active.length === 1 ? 'source' : 'sources') : 'in the running'}`}</span>
       ${chosenCount ? html`<label class="showout"><input type="checkbox" .checked=${onlyChosen} @change=${toggleChosen}> Only chosen (${chosenCount})</label>` : nothing}
       ${outCount ? html`<label class="showout"><input type="checkbox" .checked=${showOut} @change=${toggleOut}> Show ruled out (${outCount})</label>` : nothing}
       ${p.csvHref && opts.length ? html`<a class="csvlink" href=${`${p.csvHref}?rows=all&ids=${opts.map((o) => encodeURIComponent(o.id)).join(',')}`} download title="Exactly the options shown here, as a spreadsheet">CSV of these ${opts.length}</a>` : nothing}
@@ -559,7 +561,7 @@ const OptionGrid = define('OptionGrid', 'sua-a2ui-option-grid',
           : html`<div class="nophoto"><svg aria-hidden="true" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="9" cy="10" r="2"></circle><path d="M21 16l-5-5-8 8"></path></svg><span>No photo yet</span></div>`}
         <span class="rank">${o.ruledOut ? '·' : active.indexOf(o) + 1}</span>
         ${o.chosen && !o.ruledOut ? html`<span class="ribbon chosen" title="Picked${o === best ? `; also the ${scoreF ? 'best fit' : 'best price'}` : ''}">✓ chosen</span>`
-          : o === best ? html`<span class="ribbon">${scoreF ? 'best fit' : `best ${priceBetter === 'higher' ? 'pay' : 'price'}`}</span>` : nothing}
+          : o === best && !p.sources && (scoreF || priceF) ? html`<span class="ribbon">${scoreF ? 'best fit' : `best ${priceBetter === 'higher' ? 'pay' : 'price'}`}</span>` : nothing}
       </div>
       <div class="body">
         <div class="title" title=${o.title}>${named(o)}</div>

@@ -13,7 +13,7 @@ import { createNotebookFrom, type NewNotebookSetup } from './notebook-create.js'
 import { briefOnFromDraft, discardDraft, draftSteps, readDraft, searchAgents, startNotebookDraft, type NotebookDraft } from './notebook-draft.js';
 import { asksForTheConversation, CARRY_LABEL, conversationCarry, type Carried } from './notebook-carry.js';
 import { startGivenRead } from './notebook-given-read.js';
-import { namedPageGiven, namedPages, namedPagesContext, readNamedPages, type NamedPage } from './notebook-named-page.js';
+import { fileNamedPages, namedPageGiven, namedPages, namedPagesContext, readNamedPages, type NamedPage } from './notebook-named-page.js';
 import { startNotebookStep } from './notebook-steps.js';
 import { startNotebookFrom } from '../routes/inbox-engine.js';
 import { publishInboxChanged, publishInboxEvent } from '../routes/inbox-shared.js';
@@ -123,6 +123,7 @@ async function make(ctx: Ctx, req: NotebookRequest): Promise<{ notebook: Noteboo
   if ('error' in drafted) return drafted;
   requestsOf(ctx).update(req.id, { phase: 'creating', detail: 'Making the answer…' });
   const nb = createNotebookFrom(ctx, withNamedPages(setupFromDraft(ctx, drafted.text, drafted.draft, input.title), pages));
+  fileNamedPages(NotebookStore.fromHandle(ctx.runStore.databaseHandle()), nb.id, pages);
   readGivenFirst(ctx, nb, { start: req.input.start === true });
   discardDraft(ctx, drafted.draftId);
   return { notebook: nb };
@@ -218,6 +219,8 @@ export function startAskedNotebook(ctx: Ctx, input: { ask: string; title?: strin
     try {
       const setup = withNamedPages(setupFromDraft(ctx, drafted.text, drafted.draft, input.title), pages);
       const nb = createNotebookFrom(ctx, carried ? withCarried(setup, carried) : setup);
+      // The page you named is one of its sources: the subject's own words, checked like any other.
+      fileNamedPages(NotebookStore.fromHandle(ctx.runStore.databaseHandle()), nb.id, pages);
       readGivenFirst(ctx, nb, { start: true });
       // It links back to the conversation it was asked in, and that conversation lists it.
       if (input.threadId) { NotebookStore.fromHandle(ctx.runStore.databaseHandle()).setAskedIn(nb.id, input.threadId); return { notebook: NotebookStore.fromHandle(ctx.runStore.databaseHandle()).get(nb.id) ?? nb }; }

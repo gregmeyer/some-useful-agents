@@ -846,7 +846,10 @@ const KIND_WORDS: Record<SourceKind, string> = { primary: 'primary source', vend
  */
 export function sourcePoints(nb: Notebook, entries: readonly NotebookEntry[]): NotebookWidgetData['notebook']['sources'] {
   const subjects = answerSubjects(nb);
-  const pages = entries.filter((e) => e.kind === 'evidence' && e.fingerprint).map((e) => ({ e, o: evidenceOrigin(e, subjects)! })).filter((x) => x.o);
+  // Once it's written, where the sources it rests on are from: the pages its answer cites, not every page it looked at.
+  const cited = nb.answer?.text ? new Set(citedIds(nb.answer)) : undefined;
+  // An answer's sources may be its options (each a page of its own) as well as its evidence.
+  const pages = entries.filter((e) => (e.kind === 'evidence' || (!!cited?.size && e.kind === 'option')) && e.fingerprint && /^https?:\/\//i.test(e.fingerprint) && (!cited?.size || cited.has(e.id))).map((e) => ({ e, o: evidenceOrigin(e, subjects)! })).filter((x) => x.o);
   const spread = sourceSpread(pages.map((x) => x.o));
   const kinds = (xs: typeof pages) => SOURCE_KINDS.filter((k) => xs.some((x) => x.o.kind === k)).map((k) => KIND_WORDS[k]).join(' and ');
   return spread.byPublisher.map((p) => {
@@ -1144,7 +1147,21 @@ export function notebookWidgetMessages(nb: Notebook, entries: readonly NotebookE
   const data = withoutTldrCard(notebookWidgetData(nb, entries, history), opts.tldrCard === false);
   const v = validateViewComponents(resolvedPage(nb, entries, data, opts.pending === true).rest);
   if (!v.ok) return undefined;
-  return viewToMessages(`notebook-${nb.id}`, v.components, data);
+  return viewToMessages(`notebook-${nb.id}`, answersWithSources(nb) ? asSources(v.components) : v.components, data);
+}
+
+/** A notebook that writes an answer from what it finds: its options are its sources (not things to pick between). Pure. */
+export function answersWithSources(nb: Pick<Notebook, 'steps'>): boolean {
+  return !!nb.steps?.some((s) => s.kind === 'write' && s.shape === 'answer');
+}
+
+/**
+ * An answer's options as its sources: no picking or ruling out, no "best
+ * price", and counted as sources, whatever page it was drawn with (a page
+ * kept from before keeps its layout, so this is applied when it's shown). Pure.
+ */
+export function asSources<T extends { component?: unknown }>(components: readonly T[]): T[] {
+  return components.map((c) => (c.component === 'OptionGrid' ? { ...c, actions: false, sources: true } : c));
 }
 
 /** How a drawn page wants its header (the layout's NotebookHeader), with its side part as A2UI messages. */

@@ -54,6 +54,20 @@ export function namedPagesContext(pages: readonly NamedPage[]): string {
   return pages.map((p) => `The page they named, ${p.url}, says (read just now; what it says about itself is first-hand):\n${p.content.slice(0, 3000)}`).join('\n\n');
 }
 
+/**
+ * A named page as one of the answer's sources: the subject's own page, its
+ * first sentence quoted (so the check step finds it on the page and the
+ * writer can cite the page for what it says about itself). Never throws.
+ */
+export function fileNamedPages(store: { addEntry: (id: string, e: { kind: 'evidence'; title: string; body: string; by: string; source: string }) => unknown }, notebookId: string, pages: readonly NamedPage[]): void {
+  for (const p of pages) {
+    const first = p.content.replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s/)[0]?.slice(0, 300) ?? '';
+    try {
+      store.addEntry(notebookId, { kind: 'evidence', title: p.title ?? p.host, body: `${first ? `"${first}" ` : ''}The page the question named, in its own words.`, by: 'you', source: p.url });
+    } catch { /* a page it can't keep */ }
+  }
+}
+
 /** A named page as a given input: sua reads it before any step runs, and every step knows what the subject is. */
 export function namedPageGiven(p: NamedPage): { label: string; text: string; state: 'given'; optional: true; why: string } {
   return {

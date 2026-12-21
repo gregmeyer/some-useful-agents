@@ -698,7 +698,8 @@ export function unfiledRuns(ctx: Ctx, nb: Notebook, limit = 5): UnfiledRun[] {
   const since = Date.now() - UNFILED_DAYS * 86_400_000;
   const out: UnfiledRun[] = [];
   for (const agentId of agents) {
-    if (agentId === NOTEBOOK_SETUP || SYSTEM_AGENT_IDS.has(agentId)) continue;
+    // The answer poster draws the answer; it doesn't find anything to file.
+    if (agentId === NOTEBOOK_SETUP || agentId === 'answer-poster' || SYSTEM_AGENT_IDS.has(agentId)) continue;
     for (const r of ctx.runStore.listRuns({ agentName: agentId, status: 'completed', limit: 10 })) {
       // A run another agent started is part of its parent's search, not one to file on its own.
       if (filed.has(r.id) || r.parentRunId || !r.result || Date.parse(r.startedAt) < since) continue;

@@ -31,7 +31,8 @@ describe("how sure an answer is, from its evidence (ADR-0083)", () => {
     expect(answerConfidence(nb({ findings: [{ text: 'A', from: fresh.map((e) => e.id) }] }), fresh)!.why).toEqual(["its sources haven't been traced to their pages yet"]);
     // No check step: nothing to wait for.
     const z = page('https://thenewstack.io/z');
-    expect(answerConfidence(nb({ findings: [{ text: 'A', from: [z.id] }] }, false), [z])!.why).toEqual(['only one publisher it cites is from outside A2UI, CopilotKit']);
+    // One page from one publisher: not sure at all, whatever else.
+    expect(answerConfidence(nb({ findings: [{ text: 'A', from: [z.id] }] }, false), [z])).toMatchObject({ shown: 'low', why: ['only one publisher it cites is from outside A2UI, CopilotKit', 'everything it cites is from one publisher (thenewstack.io)'] });
   });
 
   it('caps it at low when most findings’ quotes weren’t found, at medium when one was or the sources disagree; an interpretation isn’t traced', () => {
@@ -89,5 +90,10 @@ describe("how sure an answer is, from its evidence (ADR-0083)", () => {
     expect(criterionMet(meeting, [], 'Talking points written')).toBe(true);
     expect(criterionMet({ ...meeting, briefing: undefined } as Notebook, [], 'Talking points written')).toBe(false);
   });
-});
 
+  it('not sure when it calls its own recommendation a hypothesis, or rests on one publisher', () => {
+    const a = page('https://sonar.example/a'), b = page('https://jelly.example/b');
+    expect(answerConfidence(nb({ text: 'Lead with attention; this is a hypothesis to test.', findings: [{ text: 'A', from: [a.id, b.id] }] }, false), [a, b])).toMatchObject({ shown: 'low', why: expect.arrayContaining(['the answer calls its own recommendation a hypothesis to test']) });
+    expect(answerConfidence(nb({ findings: [{ text: 'A', from: [a.id, b.id] }] }, false), [a, b])!.why).not.toContain('everything it cites is from one publisher (sonar.example)');
+  });
+});

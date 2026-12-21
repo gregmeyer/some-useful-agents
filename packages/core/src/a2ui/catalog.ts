@@ -151,6 +151,8 @@ const SUA_COMPONENTS = [
       csvHref: z.string().max(300).regex(/^\/[^\s"'<>?#]*$/).optional(),
       // Show only the chosen ones at first (once decided); the person's own toggle wins.
       onlyChosen: z.boolean().optional(),
+      /** true: the options are an answer's sources, counted as sources, with no "best price" (an answer's evidence). */
+      sources: z.boolean().optional(),
       /** false: no stage chips, stage column, stage filter or Move buttons (a notebook whose steps say how far each got). */
       stageChips: z.boolean().optional(),
       /**

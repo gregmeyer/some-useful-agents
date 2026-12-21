@@ -125,6 +125,14 @@ nodes:
         cites the ids it rests on; one that rests on a single source, or
         on a source whose quote wasn't found on its page, says so in its
         own words ("on one survey").
+        Keep a source's qualifiers every time you use its number, the
+        answer itself included: "AI-generated or significantly assisted",
+        "self-reported", "among Claude Code users", never shortened into
+        a stronger claim. The answer has to stand up to its own case
+        against: if "against" undercuts the recommendation, say why the
+        recommendation holds anyway, or change it. Don't lead with
+        something the answer itself calls unmeasured or a hypothesis
+        unless the lead says so.
         - "sections": the parts the ask and its done-whens ask for, beyond
           the short answer (none when it only asks a question). Up to 5,
           each with a "title" and one "kind":

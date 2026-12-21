@@ -34,7 +34,7 @@ export function tldrSpecWords(spec: TldrSpec | undefined): string {
   return `${size.name}${size.height ? ` ${String(size.width)}×${String(size.height)}` : ''} · ${spec.tone} · ${lay}${spec.picture === 'drawing' ? ' · its drawing' : spec.picture === 'none' ? ' · no picture' : ''}${spec.headline ? ' · with a headline' : ''}`;
 }
 
-export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; /** The answer poster: why there can't be one (`cant`), and the one being drawn or how the last ended. */ poster?: { cant?: string; state?: PosterState; /** When the poster that's the picture now was drawn (it leads the card). */ leads?: string }; undos: number; /** What the notebook's page prefers, in words (tldrPreferenceWords). */ prefer?: string; flash?: { kind: 'error' | 'info' | 'ok'; message: string } }): string {
+export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; /** The answer poster: why there can't be one (`cant`), and the one being drawn or how the last ended. */ poster?: { cant?: string; state?: PosterState; /** When the poster that's the picture now was drawn (it leads the card). */ leads?: string; /** The answer was rewritten after its poster: the poster no longer leads. */ stale?: boolean }; undos: number; /** What the notebook's page prefers, in words (tldrPreferenceWords). */ prefer?: string; flash?: { kind: 'error' | 'info' | 'ok'; message: string } }): string {
   const { nb, state } = args;
   const id = encodeURIComponent(nb.id);
   const spec = nb.tldr;
@@ -65,6 +65,7 @@ export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; 
         ${args.poster?.state?.status === 'failed' ? html`<div class="flash flash--error nbt__failed" role="alert"><p>${args.poster.state.error ?? 'sua couldn\'t draw a poster.'} The picture is as it was.</p></div>` : html``}
         ${!args.poster?.cant ? html`<section class="nbt__poster" aria-labelledby="nbt-poster-h">
           <h2 class="nbt__h" id="nbt-poster-h">Make a poster</h2>
+          ${args.poster?.stale ? html`<p class="nbt__about"><strong>The poster is out of date:</strong> the answer was rewritten after it was drawn, so it no longer leads the picture. Make a new one.</p>` : html``}
           <p class="nbt__about">One picture of the answer: its point first, the numbers behind it, and the page the question named, marked where the answer speaks to it. Every number and quote is checked against the answer and the page. About five minutes and a dollar or two, within this question's budget.</p>
           ${form('poster', 'Make a poster', 'btn btn--primary btn--sm')}
         </section>` : html``}
