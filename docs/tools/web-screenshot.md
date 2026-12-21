@@ -23,6 +23,7 @@ Take a **picture of a web page** as a browser shows it, and keep it with the run
 | `width`, `height` | number | Picture size, px |
 | `status` | number | HTTP status of the page |
 | `found` | array | Each phrase from `find` that shows on the picture: `{text, x, y, width, height}` in the picture's pixels |
+| `visible` | string | The words that show on the picture, in page order, one piece per line (text further down the page is left out) |
 | `error` | string | Plain-English failure reason, or null on success |
 
 `result` says what was taken and where it's kept: `Took a screenshot of https://… ("Title"): 1280×900px, kept with the run as research-1.png (/runs/<id>/files/research-1.png).`

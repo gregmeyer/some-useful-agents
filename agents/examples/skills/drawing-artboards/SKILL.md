@@ -1,6 +1,6 @@
 ---
 name: drawing-artboards
-description: How to lay out an illustrated artboard as one clean SVG - choosing its form (steps, hero, journey, cutaway, before-after, comparison, cycle, spots, editorial, or a wireframe's own layout) from what the brief is about, then canvas, text and rules.
+description: How to lay out an illustrated artboard as one clean SVG - choosing its form (steps, hero, journey, cutaway, before-after, comparison, cycle, spots, editorial, annotated-page, or a wireframe's own layout) from what the brief is about, then canvas, text and rules.
 ---
 
 An artboard explains something in pictures. Its layout should show how
@@ -35,6 +35,10 @@ form you're given (FORM) always wins, even if another seems better.
   without frames or numbers, loosely arranged, sizes may vary.
 - `editorial`: one main story plus side facts. One big scene taking about
   two thirds, 2-3 small insets overlapping its edge.
+- `annotated-page`: a verdict on a real page. The point first and
+  biggest; the page's screenshot (`run:` file) smaller, washed back;
+  at most 4 rings, each placed from its phrase's box; every note on a
+  solid shape, sourced. Describe the page fairly, never mock it.
 
 A wireframe is not a form to pick: its layout is the layout. Keep its
 sections, their placement and their prominence; never re-grid it.

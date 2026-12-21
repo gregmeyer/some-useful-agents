@@ -1,0 +1,408 @@
+# Answer poster — an answer's TL;DR as one picture you can share: the
+# answer's point first and biggest, the numbers behind it, and the page the
+# question named, screenshotted and marked where the answer speaks to it.
+# Drawn from the written answer only: no new research.
+#
+#   look    the page's first screen: the words that show on it (a mark can
+#           only be on what shows)
+#   pick    a model chooses what goes on it from the answer (or says why
+#           there's no poster: no clear point, too few sourced numbers, low
+#           confidence)
+#   check   code: every number is the answer's, every phrase to mark shows
+#           on the first screen, enough to show; the sources are worked out
+#           from what's on it; else no poster, with the reason
+#   shot    the page's first screen, and where each phrase sits on it
+#           (web-screenshot `find`)
+#   draw    Fable draws it as an SVG with the screenshot in it (run:…),
+#           looks at a draft once and fixes it
+#   verify  code: numbers and quotes on the drawing are the answer's or the
+#           page's
+#   fix     one repair of what verify found, only when it found something
+#   final   the drawing that passed (or no poster, with the reason)
+#   render  the picture, kept with the run
+#
+# Its result is JSON with graphic_path (docs/notebooks.md, "The answer
+# poster"). The dashboard runs it for an answer (Make a poster); it can run
+# on its own with an answer's JSON.
+id: answer-poster
+name: Answer poster
+description: >
+  Draws an answer's TL;DR as one shareable picture: the point first, the
+  numbers behind it, and the page the question named, marked where the
+  answer speaks to it.
+status: active
+source: examples
+mcp: false
+skills: [drawing-artboards, drawing-scenes]
+tags:
+  - illustration
+  - answer
+  - poster
+  - tldr
+  - screenshot
+nonEntryConditions:
+  - user wants an illustration of something other than a finished answer (use artboard-illustrator)
+  - user wants a chart plotted from numbers (use chart-creator-mcp)
+
+inputs:
+  ANSWER:
+    type: string
+    required: true
+    description: The written answer as JSON (its text, findings, open questions, contradictions and sections), as the answer's page keeps it.
+  PAGE_URL:
+    type: string
+    required: true
+    description: The page the question named (the subject's own site).
+  PAGE_TEXT:
+    type: string
+    required: false
+    default: ""
+    description: What that page says, as sua read it (its words are the only ones a mark may quote).
+  TITLE:
+    type: string
+    required: false
+    default: ""
+    description: The answer's title, for the kicker line.
+
+outputs:
+  title: string
+  graphic_path: string
+  width: number
+  height: number
+
+nodes:
+  - id: look
+    type: shell
+    optional: true
+    tool: web-screenshot
+    toolInputs:
+      url: "{{inputs.PAGE_URL}}"
+
+  - id: pick
+    type: llm-prompt
+    dependsOn: [look]
+    provider: claude
+    maxTurns: 1
+    timeout: 180
+    outputContract:
+      mustMatch: '<poster>[\s\S]*?</poster>'
+      description: a <poster> JSON block
+    prompt: |
+      Choose what goes on one shareable picture of this answer. You only
+      choose; someone else draws it. Use the answer's own words and numbers;
+      add nothing it doesn't say.
+
+      The answer (JSON): {{inputs.ANSWER}}
+      The page the question named: {{inputs.PAGE_URL}}
+      What that page says: {{inputs.PAGE_TEXT}}
+      What shows on its first screen, one piece per line (marks come only
+      from these words): {{upstream.look.visible}}
+
+      Say there's no poster ("skip": why, in one sentence) when the answer
+      has no clear point to lead with, fewer than two numbers with a named
+      source, or its confidence is low.
+
+      Otherwise:
+      - "lead_label": what the lead is, 1-3 words ("Recommended lead",
+        "The answer", "Our pick", "First step").
+      - "lead": the answer's point in at most 14 words, in its words.
+      - "dropped": only when the answer replaces an earlier idea:
+        {"text": that idea, at most 10 words, "why": at most 8 words}.
+        Never something the page says.
+      - "blocks": one or two, each the reason for the lead:
+        {"title": 1-4 words ("Why now"), "kind": "change" (a value then
+        and now), "bars" (2-4 values of one measure) or "number",
+        "items": [{"label": 1-3 words, "value": as the answer writes it,
+        "%" and all}], "caption": at most 8 words, "source": the
+        publisher's name}.
+      - "marks": up to 3 places on the page's first screen the answer
+        speaks to: {"phrase": 3-12 words copied exactly from one line of
+        what shows on its first screen (not further down the page), "note": at most 14 words in the answer's
+        terms, "source": the publisher behind a number in the note, or
+        ""}. Mark what the page claims, fairly: describe and cite, never
+        mock.
+      - "confidence": the answer's ("fairly sure").
+
+      Reply with only:
+      <poster>{"skip": "", "lead_label": "…", "lead": "…", "dropped": null, "blocks": [], "marks": [], "confidence": "…"}</poster>
+
+  - id: check
+    type: shell
+    dependsOn: [look, pick]
+    timeout: 30
+    command: |
+      python3 << 'PYEOF'
+      import json, os, re
+      from sua_helpers import upstream, tagged_json, emit
+
+      def flat(s):
+          return re.sub(r"\s+", " ", str(s or "")).strip().lower()
+
+      def numbers(s):
+          # Numbers that have to be the answer's: 10 or more, or with a point or a %. Small counts and years are words too often.
+          out = []
+          for m in re.finditer(r"\d[\d,]*(?:\.\d+)?%?", str(s or "")):
+              n = m.group(0).replace(",", "")
+              v = float(n.rstrip("%"))
+              if "%" in n or "." in n or (v >= 10 and not (1900 <= v <= 2100)):
+                  out.append(n.rstrip("%"))
+          return out
+
+      answer = os.environ.get("ANSWER", "")
+      # What shows on the first screen: a mark can only be on these words (one piece per line).
+      try:
+          look = json.loads(os.environ.get("UPSTREAM_LOOK_OUTPUTS") or "{}")
+      except ValueError:
+          look = {}
+      shown = [flat(x) for x in str((look or {}).get("visible") or "").split("\n") if x.strip()]
+      have = set(numbers(answer))
+      pick = tagged_json(upstream("pick"), "poster") or {}
+      problems = []
+      if not isinstance(pick, dict):
+          pick = {}
+      if pick.get("skip"):
+          emit({"ok": False, "reason": str(pick["skip"])[:200], "phrases": "", "poster": ""})
+          raise SystemExit(0)
+      if not str(pick.get("lead", "")).strip():
+          problems.append("It has no point to lead with.")
+      if not os.environ.get("PAGE_URL", "").strip():
+          problems.append("The question named no page to show.")
+      elif not shown:
+          problems.append("Couldn't take a picture of the page.")
+      blocks = [b for b in (pick.get("blocks") or []) if isinstance(b, dict)][:2]
+      values = [i.get("value") for b in blocks for i in (b.get("items") or []) if isinstance(i, dict)]
+      if len([v for v in values if numbers(v)]) < 2:
+          problems.append("Fewer than two of the answer's numbers to show.")
+      words = [pick.get("lead"), (pick.get("dropped") or {}).get("text") if isinstance(pick.get("dropped"), dict) else ""]
+      words += [b.get("caption") for b in blocks] + values + [m.get("note") for m in (pick.get("marks") or []) if isinstance(m, dict)]
+      stray = sorted({n for w in words for n in numbers(w) if n not in have})
+      if stray:
+          problems.append("Numbers that aren't in the answer: " + ", ".join(stray) + ".")
+      # A mark is kept only when its phrase is word for word in one piece of what shows (no box, no ring).
+      marks = [m for m in (pick.get("marks") or []) if isinstance(m, dict) and flat(m.get("phrase")) and any(flat(m.get("phrase")) in line for line in shown)][:3]
+      dropped_marks = len([m for m in (pick.get("marks") or []) if isinstance(m, dict)]) - len(marks)
+      # The sources are those of what's on it, in order: never one it doesn't use.
+      sources = []
+      for x in [b.get("source") for b in blocks] + [m.get("source") for m in marks]:
+          x = str(x or "").strip()
+          if x and x not in sources:
+              sources.append(x)
+      pick = {**pick, "blocks": blocks, "marks": marks, "sources": sources}
+      if problems:
+          emit({"ok": False, "reason": " ".join(problems), "phrases": "", "poster": ""})
+      else:
+          emit({"ok": True, "reason": "", "dropped_marks": dropped_marks, "phrases": "\n".join(m["phrase"] for m in marks), "poster": json.dumps(pick, ensure_ascii=False)})
+      PYEOF
+
+  - id: shot
+    type: shell
+    dependsOn: [check]
+    onlyIf: { upstream: check, field: ok, equals: true }
+    tool: web-screenshot
+    toolInputs:
+      url: "{{inputs.PAGE_URL}}"
+      find: "{{upstream.check.phrases}}"
+
+  - id: draw
+    type: llm-prompt
+    dependsOn: [check, shot]
+    onlyIf: { upstream: check, field: ok, equals: true }
+    provider: claude
+    model: fable
+    tools: [picture-from-svg]
+    maxTurns: 4
+    timeout: 1200
+    outputContract:
+      mustMatch: '<svg\b[\s\S]*</svg>'
+      description: one <svg> drawing with a width and height
+    prompt: |
+      Draw one poster, 1600x1000, as a single SVG in the `annotated-page`
+      form (drawing-artboards above): the TL;DR of an answer, to be shared
+      small in a chat, so it has to read at 600px wide.
+
+      What goes on it (draw only this, in these words): {{upstream.check.poster}}
+      The answer's title, for a small kicker line: {{inputs.TITLE}}
+      The page's screenshot, kept with this run: {{upstream.shot.file}}, {{upstream.shot.width}}x{{upstream.shot.height}}px.
+      Where each phrase to mark sits on it (its pixels): {{upstream.shot.found}}
+
+      Lay it out like this:
+      - Left, about 55%: the kicker ("TL;DR · " and the title, small caps,
+        teal), then lead_label (small caps) and the lead, biggest on the
+        poster (about 64px, the display face, ink), top left. Under it, a
+        "dropped" idea when there is one, muted, labelled "Earlier draft,
+        dropped": never in quotes, never struck through, never on the
+        screenshot. Then a rule, then the blocks side by side: a "change"
+        as a two-point slope with both values, the new one big in teal; a
+        "bars" as bars to scale with their values; each with its caption
+        and source.
+      - Right, about 40%: the screenshot in a plain browser frame (its
+        address, {{inputs.PAGE_URL}} without https://, written as text in
+        the bar, and "marks: sua" small at the right of it), as
+        <image href="run:FILE" …/> with the file above, scaled to fit,
+        washed back (a light rect at about 0.55 opacity over it, with a
+        mask that leaves each marked phrase at full colour). Ring each
+        mark from its box, scaled to where the picture sits; a phrase with
+        no box gets no ring and no note. Each note goes on a solid dark
+        callout beside or below the frame, joined to its ring by a line,
+        with its source. Callouts go in the same top-to-bottom order as
+        their rings, so no two lines cross.
+      - Bottom: a hairline, then the confidence and the sources given in
+        one line,
+        muted, and "Made with sua" at the right. No date.
+      - The teal (#0f766e), ink (#1c1917), muted (#78716c) and warm ground
+        (#faf9f7) only. JetBrains Mono for display and labels, system sans
+        for the rest. Nothing anyone must read under 26px, except the
+        frame's bar. No numbers but those given.
+
+      Then look at it once, before replying:
+      1. Call picture-from-svg with the whole draft and draft: true, once.
+      2. Look at it and its notes: the lead reads first; every ring sits on
+         its phrase; no two leader lines cross; no text sits bare on the
+         screenshot; nothing overlaps
+         or runs off; it would read at 600px.
+      3. Fix what's wrong. Don't call the tool again.
+
+      Reply with only: TITLE: <the answer's title>, FORM: annotated-page,
+      then one <svg …>…</svg> with width="1600" height="1000" viewBox="0 0 1600 1000".
+
+  - id: verify
+    type: shell
+    dependsOn: [draw]
+    onlyIf: { upstream: check, field: ok, equals: true }
+    timeout: 30
+    command: |
+      python3 << 'PYEOF'
+      import html, json, os, re
+      from sua_helpers import upstream, emit
+
+      def flat(s):
+          return re.sub(r"\s+", " ", str(s or "")).strip().lower()
+
+      def numbers(s):
+          out = []
+          for m in re.finditer(r"\d[\d,]*(?:\.\d+)?%?", str(s or "")):
+              n = m.group(0).replace(",", "")
+              v = float(n.rstrip("%"))
+              if "%" in n or "." in n or (v >= 10 and not (1900 <= v <= 2100)):
+                  out.append(n.rstrip("%"))
+          return out
+
+      def problems_in(svg):
+          if not re.search(r"<svg\b[\s\S]*</svg>", svg or ""):
+              return ["There is no drawing."]
+          body = re.search(r"<svg\b[\s\S]*</svg>", svg).group(0)
+          texts = [html.unescape(re.sub(r"<[^>]+>", " ", t)) for t in re.findall(r"<text\b[\s\S]*?</text\s*>", body)]
+          words = " ".join(texts)
+          have = set(numbers(os.environ.get("ANSWER", "")))
+          out = []
+          stray = sorted({n for n in numbers(words) if n not in have})
+          if stray:
+              out.append("Numbers that aren't in the answer: " + ", ".join(stray) + ". Take them out.")
+          known = flat(os.environ.get("PAGE_TEXT", "")) + " " + flat(os.environ.get("ANSWER", ""))
+          quoted = [q for q in re.findall(r"[“\"]([^”\"]{12,})[”\"]", words)]
+          bad = [q for q in quoted if flat(q).rstrip(".…") not in known]
+          if bad:
+              out.append("Quotes that aren't the page's or the answer's words: \"" + bad[0][:60] + "\". Quote exactly, or drop the quotes.")
+          if not re.search(r"href\s*=\s*[\"']run:", body):
+              out.append("The page's screenshot isn't in it (<image href=\"run:FILE\" …/>).")
+          return out
+
+      # The fixed drawing when a fix ran (final), else the first (verify).
+      fixed = upstream("fix")
+      svg = fixed if fixed.strip() else upstream("draw")
+      found = problems_in(svg)
+      m = re.search(r"<svg\b[\s\S]*</svg>", svg or "")
+      emit({"ok": not found, "problems": " ".join(found), "svg": m.group(0) if (m and not found) else ""})
+      PYEOF
+
+  - id: fix
+    type: llm-prompt
+    dependsOn: [check, draw, verify]
+    onlyIf: { upstream: verify, field: ok, equals: false }
+    provider: claude
+    model: fable
+    maxTurns: 1
+    timeout: 600
+    outputContract:
+      mustMatch: '<svg\b[\s\S]*</svg>'
+      description: one <svg> drawing
+    prompt: |
+      This poster drawing has problems a check found. Fix only these, keep
+      everything else as it is, and reply with only the fixed <svg>…</svg>.
+
+      Problems: {{upstream.verify.problems}}
+      What may go on it: {{upstream.check.poster}}
+
+      The drawing:
+      {{upstream.draw.result}}
+
+  - id: final
+    type: shell
+    dependsOn: [draw, verify, fix]
+    onlyIf: { upstream: check, field: ok, equals: true }
+    timeout: 30
+    command: |
+      python3 << 'PYEOF'
+      import html, json, os, re
+      from sua_helpers import upstream, emit
+
+      def flat(s):
+          return re.sub(r"\s+", " ", str(s or "")).strip().lower()
+
+      def numbers(s):
+          out = []
+          for m in re.finditer(r"\d[\d,]*(?:\.\d+)?%?", str(s or "")):
+              n = m.group(0).replace(",", "")
+              v = float(n.rstrip("%"))
+              if "%" in n or "." in n or (v >= 10 and not (1900 <= v <= 2100)):
+                  out.append(n.rstrip("%"))
+          return out
+
+      def problems_in(svg):
+          if not re.search(r"<svg\b[\s\S]*</svg>", svg or ""):
+              return ["There is no drawing."]
+          body = re.search(r"<svg\b[\s\S]*</svg>", svg).group(0)
+          texts = [html.unescape(re.sub(r"<[^>]+>", " ", t)) for t in re.findall(r"<text\b[\s\S]*?</text\s*>", body)]
+          words = " ".join(texts)
+          have = set(numbers(os.environ.get("ANSWER", "")))
+          out = []
+          stray = sorted({n for n in numbers(words) if n not in have})
+          if stray:
+              out.append("Numbers that aren't in the answer: " + ", ".join(stray) + ". Take them out.")
+          known = flat(os.environ.get("PAGE_TEXT", "")) + " " + flat(os.environ.get("ANSWER", ""))
+          quoted = [q for q in re.findall(r"[“\"]([^”\"]{12,})[”\"]", words)]
+          bad = [q for q in quoted if flat(q).rstrip(".…") not in known]
+          if bad:
+              out.append("Quotes that aren't the page's or the answer's words: \"" + bad[0][:60] + "\". Quote exactly, or drop the quotes.")
+          if not re.search(r"href\s*=\s*[\"']run:", body):
+              out.append("The page's screenshot isn't in it (<image href=\"run:FILE\" …/>).")
+          return out
+
+      # The fixed drawing when a fix ran (final), else the first (verify).
+      fixed = upstream("fix")
+      svg = fixed if fixed.strip() else upstream("draw")
+      found = problems_in(svg)
+      m = re.search(r"<svg\b[\s\S]*</svg>", svg or "")
+      emit({"ok": not found, "problems": " ".join(found), "svg": m.group(0) if (m and not found) else ""})
+      PYEOF
+
+  - id: render
+    type: shell
+    dependsOn: [final]
+    onlyIf: { upstream: final, field: ok, equals: true }
+    tool: picture-from-svg
+    toolInputs:
+      svg: "{{upstream.final.svg}}"
+      title: "{{inputs.TITLE}}"
+      form: annotated-page
+
+signal:
+  title: Answer poster
+  template: text-image
+  size: 2x2
+
+outputWidget:
+  type: dashboard
+  fields:
+    - { name: title,        type: text,    label: Title }
+    - { name: graphic_path, type: preview, label: Poster }
