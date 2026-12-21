@@ -67,9 +67,16 @@ export function withNamedPages(setup: NewNotebookSetup, pages: readonly NamedPag
   return { ...setup, given: [...(Array.isArray(setup.given) ? setup.given : []), ...pages.map(namedPageGiven)] };
 }
 
-/** sua reads what it was given before any step runs (its steps wait for the reading). */
-function readGivenFirst(ctx: Ctx, nb: Notebook): void {
-  for (const g of nb.given ?? []) if (g.state === 'given' && !g.read) startGivenRead(ctx, nb.id, g.key);
+/**
+ * sua reads what it was given before any step runs (its steps wait for the
+ * reading). With `start`, the first step starts once the last reading is
+ * done: the greeting, said while sua was still reading, couldn't start it.
+ */
+function readGivenFirst(ctx: Ctx, nb: Notebook, opts: { start?: boolean } = {}): void {
+  const unread = (nb.given ?? []).filter((g) => g.state === 'given' && !g.read);
+  let left = unread.length;
+  const then = opts.start && !ctx.notebookStepsWait ? () => { if (--left === 0) startNotebookStep(ctx, nb.id); } : undefined;
+  for (const g of unread) if (!startGivenRead(ctx, nb.id, g.key, then ? { then } : {}) && then) then();
 }
 
 /**
@@ -115,7 +122,7 @@ async function make(ctx: Ctx, req: NotebookRequest): Promise<{ notebook: Noteboo
   if ('error' in drafted) return drafted;
   requestsOf(ctx).update(req.id, { phase: 'creating', detail: 'Making the answer…' });
   const nb = createNotebookFrom(ctx, withNamedPages(setupFromDraft(ctx, drafted.text, drafted.draft, input.title), pages));
-  readGivenFirst(ctx, nb);
+  readGivenFirst(ctx, nb, { start: req.input.start === true });
   discardDraft(ctx, drafted.draftId);
   return { notebook: nb };
 }
@@ -210,7 +217,7 @@ export function startAskedNotebook(ctx: Ctx, input: { ask: string; title?: strin
     try {
       const setup = withNamedPages(setupFromDraft(ctx, drafted.text, drafted.draft, input.title), pages);
       const nb = createNotebookFrom(ctx, carried ? withCarried(setup, carried) : setup);
-      readGivenFirst(ctx, nb);
+      readGivenFirst(ctx, nb, { start: true });
       // It links back to the conversation it was asked in, and that conversation lists it.
       if (input.threadId) { NotebookStore.fromHandle(ctx.runStore.databaseHandle()).setAskedIn(nb.id, input.threadId); return { notebook: NotebookStore.fromHandle(ctx.runStore.databaseHandle()).get(nb.id) ?? nb }; }
       return { notebook: nb };

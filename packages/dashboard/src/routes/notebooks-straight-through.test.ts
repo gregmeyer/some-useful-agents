@@ -262,6 +262,34 @@ describe('a question asked in sua\'s bar starts the answer', () => {
     } finally { ctx.notebookDrafterRun = was.drafter; ctx.notebookGivenReaderRun = was.reader; S.namedPage = undefined; }
   });
 
+  it('with something to read first, its first step starts by itself once sua has read it (the greeting came while it was reading)', async () => {
+    const app = await makeApp({ straightThrough: true });
+    const { getContext } = await import('../context.js');
+    const { startAskedNotebook } = await import('../lib/notebook-request.js');
+    const { NotebookStore } = await import('@some-useful-agents/core');
+    const ctx = getContext(app.locals);
+    const inbox = InboxStore.fromHandle(S.runStore.databaseHandle());
+    const thread = inbox.add({ priority: 'medium', source: 'manual', title: 'Headphones', body: 'headphones' })!;
+    inbox.addResponse(thread.id, 'user', 'Best noise-cancelling headphones under $300 for flights?');
+    inbox.addResponse(thread.id, 'triage', 'Two good ones are on [this list](https://reviews.example/headphones).');
+    let letGo: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { letGo = r; });
+    const was = ctx.notebookGivenReaderRun;
+    ctx.notebookGivenReaderRun = async () => { await gate; return `<read>${JSON.stringify({ summary: 'A question about headphones.', facts: [{ label: 'Budget', value: 'under $300', quote: 'Best noise-cancelling headphones under $300 for flights?' }] })}</read>`; };
+    S.finderReply = () => '<notebook>{"entries":[{"kind":"option","title":"Pair A"},{"kind":"option","title":"Pair B"},{"kind":"option","title":"Pair C"},{"kind":"option","title":"Pair D"},{"kind":"option","title":"Pair E"}]}</notebook>';
+    try {
+      const out = await new Promise<{ notebook?: { id: string } } | { error: string }>((res) => startAskedNotebook(ctx, { ask: 'Best noise-cancelling headphones under $300 for flights', threadId: thread.id }, res));
+      const id = (out as { notebook: { id: string } }).notebook.id;
+      const store = NotebookStore.fromHandle(S.runStore.databaseHandle());
+      await new Promise((r) => setTimeout(r, 200));
+      // Still reading: nothing has started.
+      expect(store.get(id)!.steps![0].status).toBe('todo');
+      letGo();
+      for (let i = 0; i < 200 && store.get(id)!.steps![0].status === 'todo'; i++) await new Promise((r) => setTimeout(r, 25));
+      expect(store.get(id)!.steps![0].status).not.toBe('todo');
+    } finally { ctx.notebookGivenReaderRun = was; S.finderReply = undefined; }
+  });
+
   it('drafts it, makes it, starts it, and links it in the conversation it was asked in', async () => {
     const app = await makeApp({ straightThrough: true });
     const { getContext } = await import('../context.js');
