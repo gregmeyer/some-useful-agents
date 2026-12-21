@@ -31,7 +31,7 @@ import { renderSurfaceHost } from '../lib/a2ui-surface.js';
 import { notebookSuggestions } from '../lib/notebook-suggestions.js';
 import { startConflictCheck } from '../lib/notebook-reconcile.js';
 import { CHECKING_WHO } from '../views/notebooks.js';
-import { startNotebookDraft, readDraft, searchAgents, listDrafts, discardDraft, saveDraftEdits, draftSteps, stepsFromForm, meetingFromForm, briefOnFromDraft } from '../lib/notebook-draft.js';
+import { startNotebookDraft, readDraft, searchAgents, listDrafts, discardDraft, saveDraftEdits, draftSteps, stepsFromForm, meetingFromForm, briefOnFromDraft, DRAFT_TEXT_MAX } from '../lib/notebook-draft.js';
 import {
   givenMissing, NOTEBOOK_GIVEN_MAX, NotebookStore, SurfaceStore, notebookLineage, notebookCsv, shortName, compileSurface, notebookEntryItems, notebookViewData, notebookPhotoPath, validateScheduleInterval, markdownToText,
   type Notebook,
@@ -254,7 +254,7 @@ notebooksRouter.get('/notebooks/new', (req: Request, res: Response) => {
   const draftId = str(req.query.draft);
   const d = draftId ? readDraft(ctx, draftId) : undefined;
   const others = listDrafts(ctx).filter((x) => x.id !== draftId);
-  const text = d?.text ?? str(req.query.text).slice(0, 1000);
+  const text = d?.text ?? str(req.query.text).slice(0, DRAFT_TEXT_MAX);
   const like = text.trim() ? notebookLikeFor(ctx, store(req), text) : undefined;
   res.type('html').send(renderNotebookNew({
     text, ...(like ? { like } : {}), suggestions: sug.items, refreshing: sug.refreshing,

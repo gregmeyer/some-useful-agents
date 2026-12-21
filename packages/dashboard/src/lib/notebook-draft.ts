@@ -7,6 +7,7 @@
  * page or a restart doesn't lose one; they go when started or discarded, or
  * after two weeks untouched.
  */
+import { CARRY_MAX } from './notebook-carry.js';
 import { randomUUID } from 'node:crypto';
 import { inBackground } from './background.js';
 import { cleanSubject, type NotebookSubject,
@@ -267,9 +268,12 @@ export function saveDraftEdits(ctx: Ctx, id: string, body: Record<string, unknow
   return true;
 }
 
+/** How much of what someone asked the drafter reads (a question asked in a conversation can be long). */
+export const DRAFT_TEXT_MAX = 4000;
+
 /** Start drafting in the background; returns the draft's id. `from` is a draft to change (it keeps its id). */
-export function startNotebookDraft(ctx: Ctx, text: string, from?: { id: string; draft: NotebookDraft; change: string }): string | { error: string } {
-  const said = text.replace(/\s+/g, ' ').trim().slice(0, 1000);
+export function startNotebookDraft(ctx: Ctx, text: string, from?: { id: string; draft: NotebookDraft; change: string }, opts: { context?: string } = {}): string | { error: string } {
+  const said = text.replace(/\s+/g, ' ').trim().slice(0, DRAFT_TEXT_MAX);
   if (!said) return { error: 'Say what the notebook is for first.' };
   const fake = ctx.notebookDrafterRun;
   if (!fake && !ensureSystemAgentCurrent(ctx, NOTEBOOK_DRAFTER_ID, 'notebook drafts')) return { error: "sua couldn't start the notebook drafter." };
@@ -288,6 +292,8 @@ export function startNotebookDraft(ctx: Ctx, text: string, from?: { id: string; 
     AGENTS: agents.length ? agents.map((a) => `${a.id}: ${a.description}${a.feeds ? ` [already fills: ${a.feeds.slice(0, 3).join('; ')}]` : ''}`).join('\n') : '(none)',
     CURRENT: from ? JSON.stringify(from.draft) : '',
     CHANGE: from?.change.replace(/\s+/g, ' ').trim().slice(0, 500) ?? '',
+    // What the conversation it came from already said (lib/notebook-carry.ts): material to test, not results.
+    CONTEXT: opts.context?.trim().slice(0, CARRY_MAX) ?? '',
   };
   // Discarded while sua worked: don't bring it back.
   const done = (s: DraftState) => {

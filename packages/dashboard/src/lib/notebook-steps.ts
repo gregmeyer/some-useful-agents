@@ -9,6 +9,7 @@
  * its agent got no further. sua says so in the notebook's conversation, with the
  * button as a card. The agent is never edited for a step.
  */
+import { CARRIED_BY } from './notebook-carry.js';
 import { agentForCopy } from './experiment-copy-agent.js';
 import { inBackground } from './background.js';
 import { stepWhy, perItemWhy, type StepTry } from './notebook-step-why.js';
@@ -255,7 +256,7 @@ export function goesOnPastShortCheck(ctx: Ctx, nb: Notebook, step: NotebookStep,
  */
 export function hasSomethingToWriteFrom(nb: Notebook, entries: readonly NotebookEntry[], write?: NotebookStep): boolean {
   const shaped = !!(write ?? (nb.steps ?? []).find((s) => s.kind === 'write' && s.status !== 'done'))?.shape;
-  return entries.some((e) => (e.kind === 'option' && !e.ruledOut) || (shaped && e.kind === 'evidence' && !!e.fingerprint));
+  return entries.some((e) => (e.kind === 'option' && !e.ruledOut) || (shaped && e.kind === 'evidence' && !!e.fingerprint && (e.by !== CARRIED_BY || e.trace?.status === 'found')));
 }
 
 /** Say something in the notebook's conversation (no card). */
