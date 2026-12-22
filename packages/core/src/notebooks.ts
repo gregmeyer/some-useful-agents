@@ -1597,6 +1597,8 @@ export interface NewNotebook {
 }
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
+/** sua's site reader: a step naming it is a read step (cleanSteps). */
+const SITE_READER_AGENT = 'site-reader';
 
 /** The tables that hold a notebook's own rows, by `notebook_id` (exportRows / importRows). */
 export const NOTEBOOK_ROW_TABLES = ['notebook_entries', 'notebook_sightings', 'notebook_searches', 'notebook_passes', 'notebook_photos', 'notebook_about_photos', 'notebook_attachments'] as const;
@@ -4748,7 +4750,10 @@ export function cleanSteps(list: readonly unknown[], prior: readonly NotebookSte
   const given = new Set((Array.isArray(list) ? list : []).map((x) => (x && typeof x === 'object' && typeof (x as { id?: unknown }).id === 'string' ? (x as { id: string }).id : '')).filter(Boolean));
   for (const raw of Array.isArray(list) ? list : []) {
     if (!raw || typeof raw !== 'object') continue;
-    const x = raw as Record<string, unknown>;
+    // A step given sua's site reader as its agent reads a page, whatever kind it was given: as a find or source step
+    // it would run without the page's address and fail before starting. It's a read step, which the reader does.
+    const x: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+    if (x.agentId === SITE_READER_AGENT) { x.kind = 'read'; delete x.agentId; delete x.target; delete x.note; }
     const kind = NOTEBOOK_STEP_KINDS.find((k) => k === x.kind);
     const title = typeof x.title === 'string' ? x.title.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
     if (!kind || !title) continue;
