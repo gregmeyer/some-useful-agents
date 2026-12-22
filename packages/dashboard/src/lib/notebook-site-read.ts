@@ -124,7 +124,7 @@ export async function readSite(ctx: Ctx, store: NotebookStore, notebookId: strin
 export function asksForSiteReview(text: string): boolean {
   const t = text.toLowerCase();
   const page = /\b(site|website|web site|home ?page|landing page|page|messaging|copy|hero)\b/.test(t);
-  const review = /\b(read(s)? well|read(s)? ok|how (it|my \w+|our \w+) reads|review|critique|feedback on|tear ?down|roast|(is|are) (my|our|the|this) \w+( \w+)? clear|messaging clear|make sense|land(s)? with|convert(s)?|first[- ]time visitor|five[- ]second|why and why now)\b/.test(t);
+  const review = /\b(read(s)? well|read(s)? ok|how (it|my \w+|our \w+) reads|review|critique|feedback on|tear ?down|roast|(is|are) (my|our|the|this) \w+( \w+)? clear|messaging clear|make sense|land(s)? with|convert(s)?|first[- ]time visitor|five[- ]second)\b/.test(t);
   return page && review;
 }
 
@@ -147,4 +147,77 @@ export function asSiteReview<T extends { asked?: string; statement: string; step
   // Its page is the answer's: the verdict first, then the review's parts in order (no run spent deciding one).
   const layout = setup.layout ?? layoutPreset('answer')?.layout;
   return { ...setup, steps: [read, write], given: [...given, ...asks], ...(layout && !setup.layout ? { layout, layoutBy: 'picked' } : {}) };
+}
+
+/**
+ * A question about what a page should say ("what 'why' and 'why now' should
+ * lead a rebrand of <url>?", "rewrite our headline", "what should our
+ * homepage lead with?"): it wants research and the page as it reads now
+ * (ADR-0108). Pure.
+ */
+export function asksWhatPageShouldSay(text: string): boolean {
+  return asksForPageResearch(text) || /\b(messaging|headline|tag ?line|re-?write|hero (line|copy|text))\b/i.test(text);
+}
+
+/** The words of such a question that want outside evidence, not only a read: a rebrand, positioning, why now, what it should lead with. Pure. */
+export function asksForPageResearch(text: string): boolean {
+  return /\b(re-?brand(ing)?|positioning|position (it|us|the|our|my)|value prop(osition)?|pitch|why and why now|why now|what should (it|the \w+|our \w+|my \w+|we) (lead|say|open)( with)?|lead with)\b/i.test(text);
+}
+
+/** Whether the asker says the page is theirs ("my site", "our homepage", "we"). Pure. */
+export function asksAboutOwnPage(text: string): boolean {
+  return /\b(my|our|we|we're|i'm|mine|ours)\b/i.test(text);
+}
+
+/** Whether a notebook's answer rests on research beside its read of a page: both halves, the argument first (ADR-0108). Pure. */
+export function readWithResearch(nb: Pick<Notebook, 'steps'>): boolean {
+  const steps = nb.steps ?? [];
+  return steps.some((s) => s.kind === 'read') && steps.some((s) => s.kind !== 'read' && s.kind !== 'write');
+}
+
+/**
+ * A notebook set up from a question that names a page: a site review when
+ * it asks how the page reads (read, then write); when it asks what the page
+ * should say, the drafter's research kept with a read of the page first, so
+ * the answer has both halves (ADR-0108). Anything else, as it was.
+ */
+export function withPageRead<T extends { asked?: string; statement: string; steps?: NotebookStep[]; given?: unknown; layout?: NotebookLayout; layoutBy?: string }>(setup: T, pages: ReadonlyArray<{ url: string; host: string }>): T {
+  const text = `${setup.asked ?? ''} ${setup.statement}`;
+  if (!pages.length) return setup;
+  // "Is my messaging clear?" is a review; "what should our rebrand lead with?" wants research as well.
+  if (asksForSiteReview(text) && !asksForPageResearch(text)) return asSiteReview(setup, pages);
+  if (!asksWhatPageShouldSay(text)) return setup;
+  const page = pages[0]!;
+  const was = (setup.steps ?? []).filter((s) => s.kind !== 'read');
+  const read = { title: `Read ${page.host} as a first-time visitor`, kind: 'read', page: page.url, status: 'todo', tries: 0 } as unknown as NotebookStep;
+  const hasWrite = was.some((s) => s.kind === 'write' && s.shape === 'answer');
+  const write = { title: 'Write the answer', kind: 'write', shape: 'answer', status: 'todo', tries: 0 } as unknown as NotebookStep;
+  const given = Array.isArray(setup.given) ? setup.given as Array<{ label?: string }> : [];
+  const asks = Object.values(SITE_READ_ASKS).filter((a) => !given.some((g) => g.label?.toLowerCase() === a.label)).map((a) => ({ label: a.label, why: a.why, optional: true, short: true }));
+  const layout = setup.layout ?? layoutPreset('answer')?.layout;
+  // At most six steps: the read and the write stay; the drafter's research keeps its first steps.
+  const body = was.filter((x) => !(x.kind === 'write' && x.shape === 'answer'));
+  const writes = hasWrite ? was.filter((x) => x.kind === 'write' && x.shape === 'answer').slice(0, 1) : [write];
+  return { ...setup, steps: [read, ...body.slice(0, 6 - 1 - writes.length), ...writes], given: [...given, ...asks], ...(layout && !setup.layout ? { layout, layoutBy: 'picked' } : {}) };
+}
+
+/**
+ * An answer already written about a page it never read: its steps with a
+ * read of that page before the write, and the write to do again, so the
+ * answer is rewritten with both halves (ADR-0108). Or why it can't. Pure.
+ */
+export function stepsWithRead(nb: Pick<Notebook, 'steps' | 'given' | 'statement' | 'asked' | 'answer'>): { steps: NotebookStep[]; page: string } | { reason: string } {
+  const steps = nb.steps ?? [];
+  if (steps.some((x) => x.kind === 'read')) return { reason: 'It already reads the page.' };
+  const page = sitePage(nb, {});
+  if (!page) return { reason: 'Its question names no page to read.' };
+  const at = steps.findIndex((x) => x.kind === 'write');
+  if (at < 0) return { reason: 'It has no answer to write again.' };
+  const host = (() => { try { return new URL(page).hostname.replace(/^www\./, ''); } catch { return page; } })();
+  const read = { title: `Read ${host} as a first-time visitor`, kind: 'read', page, status: 'todo', tries: 0 } as unknown as NotebookStep;
+  const others = steps.filter((_, i) => i !== at);
+  if (others.length + 2 > 6) return { reason: 'It has six steps already.' };
+  const before = steps.slice(0, at);
+  const write = { ...steps[at]!, status: 'todo' as const };
+  return { steps: [...before, read, write, ...steps.slice(at + 1)], page };
 }

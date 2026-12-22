@@ -84,8 +84,8 @@ export function answerConfidence(nb: Pick<Notebook, 'title' | 'statement' | 'bri
   // the page is what's being judged, not a source to corroborate, so they don't count toward who publishes what it rests on.
   const cited = answerCitedIds(a).map((id) => byId.get(id)).filter((e): e is NotebookEntry => !!e && e.by !== SITE_READ_BY && (e.kind === 'evidence' || (e.kind === 'option' && /^https?:\/\//i.test(e.fingerprint ?? ''))));
   const caps: Array<{ to: AnswerConfidence; why: string }> = [];
-  // A site review whose buyer the read assumed: it can't be surer than that guess.
-  if (nb.siteRead && a.siteReview && !nb.siteRead.buyer?.given) caps.push({ to: 'medium', why: "who the page is for is assumed, not something you said" });
+  // An answer resting on a read of a page whose buyer the read assumed: it can't be surer than that guess (even when no change survived the check).
+  if (nb.siteRead && !nb.siteRead.buyer?.given) caps.push({ to: 'medium', why: "who the page is for is assumed, not something you said" });
   // It calls its own recommendation a hypothesis or untested (in its answer or its parts): it can't be surer than it says.
   const own = [a.text, ...(a.sections ?? []).map((x) => `${x.title} ${JSON.stringify(x)}`)].join(' ');
   if (/\bhypothes[ie]s\b|\buntested\b/i.test(own)) caps.push({ to: 'low', why: 'the answer calls its own recommendation a hypothesis to test' });

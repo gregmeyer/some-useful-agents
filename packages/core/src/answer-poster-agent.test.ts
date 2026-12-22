@@ -127,12 +127,18 @@ describe.skipIf(!hasPython)('answer-poster check, a site review', () => {
     const out = await run({ skip: 'No numbers.', lead: 'Something else entirely.', notes: ['Says where, not what it is for.'], blocks: [], marks: [], confidence: 'fairly sure' });
     expect(out).toMatchObject({ ok: true, review: true, page: true, phrases: 'Building software in mixed reality\nReclaim your attention' });
     const poster = JSON.parse(String(out.poster)) as Record<string, unknown>;
-    expect(poster).toMatchObject({ lead_label: 'Say instead', lead: 'See which agent needs you next.', before: { text: 'Reclaim your attention.', where: '' }, needs_proof: [] });
+    expect(poster).toMatchObject({ lead_label: 'Say instead', lead: 'See which agent needs you next.', lead_more: '', before: { text: 'Reclaim your attention.', where: '' }, needs_proof: [] });
     // The model's note where it wrote one, else the change's own why, its first sentence; the one the lead replaces is marked.
     expect(poster.marks).toEqual([
       { phrase: 'Building software in mixed reality', note: 'Says where, not what it is for.', source: '', change: 1, lead: false },
       { phrase: 'Reclaim your attention', note: 'Vague.', source: '', change: 2, lead: true },
     ]);
+  });
+
+  it('an after of two lines leads with its first, the second under it', async () => {
+    const two = JSON.stringify({ changes: [{ before: 'Reclaim your attention.', after: 'See which agent needs you. / Then answer it from the room.', why: 'Concrete.' }] });
+    const out = await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: '<poster>{}</poster>', UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ visible: 'Reclaim your attention. Direct the work.' }) }), ANSWER: JSON.stringify({ text: 'x' }), REVIEW: two });
+    expect(JSON.parse(String(out.poster))).toMatchObject({ lead: 'See which agent needs you.', lead_more: 'Then answer it from the room.' });
   });
 
   it('every after needs proof: the first leads, saying what needs proof; nothing that shows: no poster', async () => {

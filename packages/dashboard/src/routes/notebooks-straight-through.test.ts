@@ -256,7 +256,8 @@ describe('a question asked in sua\'s bar starts the answer', () => {
       expect(fetched).toEqual(['https://rooms.example/']);
       expect(drafted[0].CONTEXT).toMatch(/^The page they named, https:\/\/rooms\.example\/, says .*\nGive your coding agents room to build/);
       const nb = NotebookStore.fromHandle(S.runStore.databaseHandle()).get(id)!;
-      expect(nb.given!.map((g) => g.label)).toEqual(['the page you named, rooms.example', 'what was said in the conversation it came from']);
+      // A rebrand of a named page reads it first (ADR-0108): the three things a read judges by are asked, none needed.
+      expect(nb.given!.map((g) => g.label)).toEqual(['the page you named, rooms.example', 'who the page is for', 'what the page must get a visitor to do', 'where its visitors come from', 'what was said in the conversation it came from']);
       expect(nb.given![0].text).toMatch(/^https:\/\/rooms\.example\/\nRooms\n\nGive your coding agents/);
       expect(notebookBrief(nb)).toContain("It's about what's at https://rooms.example/ (read above, in its own words): pages about something else with the same name don't count");
       // The page is one of its sources, its first sentence quoted so the check step can find it.

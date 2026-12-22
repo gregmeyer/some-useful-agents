@@ -15,7 +15,7 @@ import { CARRIED_BY } from './notebook-carry.js';
 import { agentForCopy } from './experiment-copy-agent.js';
 import { notebookAffiliations, optionFacets } from './notebook-widgets.js';
 import { NotebookStore, BRIEFING_PARTS, asksForRunbook, answerSubjects, evidenceOrigin, subjectHost, optionLink, type BriefingRules, givenForStep, givenForSteps, openConflicts, cleanBriefing, cleanAnswer, notebookAmounts, cleanPlan, extractTaggedJson, notebookViewData, rankOptions, cleanSiteReview, siteReviewSections, siteNorm, SITE_READ_BY, type Notebook, type NotebookAnswer, type NotebookEntry, type NotebookStep } from '@some-useful-agents/core';
-import { siteReadGiven } from './notebook-site-read.js';
+import { asksAboutOwnPage, readWithResearch, siteReadGiven } from './notebook-site-read.js';
 import type { getContext } from '../context.js';
 import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
 import { NOTEBOOK_WRITER_ID } from './notebook-step-agents.js';
@@ -105,18 +105,22 @@ export function writerInputs(nb: Notebook, entries: readonly NotebookEntry[], st
   });
   const subjects = answerSubjects(nb);
   // An answer or plan (or a write-up) also rests on the pages its research found that explain (evidence with its page), cited by id like an option.
-  const explains = step.shape === 'answer' || step.shape === 'plan' || step.shape === 'writeup'
-    ? bestSources(entries, subjects, 12).map((e) => {
-      // Who publishes it, and whether it's one of the subjects' own page or from outside them (ADR-0081).
-      const o = evidenceOrigin(e, subjects);
-      return {
-        id: e.id, title: e.title, ...(e.body ? { said: e.body.replace(/\s+/g, ' ').slice(0, 500) } : {}), source: e.fingerprint!, explains: true,
-        ...(o ? { publisher: o.publisher, ...(o.kind ? { kind: o.kind } : {}), whose: o.whose ? `${o.whose}'s own` : 'from outside the subjects' } : {}),
-        // Whether its quote is on its page, as the check step found (ADR-0082).
-        ...(e.trace ? { quote: TRACE_WORDS[e.trace.status] } : {}),
-      };
-    })
-    : [];
+  const asSource = (e: NotebookEntry) => {
+    // Who publishes it, and whether it's one of the subjects' own page or from outside them (ADR-0081).
+    const o = evidenceOrigin(e, subjects);
+    return {
+      id: e.id, title: e.title, ...(e.body ? { said: e.body.replace(/\s+/g, ' ').slice(0, 500) } : {}), source: e.fingerprint!, explains: true,
+      ...(o ? { publisher: o.publisher, ...(o.kind ? { kind: o.kind } : {}), whose: o.whose ? `${o.whose}'s own` : 'from outside the subjects' } : {}),
+      // Whether its quote is on its page, as the check step found (ADR-0082).
+      ...(e.trace ? { quote: TRACE_WORDS[e.trace.status] } : {}),
+    };
+  };
+  const writes = step.shape === 'answer' || step.shape === 'plan' || step.shape === 'writeup';
+  // An answer or plan (or a write-up) also rests on the pages its research found that explain (evidence with its page), cited by id like an option.
+  // A read's notes (ADR-0107) come after them in slots of their own, so a read never crowds out the research (ADR-0108).
+  const researched = writes ? bestSources(entries.filter((e) => e.by !== SITE_READ_BY), subjects, 12).slice(0, 8).map(asSource) : [];
+  const readNotes = writes && nb.siteRead ? entries.filter((e) => e.by === SITE_READ_BY && e.kind === 'evidence').slice(0, 8).map(asSource) : [];
+  const explains = [...researched, ...readNotes];
   const person = about('person');
   const company = about('company');
   // An answer also reads the notes its research left (what a search said it found, or couldn't).
@@ -149,7 +153,7 @@ export function writerInputs(nb: Notebook, entries: readonly NotebookEntry[], st
       ...(struckOf(nb, step).length ? { skip: struckOf(nb, step) } : {}),
       ...(opts.keep ? { keep: opts.keep } : {}),
     }),
-    THEMES: JSON.stringify([...themes.slice(0, 30 - Math.min(explains.length, 8)), ...explains.slice(0, 8)]),
+    THEMES: JSON.stringify([...themes.slice(0, 30 - explains.length), ...explains]),
     COUNT: opts.keep ? String(Math.max(1, opts.count ?? 1)) : String(Math.min(8, Math.max(3, step.target ?? 4))),
     SHAPE: step.shape === 'answer' ? 'answer' : step.shape === 'plan' ? 'plan' : step.shape === 'writeup' ? 'write-up' : 'talking points',
   };
@@ -298,6 +302,10 @@ export function siteReviewInput(nb: Notebook): Record<string, unknown> {
   const given = siteReadGiven(nb);
   return {
     page: r.url, readOn: r.at.slice(0, 10),
+    // With research beside the read (ADR-0108): the answer is the line to lead with and the case for it; the changes move the page toward it.
+    ...(readWithResearch(nb) ? { withResearch: true } : {}),
+    // Whose page it is: "your page" only when the asker said it's theirs.
+    ownPage: asksAboutOwnPage(`${nb.asked ?? ''} ${nb.statement ?? ''} ${nb.title}`),
     buyer: r.buyer ?? null, goal: r.goal ?? null, ...(given.TRAFFIC ? { traffic: given.TRAFFIC } : {}),
     firstScreen: r.firstScreen, works: r.works, observations: r.observations, cta: r.cta ?? null,
     proof: r.proof, objections: r.objections, jargon: r.jargon, has: r.has, couldntSee: r.couldntSee,
@@ -322,8 +330,17 @@ export function withSiteReview(answer: NotebookAnswer, raw: unknown, nb: Noteboo
   const corpus = (nb.given ?? []).filter((g) => g.state === 'given' && g.text).map((g) => g.text!).join('\n');
   const v = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const review = cleanSiteReview(v.site_review ?? v.siteReview, read, corpus, evidence);
-  const { sections: _writers, siteReview: _was, ...rest } = answer;
-  const sections = siteReviewSections(read, review, evidence, siteReadGiven(nb).TRAFFIC || undefined);
+  const { sections: writers, siteReview: _was, ...rest } = answer;
+  const built = siteReviewSections(read, review, evidence, siteReadGiven(nb).TRAFFIC || undefined);
+  // With research beside the read (ADR-0108): the writer's argument first, then the changes that move the page toward it, who it's for, then the read's parts.
+  const sections = readWithResearch(nb) ? argumentFirst(writers ?? [], built) : built;
   return { ...rest, ...(review ? { siteReview: review } : {}), ...(sections.length ? { sections } : {}) };
 }
 
+
+/** A review with research: the writer's sections (the case, by part), then the changes, then who it's for, then the rest of the read. Pure. */
+export function argumentFirst(writers: NonNullable<NotebookAnswer['sections']>, review: NonNullable<NotebookAnswer['sections']>): NonNullable<NotebookAnswer['sections']> {
+  const own = writers.filter((x) => !x.key?.startsWith('site-'));
+  const pick = (key: string) => review.filter((x) => x.key === key);
+  return [...own, ...pick('site-changes'), ...pick('site-buyer'), ...review.filter((x) => x.key !== 'site-changes' && x.key !== 'site-buyer')];
+}

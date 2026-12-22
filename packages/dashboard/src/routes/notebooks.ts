@@ -44,7 +44,7 @@ import { cleanBriefing, cleanTag, cleanTldrSpec, htmlToPdf, htmlToPng, TLDR_SIZE
 import { getContext } from '../context.js';
 import { experimentDataFor } from '../lib/experiment-notebook.js';
 import { rerunNotebook, createNotebookFrom } from '../lib/notebook-create.js';
-import { confirmDoneStepsAndSay, fitStepAgents, focusStepOnTop, givenNotUsed, givenUpdateSteps, hasOpenSteps, replaceTalkingPoint, rewriteAfterDecide, startNotebookStep, stopNotebookStep, updateWithGiven } from '../lib/notebook-steps.js';
+import { confirmDoneStepsAndSay, fitStepAgents, focusStepOnTop, givenNotUsed, givenUpdateSteps, hasOpenSteps, readPageToo, replaceTalkingPoint, rewriteAfterDecide, startNotebookStep, stopNotebookStep, updateWithGiven } from '../lib/notebook-steps.js';
 import { actOnStep, reconcileStepCards, stepsKey } from '../lib/notebook-step-queue.js';
 import { correctedRead, givenReadingReason, givenReadStates, startGivenRead } from '../lib/notebook-given-read.js';
 import { pdfText, PDF_MAX_BYTES } from '../lib/pdf-text.js';
@@ -1398,6 +1398,13 @@ notebooksRouter.post('/notebooks/:id/steps/:step/again', async (req: Request, re
   const id = String(req.params.id);
   const out = await actOnStep(getContext(req.app.locals), id, 'again', { stepId: String(req.params.step) });
   res.redirect(303, back(id, flashWords(out.message)));
+});
+
+/** Read the page too (ADR-0108): read the page its question named, then write the answer again with both halves. */
+notebooksRouter.post('/notebooks/:id/read-page', (req: Request, res: Response) => {
+  const id = String(req.params.id);
+  const out = readPageToo(getContext(req.app.locals), id);
+  res.redirect(303, back(id, out.message));
 });
 
 /** Update all: Look, Search and Write again, in order, through the conversation; then what's new. */
