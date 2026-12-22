@@ -309,6 +309,8 @@ export function siteReviewInput(nb: Notebook): Record<string, unknown> {
     buyer: r.buyer ?? null, goal: r.goal ?? null, ...(given.TRAFFIC ? { traffic: given.TRAFFIC } : {}),
     firstScreen: r.firstScreen, works: r.works, observations: r.observations, cta: r.cta ?? null,
     proof: r.proof, objections: r.objections, jargon: r.jargon, has: r.has, couldntSee: r.couldntSee,
+    // The pages it links to that the read glanced at (ADR-0109): what's there is one click away, not missing.
+    ...(r.linked?.length ? { linked: r.linked } : {}),
   };
 }
 

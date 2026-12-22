@@ -18,6 +18,10 @@ import { applyBoardOps, describeBoardDoc } from './board-tree.js';
 import { brandGuideText } from './brand-theme.js';
 import { webScrape } from './web-fetch/scrape.js';
 import { htmlToPng, screenshotWithBrowser, SHOT_VIEW_HEIGHT } from './web-fetch/browser.js';
+import { pickLinkedPages, SITE_LINKED_MAX } from './site-links.js';
+
+/** The most of a linked page's words a read is given (ADR-0109): enough for pricing or a customer list, not a whole docs site. */
+const LINKED_CHARS = 5000;
 import { cleanSvg } from './svg-clean.js';
 import { artboardNotes, formOf } from './svg-lint.js';
 import { saveRunFile } from './run-files.js';
@@ -608,6 +612,7 @@ const BUILTINS: BuiltinToolEntry[] = [
       width: { type: 'number', description: 'Browser width in px (320-1920).', default: 1280 },
       phone: { type: 'boolean', description: "Also the first screen on a phone (390 wide): kept as a second picture, shown to a model, with the words on it.", default: false },
       outline: { type: 'boolean', description: "Also the page's outline (its headings and calls to action, top to bottom, with where each is) and all its words (to check a quote against). The page is scrolled through first, so what loads as you scroll is in it.", default: false },
+      linked: { type: 'number', description: "With outline: true, also read up to this many (at most 5) of the page's links to the same site, one level deep, as text only: pricing, customers, how it works, about, questions, in that order. For what the page itself may not say but its site does.", default: 0 },
       find: { type: 'array', description: "Phrases to locate on the picture (up to 8, words as the page shows them): each one found comes back in `found` with where it sits, in the picture's pixels, so a drawing can mark it exactly. One not found (split across the page's parts, or below the picture) isn't returned." },
       timeout: { type: 'number', description: 'Timeout in seconds.', default: 30 },
     },
@@ -620,6 +625,8 @@ const BUILTINS: BuiltinToolEntry[] = [
       phone_visible: { type: 'string', description: 'The words on the phone\'s first screen, one piece per line (with phone: true).' },
       outline: { type: 'array', description: 'With outline: true, the headings ({kind: heading, level, text, y}) and calls to action ({kind: action, text, y, href}), top to bottom.' },
       text: { type: 'string', description: 'With outline: true, all the page\'s words as a visitor reads them.' },
+      linked: { type: 'array', description: 'With linked: the pages read beside it, each {url, label, kind, title, text} (or error), one level deep, at most 5.' },
+      linked_text: { type: 'string', description: 'With linked: those pages\' words, each under its label, kind and address.' },
       notes: { type: 'array', description: 'What got in the way and what was done ("Declined a cookie banner (nothing accepted).").' },
       wall: { type: 'string', description: 'login, bot-check or refused, when a wall stopped it (with error).' },
       file: { type: 'string', description: "The picture's name with the run (e.g. research-1.png)." },
@@ -644,6 +651,16 @@ const BUILTINS: BuiltinToolEntry[] = [
         ...(inputs.timeout != null ? { timeoutSec: Number(inputs.timeout) } : {}),
       });
       if (!shot.available) return { url, error: shot.reason, ...(shot.wall ? { wall: shot.wall } : {}), result: `Couldn't take a screenshot of ${url}: ${shot.reason}`, isError: true };
+      // Pages it links to on the same site, one level deep, read as text only (ADR-0109).
+      const wantLinked = wantOutline ? Math.max(0, Math.min(SITE_LINKED_MAX, Number(inputs.linked ?? 0) || 0)) : 0;
+      const picked = wantLinked ? pickLinkedPages(shot.finalUrl || url, shot.links ?? [], wantLinked) : [];
+      const linked = await Promise.all(picked.map(async (l) => {
+        try {
+          const r = await webFetch(l.url, { maxChars: LINKED_CHARS, timeoutSec: 20, browser: 'auto' });
+          return r.content ? { ...l, title: r.title ?? '', text: r.content } : { ...l, error: r.error ?? 'nothing to read' };
+        } catch (e) { return { ...l, error: (e as Error).message.slice(0, 160) }; }
+      }));
+      const linkedText = linked.filter((l) => 'text' in l && l.text).map((l) => `=== ${l.label} (${l.kind}): ${l.url}\n${(l as { text: string }).text}`).join('\n\n');
       const file = saveRunFile(ctx.runFiles, shot.png);
       const phoneFile = shot.phone ? saveRunFile(ctx.runFiles, shot.phone.png) : undefined;
       const path = join(ctx.runFiles.dir, file);
@@ -652,7 +669,8 @@ const BUILTINS: BuiltinToolEntry[] = [
         ...(phoneFile ? { phone_file: phoneFile, phone_visible: shot.phone!.visible } : {}),
         ...(shot.outline ? { outline: shot.outline } : {}),
         ...(shot.text !== undefined ? { text: shot.text } : {}),
-        result: `${shot.notes.length ? `${shot.notes.join(' ')} ` : ''}${phoneFile ? `The phone's first screen is kept as ${phoneFile}${shot.phone!.visible ? ` (it shows: ${shot.phone!.visible.split('\n').slice(0, 6).join(' / ')})` : ''}. ` : ''}${shot.outline ? `Outline: ${shot.outline.slice(0, 40).map((o) => (o.kind === 'heading' ? `H${String(o.level)} "${o.text}" @${String(o.y)}` : `[${o.text}] @${String(o.y)}`)).join('; ')}. ` : ''}Took a screenshot of ${shot.finalUrl}${shot.title ? ` ("${shot.title}")` : ''}: ${String(shot.width)}×${String(shot.height)}px, kept with the run as ${file} (/runs/${ctx.runFiles.runId}/files/${file}). To put it in a drawing: <image href="run:${file}" …/>.${find.length ? ` Found ${String(shot.found?.length ?? 0)} of ${String(find.length)} phrases: ${JSON.stringify(shot.found ?? [])}.` : ''}${shot.views.length ? ` Attached: ${shot.views.length === 1 ? 'the page as it shows' : `the top of the page in ${String(shot.views.length)} pictures, in order`}${shot.views.length * SHOT_VIEW_HEIGHT < shot.height ? ` (the first ${String(shot.views.length * SHOT_VIEW_HEIGHT)}px)` : ''}.` : ''}`,
+        ...(wantLinked ? { linked, linked_text: linkedText } : {}),
+        result: `${shot.notes.length ? `${shot.notes.join(' ')} ` : ''}${wantLinked ? `Read ${String(linked.filter((l) => 'text' in l).length)} of its linked pages beside it${linked.length ? `: ${linked.map((l) => `${l.label} (${'text' in l ? l.url : `couldn't read: ${String((l as { error?: string }).error)}`})`).join('; ')}` : ' (none of its links is to pricing, customers, how it works, about or questions)'}. ` : ''}${phoneFile ? `The phone's first screen is kept as ${phoneFile}${shot.phone!.visible ? ` (it shows: ${shot.phone!.visible.split('\n').slice(0, 6).join(' / ')})` : ''}. ` : ''}${shot.outline ? `Outline: ${shot.outline.slice(0, 40).map((o) => (o.kind === 'heading' ? `H${String(o.level)} "${o.text}" @${String(o.y)}` : `[${o.text}] @${String(o.y)}`)).join('; ')}. ` : ''}Took a screenshot of ${shot.finalUrl}${shot.title ? ` ("${shot.title}")` : ''}: ${String(shot.width)}×${String(shot.height)}px, kept with the run as ${file} (/runs/${ctx.runFiles.runId}/files/${file}). To put it in a drawing: <image href="run:${file}" …/>.${find.length ? ` Found ${String(shot.found?.length ?? 0)} of ${String(find.length)} phrases: ${JSON.stringify(shot.found ?? [])}.` : ''}${shot.views.length ? ` Attached: ${shot.views.length === 1 ? 'the page as it shows' : `the top of the page in ${String(shot.views.length)} pictures, in order`}${shot.views.length * SHOT_VIEW_HEIGHT < shot.height ? ` (the first ${String(shot.views.length * SHOT_VIEW_HEIGHT)}px)` : ''}.` : ''}`,
         // The model looks at these (if it can see images); they aren't kept as outputs.
         images: [...shot.views, ...(shot.phone ? [shot.phone.view] : [])].map((v) => ({ data: v.toString('base64'), mimeType: 'image/jpeg' as const })),
       };

@@ -68,6 +68,8 @@ export type BrowserShot =
     outline?: OutlineItem[];
     /** All the page's words, when asked (the outline's): what a quote from it is checked against. */
     text?: string;
+    /** The page's links, when asked (the outline's): their words and where they go, in page order (ADR-0109). */
+    links?: Array<{ text: string; href: string }>;
     /** What got in the way and what was done about it ("Declined a cookie banner."). */
     notes: string[];
   }
@@ -160,6 +162,7 @@ export async function screenshotWithBrowser(
     const visible = await visibleText(page, 900);
     const outline = opts.outline ? await outlineOf(page) : undefined;
     const text = opts.outline ? await pageText(page) : undefined;
+    const links = opts.outline ? await linksOf(page) : undefined;
     // The first screen on a phone: its fold, its headline's wrap and its button aren't the desktop's.
     let phone: Extract<BrowserShot, { available: true }>['phone'];
     if (opts.phone) {
@@ -174,7 +177,7 @@ export async function screenshotWithBrowser(
         notes.push(`The phone picture didn't load: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`);
       } finally { await ctx.close().catch(() => undefined); }
     }
-    return { available: true, png, title, finalUrl: page.url(), status: response?.status() ?? 200, width, height, views, visible, notes, ...(found ? { found } : {}), ...(outline ? { outline } : {}), ...(text !== undefined ? { text } : {}), ...(phone ? { phone } : {}) };
+    return { available: true, png, title, finalUrl: page.url(), status: response?.status() ?? 200, width, height, views, visible, notes, ...(found ? { found } : {}), ...(outline ? { outline } : {}), ...(text !== undefined ? { text } : {}), ...(links?.length ? { links } : {}), ...(phone ? { phone } : {}) };
   } catch (err) {
     return { available: false, reason: err instanceof Error ? err.message : String(err) };
   } finally {
@@ -294,6 +297,22 @@ async function outlineOf(page: import('playwright').Page): Promise<OutlineItem[]
       }
       return out.sort((x, y) => x.y - y.y).slice(0, 80);
     })()`) as OutlineItem[];
+  } catch { return []; }
+}
+
+/** The page's links with words, in page order, absolute, at most 200 (menus and footers included: that's where pricing and customers are). */
+async function linksOf(page: import('playwright').Page): Promise<Array<{ text: string; href: string }>> {
+  try {
+    return await page.evaluate(`(() => {
+      const out = [];
+      for (const a of document.querySelectorAll('a[href]')) {
+        const t = (a.innerText || a.getAttribute('aria-label') || a.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
+        if (!t || t.length > 60 || !a.href) continue;
+        out.push({ text: t, href: a.href.slice(0, 300) });
+        if (out.length >= 200) break;
+      }
+      return out;
+    })()`) as Array<{ text: string; href: string }>;
   } catch { return []; }
 }
 

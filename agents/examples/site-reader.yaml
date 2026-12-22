@@ -7,12 +7,16 @@
 # and the run says how many were.
 #
 #   look    the page, scrolled through: its outline (headings, calls to
-#           action) and all its words, and a phone first screen (code)
+#           action) and all its words, and a phone first screen; and up to 5
+#           pages it links to on the same site, one level deep, as text only
+#           (pricing, customers, how it works, about, questions: ADR-0109)
 #   read    Fable looks at the page itself (it takes its own screenshots, so
 #           it sees the pictures) with the outline beside it, and writes the
 #           read
 #   check   code: every quote must be on the page word for word (curly
-#           quotes, dashes, spacing and capitals aside); the rest go, counted
+#           quotes, dashes, spacing and capitals aside); the rest go, counted.
+#           Proof and an objection's answer may be on a linked page instead:
+#           code says which one
 #
 # Its result is the read as JSON (<siteread>), the evidence a site review files
 # (docs/notebooks.md "Site reader"). It never gets past a sign-in, a bot
@@ -62,6 +66,7 @@ nodes:
       full_page: "true"
       outline: "true"
       phone: "true"
+      linked: "5"
 
   - id: read
     type: llm-prompt
@@ -95,6 +100,13 @@ nodes:
       long page: read the rest here, and quote from it too):
       {{upstream.look.text}}
 
+      Pages it links to on the same site, read as text only (one level
+      deep, at most five; blank: none). Use them only to say whether
+      something the page doesn't say is elsewhere on the site, one click
+      away: never judge them as the page, and quote them only for proof
+      and answers:
+      {{upstream.look.linked_text}}
+
       First, call web-screenshot once with url {{inputs.URL}}, full_page
       true and phone true, and look at the pictures: the page from the top
       on a desktop, then its first screen on a phone. Don't call it again.
@@ -121,19 +133,27 @@ nodes:
         when the ask fits where the product is (a beta that isn't open
         doesn't), "why"}.
       - "proof": up to 6 claims the page makes, each {"claim": its words,
-        "proof": the page's words that back it, or null, "would_land": the
-        proof that would convince this buyer}.
+        "proof": only the words that back it, copied exactly from this page
+        or a linked one (no "On this page:" or other words of yours around
+        them), or null, "would_land": the proof that would convince this
+        buyer}.
       - "objections": the 3 a buyer would have, each {"objection", "answer":
-        the page's words that answer it, or null}.
+        only the words that answer it, copied exactly from this page or a
+        linked one, or null}. Code works out which page they're on.
       - "jargon": terms a stranger won't know, each {"quote": the term,
         "explained": true when the page explains it where it first uses it}.
-      - "has": {"pricing": true or false, "social_proof": true or false}.
+      - "has": {"pricing": true or false, "social_proof": true or false}:
+        on this page. And "found_on": {"pricing": the address of the linked
+        page that has it, or null, "social_proof": the same} for what this
+        page lacks but a linked page has. Something one click away isn't
+        missing: say so in the notes about it ("pricing is a click away,
+        under Pricing; this page never says what it costs").
       - "couldnt_see": what you couldn't see or read (a banner, a section
         that didn't load, a picture that stayed blank), or []. A section
         you could read in its words but not see is not one of these.
 
       Reply with only:
-      <siteread>{"buyer": {}, "goal": {}, "five_second": {"desktop": {}, "phone": {}}, "works": [], "observations": [], "cta": {}, "proof": [], "objections": [], "jargon": [], "has": {}, "couldnt_see": []}</siteread>
+      <siteread>{"buyer": {}, "goal": {}, "five_second": {"desktop": {}, "phone": {}}, "works": [], "observations": [], "cta": {}, "proof": [], "objections": [], "jargon": [], "has": {"found_on": {}}, "couldnt_see": []}</siteread>
 
   - id: check
     type: shell
@@ -142,7 +162,7 @@ nodes:
     command: |
       python3 << 'PYEOF'
       import json, os, re
-      from sua_helpers import upstream, tagged_json, emit
+      from sua_helpers import upstream, upstream_outputs, tagged_json, emit
 
       def norm(s):
           # Quotes and dashes as plain ones, spacing collapsed, capitals aside: CSS can upper-case what the page's text says in lower case.
@@ -151,11 +171,35 @@ nodes:
               s = s.replace(a, b)
           return re.sub(r"\s+", " ", s).strip().lower()
 
-      try:
-          look = json.loads(os.environ.get("UPSTREAM_LOOK_OUTPUTS") or "{}")
-      except ValueError:
-          look = {}
+      # The page's words and the pages it links to: past 32KB they come in a file (upstream_outputs reads either).
+      look = upstream_outputs("look")
       corpus = norm(" ".join([str(look.get("text") or ""), str(look.get("visible") or ""), str(look.get("phone_visible") or "")]))
+      # The linked pages it read beside this one (one level deep, text only): where proof or an answer may be instead.
+      linked = [l for l in (look.get("linked") or []) if isinstance(l, dict) and l.get("text")]
+      linked_norm = [(l, norm(l.get("text"))) for l in linked]
+      def where_exact(q):
+          q = norm(q).strip(' "\'.,;:')
+          if not q:
+              return None
+          if q in corpus:
+              return ""
+          for l, t in linked_norm:
+              if q in t:
+                  return str(l.get("url"))
+          return None
+
+      def where(q):
+          """(words, page): the words as found (the whole of q, else the longest quoted part of it, 20 characters or more,
+          when q wraps a quote in words of its own) and "" for this page or a linked page's address; (None, None) when on neither."""
+          at = where_exact(q)
+          if at is not None:
+              return q, at
+          parts = sorted(re.findall(r'["“]([^"”]{20,})["”]', str(q or "")), key=len, reverse=True)
+          for part in parts:
+              at = where_exact(part)
+              if at is not None:
+                  return part, at
+          return None, None
       read = tagged_json(upstream("read"), "siteread")
       if not isinstance(read, dict) or not corpus:
           emit({"ok": False, "reason": "There was no page text to check the read against." if not corpus else "The read didn't come back as JSON.", "read": ""})
@@ -190,18 +234,30 @@ nodes:
       # A claim must be on the page; its proof, when it names one, too (else the claim stands with no proof).
       proof = []
       for p in keep(read.get("proof"), "claim")[:6]:
-          if p.get("proof") not in (None, "") and not on_page(p.get("proof")):
-              kept["total"] += 1
-              kept["dropped"] += 1
-              p = {**p, "proof": None}
+          p = {k: v for k, v in p.items() if k != "on"}
+          if p.get("proof") not in (None, ""):
+              words, at = where(p.get("proof"))
+              if words is None:
+                  kept["total"] += 1
+                  kept["dropped"] += 1
+                  p = {**p, "proof": None}
+              else:
+                  p = {**p, "proof": words, **({"on": at} if at else {})}
           proof.append(p)
       read["proof"] = proof
       objections = []
       for o in read.get("objections") if isinstance(read.get("objections"), list) else []:
-          if isinstance(o, dict) and o.get("answer") not in (None, "") and not on_page(o.get("answer")):
-              kept["total"] += 1
-              kept["dropped"] += 1
-              o = {**o, "answer": None}
+          if not isinstance(o, dict):
+              continue
+          o = {k: v for k, v in o.items() if k != "on"}
+          if o.get("answer") not in (None, ""):
+              words, at = where(o.get("answer"))
+              if words is None:
+                  kept["total"] += 1
+                  kept["dropped"] += 1
+                  o = {**o, "answer": None}
+              else:
+                  o = {**o, "answer": words, **({"on": at} if at else {})}
           objections.append(o)
       read["objections"] = objections[:3]
       cta = read.get("cta") if isinstance(read.get("cta"), dict) else {}
@@ -212,6 +268,15 @@ nodes:
               cta = {**cta, "quote": None}
       read["cta"] = cta
       read["quotes"] = {"checked": kept["total"], "dropped": kept["dropped"], "examples": kept["examples"]}
+      # What it glanced at beside the page; "found on" only names one of those.
+      read["linked"] = [{"url": str(l.get("url")), "label": str(l.get("label") or ""), "kind": str(l.get("kind") or "")} for l in linked][:5]
+      urls = {l["url"] for l in read["linked"]}
+      has = read.get("has") if isinstance(read.get("has"), dict) else {}
+      found = has.get("found_on") if isinstance(has.get("found_on"), dict) else {}
+      read["has"] = {**{k: v for k, v in has.items() if k != "found_on"}, "found_on": {k: v for k, v in found.items() if v in urls}}
+      unread = [l for l in (look.get("linked") or []) if isinstance(l, dict) and not l.get("text")]
+      if unread:
+          read["couldnt_see"] = list(read.get("couldnt_see") or []) + ["Couldn't read the linked page " + str(u.get("label") or u.get("url")) + " (" + str(u.get("error") or "nothing to read")[:80] + ")." for u in unread[:3]]
       read["notes"] = look.get("notes") or []
       read["url"] = os.environ.get("URL", "")
       ok = bool(read.get("five_second")) and len(read["observations"]) > 0

@@ -1325,10 +1325,15 @@ export interface NotebookSiteRead {
   works: Array<{ quote: string; why: string }>;
   observations: SiteObservation[];
   cta?: { quote?: string; competing?: number; after?: string; fits?: boolean; why?: string };
-  proof: Array<{ claim: string; proof?: string; wouldLand?: string }>;
-  objections: Array<{ objection: string; answer?: string }>;
+  /** A claim, the words that prove it, and where: `on` is the linked page they're on, when not this one (ADR-0109). */
+  proof: Array<{ claim: string; proof?: string; on?: string; wouldLand?: string }>;
+  /** An objection and the words that answer it; `on` is the linked page they're on, when not this one. */
+  objections: Array<{ objection: string; answer?: string; on?: string }>;
   jargon: Array<{ quote: string; explained: boolean }>;
-  has: { pricing?: boolean; socialProof?: boolean };
+  /** Whether this page has pricing and social proof; `foundOn` is the linked page that does, when this one doesn't. */
+  has: { pricing?: boolean; socialProof?: boolean; foundOn?: { pricing?: string; socialProof?: string } };
+  /** The pages it links to that the read glanced at beside it, as text, one level deep (ADR-0109). */
+  linked?: Array<{ url: string; label: string; kind?: string }>;
   /** What it couldn't see or read (a banner, a section that didn't load). */
   couldntSee: string[];
   /** Quotes checked against the page, how many were dropped, and a few of them. */
@@ -1371,6 +1376,11 @@ export function cleanSiteRead(raw: unknown): NotebookSiteRead | undefined {
   const has = obj(r.has);
   const q = obj(r.quotes);
   const at = str(r.at, 40);
+  // The pages it glanced at beside this one; a "where" is kept only when it's one of them.
+  const linked = list(r.linked, 5).map((l) => ({ url: str(l.url, 500), label: str(l.label, 80), ...(str(l.kind, 40) ? { kind: str(l.kind, 40) } : {}) })).filter((l) => /^https?:\/\//i.test(l.url));
+  const linkedOn = (v: unknown): string | undefined => { const u = str(v, 500); return u && linked.some((l) => l.url === u) ? u : undefined; };
+  const fo = obj(has.foundOn ?? has.found_on);
+  const foundOn = { ...(has.pricing !== true && linkedOn(fo.pricing) ? { pricing: linkedOn(fo.pricing) } : {}), ...((has.socialProof ?? has.social_proof) !== true && linkedOn(fo.socialProof ?? fo.social_proof) ? { socialProof: linkedOn(fo.socialProof ?? fo.social_proof) } : {}) };
   return {
     url,
     at: at || new Date().toISOString(),
@@ -1387,10 +1397,12 @@ export function cleanSiteRead(raw: unknown): NotebookSiteRead | undefined {
       ...(typeof cta.fits === 'boolean' ? { fits: cta.fits } : {}),
       ...(str(cta.why) ? { why: str(cta.why) } : {}),
     } } : {}),
-    proof: list(r.proof, 6).map((p) => ({ claim: str(p.claim), ...(str(p.proof) ? { proof: str(p.proof) } : {}), ...(str(p.wouldLand ?? p.would_land) ? { wouldLand: str(p.wouldLand ?? p.would_land) } : {}) })).filter((p) => p.claim),
-    objections: list(r.objections, 3).map((o) => ({ objection: str(o.objection), ...(str(o.answer) ? { answer: str(o.answer) } : {}) })).filter((o) => o.objection),
+    proof: list(r.proof, 6).map((p) => ({ claim: str(p.claim), ...(str(p.proof) ? { proof: str(p.proof) } : {}), ...(str(p.proof) && linkedOn(p.on) ? { on: linkedOn(p.on) } : {}), ...(str(p.wouldLand ?? p.would_land) ? { wouldLand: str(p.wouldLand ?? p.would_land) } : {}) })).filter((p) => p.claim),
+    objections: list(r.objections, 3).map((o) => ({ objection: str(o.objection), ...(str(o.answer) ? { answer: str(o.answer) } : {}), ...(str(o.answer) && linkedOn(o.on) ? { on: linkedOn(o.on) } : {}) })).filter((o) => o.objection),
     jargon: list(r.jargon, 12).map((j) => ({ quote: str(j.quote, 120), explained: j.explained === true })).filter((j) => j.quote),
-    has: { ...(typeof has.pricing === 'boolean' ? { pricing: has.pricing } : {}), ...(typeof (has.socialProof ?? has.social_proof) === 'boolean' ? { socialProof: (has.socialProof ?? has.social_proof) as boolean } : {}) },
+    has: { ...(typeof has.pricing === 'boolean' ? { pricing: has.pricing } : {}), ...(typeof (has.socialProof ?? has.social_proof) === 'boolean' ? { socialProof: (has.socialProof ?? has.social_proof) as boolean } : {}),
+      ...(Object.keys(foundOn).length ? { foundOn } : {}) },
+    ...(linked.length ? { linked } : {}),
     couldntSee: (Array.isArray(r.couldntSee ?? r.couldnt_see) ? (r.couldntSee ?? r.couldnt_see) as unknown[] : []).map((x) => str(x)).filter(Boolean).slice(0, 10),
     quotes: { checked: num(q.checked) ?? 0, dropped: num(q.dropped) ?? 0, examples: (Array.isArray(q.examples) ? q.examples : []).map((x) => str(x, 120)).filter(Boolean).slice(0, 3) },
     notes: (Array.isArray(r.notes) ? r.notes : []).map((x) => str(x, 300)).filter(Boolean).slice(0, 8),

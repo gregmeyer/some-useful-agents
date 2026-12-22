@@ -9,6 +9,7 @@
 import { cleanSiteRead, layoutPreset, SITE_READ_BY, type NotebookLayout, type Notebook, type NotebookSiteRead, type NotebookStep, type NotebookStore } from '@some-useful-agents/core';
 import type { DashboardContext } from '../context.js';
 import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
+import { ensureSystemAgentCurrent } from '../routes/inbox-catalog.js';
 import { NAMED_PAGE_LABEL } from './notebook-named-page.js';
 import { SITE_READER_ID } from './notebook-step-agents.js';
 
@@ -89,6 +90,8 @@ export async function readSite(ctx: Ctx, store: NotebookStore, notebookId: strin
   if (ctx.notebookSiteReadRun) {
     run = { result: await ctx.notebookSiteReadRun(inputs) };
   } else {
+    // The bundled site reader, refreshed when it changed (a new read, like the linked pages of ADR-0109, reaches every install).
+    ensureSystemAgentCurrent(ctx, SITE_READER_ID, 'site reads');
     const agent = ctx.agentStore.getAgent(SITE_READER_ID);
     if (!agent) return [`${SITE_READER_ID} isn't installed`];
     const r = await runDispatchedAgentToTerminal(ctx, agent, inputs);

@@ -87,6 +87,31 @@ describe('a site review\'s parts', () => {
   });
 });
 
+describe('a site review of a page with others one click away (ADR-0109)', () => {
+  it('says what is on a page it links to is one click away, never missing, and which pages it glanced at', () => {
+    const read = cleanSiteRead({
+      ...READ, url: 'https://agents.example/', at: '2026-12-22T02:07:00.000Z', five_second: { desktop: { is: 'x', repeat_back: 'y' } },
+      observations: [{ quote: 'Reclaim your attention.', verdict: 'weak', why: 'Vague.' }],
+      linked: [{ url: 'https://agents.example/pricing', label: 'Pricing', kind: 'pricing' }, { url: 'https://agents.example/customers', label: 'Customers', kind: 'customers' }],
+      has: { pricing: false, social_proof: false, found_on: { pricing: 'https://agents.example/pricing', social_proof: 'https://nowhere.example/' } },
+      proof: [{ claim: 'Agents now do the bulk of the coding.', proof: 'Used by 40 teams.', on: 'https://agents.example/customers' }],
+      objections: [{ objection: 'What does it cost?', answer: 'Free during the beta.', on: 'https://agents.example/pricing' }, { objection: 'Headset?', answer: 'Yes.', on: 'https://unread.example/' }],
+    })!;
+    expect(read.has).toEqual({ pricing: false, socialProof: false, foundOn: { pricing: 'https://agents.example/pricing' } });
+    expect(read.objections[1]).toEqual({ objection: 'Headset?', answer: 'Yes.' });
+    const s = siteReviewSections(read, undefined);
+    const proof = s.find((x) => x.key === 'site-proof') as { columns: string[]; rows: Array<{ cells: string[] }>; note: string };
+    expect(proof.columns[1]).toBe('Proof on the site');
+    expect(proof.rows[0]!.cells[1]).toBe('"Used by 40 teams." (one click away, on Customers)');
+    expect(proof.note).toBe('Pricing: not on the page, but one click away (Pricing). Social proof (customers, reviews, logos) on the page: no, nor on the pages it links to that the read glanced at.');
+    const asks = s.find((x) => x.key === 'site-objections') as { rows: Array<{ cells: string[] }> };
+    expect(asks.rows[0]!.cells[1]).toBe('"Free during the beta." (one click away, on Pricing)');
+    const unseen = s.find((x) => x.key === 'site-unseen') as { body: string };
+    expect(unseen.body).toContain('it glanced at 2 pages it links to, as text only');
+    expect(unseen.body).toContain('Nothing further away was read.');
+  });
+});
+
 describe('a site review\'s confidence', () => {
   const ev = (id: string, by: string, source: string): NotebookEntry => ({ id, notebookId: 'n', kind: 'evidence', title: id, body: '"x"', by, fingerprint: source, createdAt: '2026-12-22T00:00:00Z' });
   const nb = (given: boolean) => ({
