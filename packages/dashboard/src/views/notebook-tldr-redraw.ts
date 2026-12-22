@@ -24,6 +24,9 @@ export const TLDR_STARTERS = [
   { label: 'Just the numbers', ask: 'Simpler: just the numbers and the bars' },
 ] as const;
 
+/** The poster, as one more way to draw it (an answer's only): it sends an ask the redraw routes to the answer poster. */
+export const POSTER_STARTER = { label: 'Illustrated poster', ask: 'Make it an illustrated poster' } as const;
+
 /** How a spec is drawn, in a line ("Landscape 1200×627 · editorial · words beside the bars"). */
 export function tldrSpecWords(spec: TldrSpec | undefined): string {
   if (!spec) return 'The standard picture: as tall as it needs, plain, everything in one column.';
@@ -34,7 +37,12 @@ export function tldrSpecWords(spec: TldrSpec | undefined): string {
   return `${size.name}${size.height ? ` ${String(size.width)}×${String(size.height)}` : ''} · ${spec.tone} · ${lay}${spec.picture === 'drawing' ? ' · its drawing' : spec.picture === 'none' ? ' · no picture' : ''}${spec.headline ? ' · with a headline' : ''}`;
 }
 
-export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; /** The answer poster: why there can't be one (`cant`), and the one being drawn or how the last ended. */ poster?: { cant?: string; state?: PosterState; /** When the poster that's the picture now was drawn (it leads the card). */ leads?: string; /** The answer was rewritten after its poster: the poster no longer leads. */ stale?: boolean }; undos: number; /** What the notebook's page prefers, in words (tldrPreferenceWords). */ prefer?: string; flash?: { kind: 'error' | 'info' | 'ok'; message: string } }): string {
+/** A page's address without https:// and www, for saying which page. */
+function hostOf(url: string): string {
+  try { const u = new URL(url); return (u.hostname.replace(/^www\./, '') + (u.pathname.length > 1 ? u.pathname : '')).slice(0, 80); } catch { return url.slice(0, 80); }
+}
+
+export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; /** The answer poster: why there can't be one (`cant`), and the one being drawn or how the last ended. */ poster?: { cant?: string; /** The page the question named, which it screenshots and marks (none: a photo or a drawing of what the answer is about). */ page?: string; state?: PosterState; /** When the poster that's the picture now was drawn (it leads the card). */ leads?: string; /** The answer was rewritten after its poster: the poster no longer leads. */ stale?: boolean }; undos: number; /** What the notebook's page prefers, in words (tldrPreferenceWords). */ prefer?: string; flash?: { kind: 'error' | 'info' | 'ok'; message: string } }): string {
   const { nb, state } = args;
   const id = encodeURIComponent(nb.id);
   const spec = nb.tldr;
@@ -60,15 +68,10 @@ export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; 
           ${spec?.about ? html`<p class="nbt__about">${spec.about}</p>` : html``}
           ${spec?.ask ? html`<p class="nbt__asked">You asked: “${spec.ask}”</p>` : html``}
           ${args.prefer ? html`<p class="nbt__prefer">This page prefers: ${args.prefer}.</p>` : html``}
+          ${args.poster?.stale ? html`<p class="nbt__about"><strong>The poster is out of date:</strong> the answer was rewritten after it was drawn, so it no longer leads the picture. Make a new one with <em>Illustrated poster</em>.</p>` : html``}
         </section>
         ${drawing ? working({ size: 'panel', title: 'sua is drawing a poster', text: 'Looking at the page, choosing what goes on it from the answer, drawing it and checking every number and quote. About five minutes. You can leave this page: the picture changes when it\'s done.', since: args.poster!.state!.since }) : html``}
         ${args.poster?.state?.status === 'failed' ? html`<div class="flash flash--error nbt__failed" role="alert"><p>${args.poster.state.error ?? 'sua couldn\'t draw a poster.'} The picture is as it was.</p></div>` : html``}
-        ${!args.poster?.cant ? html`<section class="nbt__poster" aria-labelledby="nbt-poster-h">
-          <h2 class="nbt__h" id="nbt-poster-h">Make a poster</h2>
-          ${args.poster?.stale ? html`<p class="nbt__about"><strong>The poster is out of date:</strong> the answer was rewritten after it was drawn, so it no longer leads the picture. Make a new one.</p>` : html``}
-          <p class="nbt__about">One picture of the answer: its point first, the numbers behind it, and the page the question named, marked where the answer speaks to it. Every number and quote is checked against the answer and the page. About five minutes and a dollar or two, within this question's budget.</p>
-          ${form('poster', 'Make a poster', 'btn btn--primary btn--sm')}
-        </section>` : html``}
         ${state?.status === 'working' ? working({ size: 'panel', title: 'sua is redrawing the picture', said: state.ask, text: 'Composing the card: its size, tone and what leads. Usually under a minute. You can leave this page: the picture changes when it\'s done.', since: state.since }) : html``}
         ${state?.status === 'failed' ? html`<div class="flash flash--error nbt__failed" role="alert"><p>${state.error ?? 'sua couldn\'t redraw it.'} The picture is as it was.</p>
           <form method="POST" action="/notebooks/${id}/tldr/redraw"><input type="hidden" name="ask" value="${state.ask}"><button type="submit" class="btn btn--sm">Try again</button></form></div>` : html``}
@@ -80,9 +83,9 @@ export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; 
             <button type="submit" class="btn btn--primary btn--sm" ${busy ? unsafeHtml('disabled') : unsafeHtml('')}>Redraw</button>
           </form>
           <form method="POST" action="/notebooks/${id}/tldr/redraw" class="nbt__starters" aria-label="Or start with">
-            ${TLDR_STARTERS.map((x) => html`<button type="submit" name="ask" value="${x.ask}" class="nbd-chip nbd-chip--add" title="${x.ask}" ${busy ? unsafeHtml('disabled') : unsafeHtml('')}>${x.label}</button>`) as unknown as SafeHtml[]}
+            ${[...(args.poster && !args.poster.cant ? [POSTER_STARTER] : []), ...TLDR_STARTERS].map((x) => html`<button type="submit" name="ask" value="${x.ask}" class="nbd-chip nbd-chip--add" title="${x.ask}" ${busy ? unsafeHtml('disabled') : unsafeHtml('')}>${x.label}</button>`) as unknown as SafeHtml[]}
           </form>
-          <p class="nbt__hint">sua composes the card from its parts (a photo with the headline over it, a grid of its photos, the numbers, the findings), shaped for this page unless you say otherwise, and may write a headline. It never changes a number, and every photo is credited.</p>
+          <p class="nbt__hint">sua composes the card from its parts (a photo with the headline over it, a grid of its photos, the numbers, the findings), shaped for this page unless you say otherwise, and may write a headline. It never changes a number, and every photo is credited.${args.poster && !args.poster.cant ? html` <em>Illustrated poster</em> marks up ${args.poster.page ? html`<strong>${hostOf(args.poster.page)}</strong>, the page you named` : 'a free photo of what the answer is about, credited (or a drawing when none fits)'}, with every number and quote checked: about five minutes and a dollar or two.` : html``}</p>
         </section>
         <section class="nbt__acts" aria-label="This picture">
           <a class="btn btn--sm" href="/notebooks/${id}/tldr.png?download=1&amp;v=${v}" download>Download PNG</a>

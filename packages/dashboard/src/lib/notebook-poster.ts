@@ -1,7 +1,8 @@
 /**
  * An answer's poster: its TL;DR as one picture to share, drawn by the
- * answer-poster agent from the written answer and the page its question
- * named (agents/examples/answer-poster.yaml). Made on demand from the TL;DR
+ * answer-poster agent from the written answer and a picture: the page its
+ * question named, screenshotted, else a free photo (or a drawing) of what
+ * the answer is about (agents/examples/answer-poster.yaml). Made on demand from the TL;DR
  * page ("Make a poster"), in the background, within the question's budget;
  * the run counts toward that budget. The picture is filed with the answer's
  * pictures, and the newest one leads the TL;DR as the whole card.
@@ -24,22 +25,33 @@ export interface PosterState { since: string; status: 'working' | 'done' | 'fail
 /** A poster still "working" after this long failed somewhere it couldn't say (a restart): it shows as failed. */
 const STALE_MS = 15 * 60 * 1000;
 
-/** What a poster is drawn from: the answer, and the page its question named. Or why there can't be one. */
-export function posterInputs(nb: Notebook, style?: string): { inputs: Record<string, string> } | { reason: string } {
+/** The page a poster screenshots and marks: the one the question named, or undefined (then it shows a photo or a drawing of what the answer is about). */
+export function posterPage(nb: Notebook): { url: string; text: string } | undefined {
+  const given = (nb.given ?? []).find((g) => g.state === 'given' && g.label.startsWith(NAMED_PAGE_LABEL) && g.text);
+  const url = given?.text?.split('\n')[0]?.trim() ?? '';
+  return /^https?:\/\//i.test(url) ? { url, text: (given!.text ?? '').split('\n').slice(1).join('\n').trim() } : undefined;
+}
+
+/** What a poster is drawn from: the answer, and the page its question named when there is one. Or why there can't be one. */
+export function posterInputs(nb: Notebook, style?: string): { inputs: Record<string, string>; page?: string } | { reason: string } {
   if (!nb.answer?.text) return { reason: 'There is no written answer to make a poster of yet.' };
-  const page = (nb.given ?? []).find((g) => g.state === 'given' && g.label.startsWith(NAMED_PAGE_LABEL) && g.text);
-  const url = page?.text?.split('\n')[0]?.trim() ?? '';
-  if (!/^https?:\/\//i.test(url)) return { reason: 'A poster shows the page the question named, and this question named none.' };
+  const page = posterPage(nb);
   const { question, text, confidence, basis, findings, open, contradictions, against, wouldChange, testNext, sections } = nb.answer;
   return {
     inputs: {
       ANSWER: JSON.stringify({ question, text, confidence, basis, findings, open, contradictions, against, wouldChange, testNext, sections }),
-      PAGE_URL: url,
-      PAGE_TEXT: (page!.text ?? '').split('\n').slice(1).join('\n').trim().slice(0, 6000),
+      PAGE_URL: page?.url ?? '',
+      PAGE_TEXT: (page?.text ?? '').slice(0, 6000),
       TITLE: nb.title,
       ...(style ? { STYLE: style } : {}),
     },
+    ...(page ? { page: page.url } : {}),
   };
+}
+
+/** Whether a "redraw the picture" ask is really asking for the poster (a marked-up page). */
+export function asksForPoster(ask: string): boolean {
+  return /\b(poster|annotat\w*|mark(?:ed)?[- ]up|screenshot|screen shot|ring(?:ed)? the|call[- ]?outs?)\b/i.test(ask);
 }
 
 /** The poster being drawn for a notebook, or how the last one ended. */

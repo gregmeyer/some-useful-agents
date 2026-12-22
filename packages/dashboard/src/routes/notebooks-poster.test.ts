@@ -18,7 +18,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 describe('Make a poster', () => {
   const get = async (app: Awaited<ReturnType<typeof makeApp>>, path: string) => (await request(app).get(path).set('Host', `127.0.0.1:${PORT}`).set('Cookie', COOKIE)).text;
-  const post = (app: Awaited<ReturnType<typeof makeApp>>, path: string) => request(app).post(path).set('Host', `127.0.0.1:${PORT}`).set('Origin', `http://127.0.0.1:${PORT}`).set('Cookie', COOKIE).type('form').send({});
+  const post = (app: Awaited<ReturnType<typeof makeApp>>, path: string, body: Record<string, string> = {}) => request(app).post(path).set('Host', `127.0.0.1:${PORT}`).set('Origin', `http://127.0.0.1:${PORT}`).set('Cookie', COOKIE).type('form').send(body);
   const answered = async (named = true) => {
     const app = await makeApp();
     const { NotebookStore } = await import('@some-useful-agents/core');
@@ -39,7 +39,35 @@ describe('Make a poster', () => {
     const unanswered = store.create({ title: 'Nothing yet' });
     expect(posterInputs(unanswered)).toEqual({ reason: 'There is no written answer to make a poster of yet.' });
     const { nb: noPage } = await answered(false);
-    expect(posterInputs(noPage)).toEqual({ reason: 'A poster shows the page the question named, and this question named none.' });
+    // No page named: no screenshot; the agent shows a photo (or a drawing) of what the answer is about.
+    const none = posterInputs(noPage);
+    if ('reason' in none) throw new Error(none.reason);
+    expect(none.inputs).toMatchObject({ PAGE_URL: '', PAGE_TEXT: '' });
+    expect(none.page).toBeUndefined();
+  });
+
+  it('no page named: the TL;DR page says it shows a photo or a drawing, and a typed "poster" ask makes one', async () => {
+    const { asksForPoster } = await import('../lib/notebook-poster.js');
+    const { app, store, ctx } = await answered(false);
+    const nb = store.create({ title: 'Settle the hot dog' } as never);
+    store.setAnswer(nb.id, { question: 'Is a hot dog a sandwich?', by: 'agent:notebook-writer', text: 'Yes, by the dictionary.', confidence: 'medium', basis: 'Dictionaries.', findings: [], open: [], at: new Date().toISOString() });
+    const page = await get(app, `/notebooks/${nb.id}/tldr`);
+    expect(page).toContain('marks up a free photo of what the answer is about, credited (or a drawing when none fits)');
+    expect(page).toContain('>Illustrated poster</button>');
+    expect(asksForPoster('make an annotated tldr')).toBe(true);
+    expect(asksForPoster('Make it a poster')).toBe(true);
+    expect(asksForPoster('Make it suitable for sharing on LinkedIn')).toBe(false);
+    let ran = '';
+    ctx.notebookPosterRun = async (inputs: Record<string, string>) => { ran = inputs.PAGE_URL ?? 'none'; return { runId: 'run-poster-3', status: 'completed', result: JSON.stringify({ ok: false, reason: 'x' }) }; };
+    try {
+      expect((await post(app, `/notebooks/${nb.id}/tldr/redraw`, { ask: 'make an annotated tldr' })).headers.location).toBe(`/notebooks/${nb.id}/tldr`);
+      for (let i = 0; i < 100 && ctx.notebookPosters?.get(nb.id)?.status === 'working'; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(ran).toBe('');
+    } finally { ctx.notebookPosterRun = undefined; }
+    // Not answered yet: no poster pill, and a typed ask says why.
+    const bare = store.create({ title: 'Nothing written yet' } as never);
+    expect(await get(app, `/notebooks/${bare.id}/tldr`)).not.toContain('Illustrated poster');
+    expect(decodeURIComponent((await post(app, `/notebooks/${bare.id}/tldr/redraw`, { ask: 'Make it an illustrated poster' })).headers.location)).toContain('There is no written answer to make a poster of yet.');
   });
 
   it('from the TL;DR page: it works in the background, files the picture, and the poster becomes the whole card', async () => {
@@ -53,10 +81,12 @@ describe('Make a poster', () => {
     ctx.notebookPosterRun = async (inputs) => { seen.push(inputs); await gate; return { runId: 'run-poster-1', status: 'completed', result: JSON.stringify({ title: nb.title, graphic_path: file }) }; };
     try {
       const page = await get(app, `/notebooks/${nb.id}/tldr`);
-      expect(page).toContain('Make a poster');
+      // A pill among the other ways to draw it, which asks the redraw for the poster.
+      expect(page).toContain('value="Make it an illustrated poster"');
+      expect(page).toContain('<strong>rooms.example</strong>, the page you named');
+      expect(page).not.toContain('nbt__poster');
       const before = /tldr\.png\?v=([^"&]+)/.exec(page)![1];
-      expect(page).toContain(`action="/notebooks/${nb.id}/tldr/poster"`);
-      const res = await post(app, `/notebooks/${nb.id}/tldr/poster`);
+      const res = await post(app, `/notebooks/${nb.id}/tldr/redraw`, { ask: 'Make it an illustrated poster' });
       expect(res.headers.location).toBe(`/notebooks/${nb.id}/tldr`);
       expect((await request(app).get(`/notebooks/${nb.id}/tldr/state`).set('Host', `127.0.0.1:${PORT}`).set('Cookie', COOKIE)).body).toEqual({ status: 'working' });
       expect(await get(app, `/notebooks/${nb.id}/tldr`)).toContain('sua is drawing a poster');

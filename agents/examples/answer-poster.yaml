@@ -1,6 +1,8 @@
 # Answer poster — an answer's TL;DR as one picture you can share: the
-# answer's point first and biggest, the numbers behind it, and the page the
-# question named, screenshotted and marked where the answer speaks to it.
+# answer's point first and biggest, the numbers (or quoted lines) behind
+# it, and a picture marked where the answer speaks to it: the page the
+# question named, screenshotted; with no page, a free photo of what the
+# answer is about (credited), or a drawing of it when no photo fits.
 # Drawn from the written answer only: no new research.
 #
 #   look    the page's first screen: the words that show on it (a mark can
@@ -12,7 +14,8 @@
 #           on the first screen, enough to show; the sources are worked out
 #           from what's on it; else no poster, with the reason
 #   shot    the page's first screen, and where each phrase sits on it
-#           (web-screenshot `find`)
+#           (web-screenshot `find`), when a page was named
+#   photo   with no page: a free photo of the thing (free-photo, credited)
 #   draw    Fable draws it as an SVG with the screenshot in it (run:…),
 #           looks at a draft once and fixes it
 #   verify  code: numbers and quotes on the drawing are the answer's or the
@@ -28,8 +31,9 @@ id: answer-poster
 name: Answer poster
 description: >
   Draws an answer's TL;DR as one shareable picture: the point first, the
-  numbers behind it, and the page the question named, marked where the
-  answer speaks to it.
+  numbers or quoted lines behind it, and a picture marked where the answer
+  speaks to it: the page the question named, else a free photo (or a
+  drawing) of what the answer is about.
 status: active
 source: examples
 mcp: false
@@ -51,8 +55,9 @@ inputs:
     description: The written answer as JSON (its text, findings, open questions, contradictions and sections), as the answer's page keeps it.
   PAGE_URL:
     type: string
-    required: true
-    description: The page the question named (the subject's own site).
+    required: false
+    default: ""
+    description: The page the question named, to screenshot and mark. Blank, the poster shows a photo (or a drawing) of what the answer is about.
   PAGE_TEXT:
     type: string
     required: false
@@ -98,14 +103,15 @@ nodes:
       add nothing it doesn't say.
 
       The answer (JSON): {{inputs.ANSWER}}
-      The page the question named: {{inputs.PAGE_URL}}
+      The page the question named (blank: none): {{inputs.PAGE_URL}}
       What that page says: {{inputs.PAGE_TEXT}}
       What shows on its first screen, one piece per line (marks come only
       from these words): {{upstream.look.visible}}
 
       Say there's no poster ("skip": why, in one sentence) when the answer
-      has no clear point to lead with, fewer than two numbers with a named
-      source, or its confidence is low.
+      has no clear point to lead with, or its confidence is low, or it has
+      neither two numbers with a named source nor two lines it quotes from
+      named sources.
 
       Otherwise:
       - "lead_label": what the lead is, 1-3 words ("Recommended lead",
@@ -120,11 +126,24 @@ nodes:
         Never something the page says.
       - "blocks": one or two, each the reason for the lead:
         {"title": 1-4 words ("Why now"), "kind": "change" (a value then
-        and now), "bars" (2-4 values of one measure) or "number",
+        and now), "bars" (2-4 values of one measure), "number", or
+        "quotes" (2-3 lines the answer quotes, each "label" the source's
+        name and "value" its words copied exactly as the answer quotes
+        them, at most 20 words: for an answer that rests on what sources
+        say, not on numbers),
         "items": [{"label": 1-3 words, "value": as the answer writes it,
         "%" and all}], "caption": at most 8 words, "source": the
         publisher's name}.
-      - "marks": up to 3 places on the page's first screen the answer
+      - With no page named: "subject": {"search": 1-4 plain words for a
+        photo of the thing the answer is about ("hot dog", "espresso
+        machine"), or "" when it isn't about a thing a photo can show,
+        "what": that thing, or a simple object or scene that stands for
+        the answer when it isn't}. Then "marks" are up to 3 parts of it
+        the answer speaks to: {"part": 1-5 words naming a part you'd see
+        in a photo ("the split roll", "the filling"), "note": at most 14
+        words in the answer's terms, "source": the publisher behind it,
+        or ""}.
+      - With a page named: "marks": up to 3 places on the page's first screen the answer
         speaks to: {"phrase": 3-12 words copied exactly from one line of
         what shows on its first screen (not further down the page), "note": at most 14 words in the answer's
         terms, "source": the publisher behind a number in the note, or
@@ -133,7 +152,7 @@ nodes:
       - "confidence": the answer's ("fairly sure").
 
       Reply with only:
-      <poster>{"skip": "", "lead_label": "…", "lead": "…", "dropped": null, "blocks": [], "marks": [], "confidence": "…"}</poster>
+      <poster>{"skip": "", "lead_label": "…", "lead": "…", "dropped": null, "blocks": [], "subject": null, "marks": [], "confidence": "…"}</poster>
 
   - id: check
     type: shell
@@ -193,21 +212,33 @@ nodes:
           problems.append("It has no point to lead with.")
       elif lead.rstrip(".") not in said:
           problems.append("Its lead isn't the answer's own words: \"" + str(pick.get("lead"))[:80] + "\".")
-      if not os.environ.get("PAGE_URL", "").strip():
-          problems.append("The question named no page to show.")
-      elif not shown:
+      page = bool(os.environ.get("PAGE_URL", "").strip())
+      subject = pick.get("subject") if isinstance(pick.get("subject"), dict) else {}
+      search = re.sub(r"\s+", " ", str(subject.get("search") or "")).strip()[:60]
+      if page and not shown:
           problems.append("Couldn't take a picture of the page.")
       blocks = [b for b in (pick.get("blocks") or []) if isinstance(b, dict)][:2]
       values = [i.get("value") for b in blocks for i in (b.get("items") or []) if isinstance(i, dict)]
-      if len([v for v in values if numbers(v)]) < 2:
-          problems.append("Fewer than two of the answer's numbers to show.")
+      # Quoted lines must be the answer's words (as it quotes them); an answer with no numbers can show two of those instead.
+      def quoted(b):
+          return [flat(i.get("value")).replace("“", '"').replace("”", '"').replace("’", "'").strip(' "') for i in (b.get("items") or []) if isinstance(i, dict) and i.get("value")]
+      lines = [q for b in blocks if b.get("kind") == "quotes" for q in quoted(b)]
+      bad = [q for q in lines if q.rstrip(".") not in said]
+      if bad:
+          problems.append("Quoted lines that aren't the answer's words: \"" + bad[0][:60] + "\".")
+      if len([v for v in values if numbers(v)]) < 2 and len([q for q in lines if q.rstrip(".") in said]) < 2:
+          problems.append("Fewer than two of the answer's numbers or quoted lines to show.")
       words = [pick.get("lead"), (pick.get("dropped") or {}).get("text") if isinstance(pick.get("dropped"), dict) else ""]
       words += [b.get("caption") for b in blocks] + values + [m.get("note") for m in (pick.get("marks") or []) if isinstance(m, dict)]
       stray = sorted({n for w in words for n in numbers(w) if n not in have})
       if stray:
           problems.append("Numbers that aren't in the answer: " + ", ".join(stray) + ".")
-      # A mark is kept only when its phrase is word for word in one piece of what shows (no box, no ring).
-      marks = [m for m in (pick.get("marks") or []) if isinstance(m, dict) and flat(m.get("phrase")) and any(flat(m.get("phrase")) in line for line in shown)][:3]
+      # On a page, a mark is kept only when its phrase is word for word in one piece of what shows (no box, no ring).
+      # On a photo or a drawing, it names a part of the thing, in a few words.
+      if page:
+          marks = [m for m in (pick.get("marks") or []) if isinstance(m, dict) and flat(m.get("phrase")) and any(flat(m.get("phrase")) in line for line in shown)][:3]
+      else:
+          marks = [{"part": str(m["part"]).strip()[:40], "note": m.get("note", ""), "source": m.get("source", "")} for m in (pick.get("marks") or []) if isinstance(m, dict) and str(m.get("part") or "").strip() and m.get("note")][:3]
       dropped_marks = len([m for m in (pick.get("marks") or []) if isinstance(m, dict)]) - len(marks)
       # The sources are those of what's on it, in order: never one it doesn't use.
       sources = []
@@ -216,24 +247,36 @@ nodes:
           if x and x not in sources:
               sources.append(x)
       pick = {**pick, "blocks": blocks, "marks": marks, "sources": sources}
+      # What the picture is: the named page (screenshot), else a photo of the thing, else a drawing of it.
+      picture = "page" if page else ("photo" if search else "drawing")
+      what = str(subject.get("what") or search or "").strip()[:80]
       if problems:
-          emit({"ok": False, "reason": " ".join(problems), "phrases": "", "poster": ""})
+          emit({"ok": False, "reason": " ".join(problems), "phrases": "", "poster": "", "page": False, "photo": False, "picture": "", "search": "", "what": ""})
       else:
-          emit({"ok": True, "reason": "", "dropped_marks": dropped_marks, "phrases": "\n".join(m["phrase"] for m in marks), "poster": json.dumps(pick, ensure_ascii=False)})
+          emit({"ok": True, "reason": "", "dropped_marks": dropped_marks, "phrases": "\n".join(m["phrase"] for m in marks) if page else "", "poster": json.dumps(pick, ensure_ascii=False),
+                "page": picture == "page", "photo": picture == "photo", "picture": picture, "search": search, "what": what})
       PYEOF
 
   - id: shot
     type: shell
     dependsOn: [check]
-    onlyIf: { upstream: check, field: ok, equals: true }
+    onlyIf: { upstream: check, field: page, equals: true }
     tool: web-screenshot
     toolInputs:
       url: "{{inputs.PAGE_URL}}"
       find: "{{upstream.check.phrases}}"
 
+  - id: photo
+    type: shell
+    dependsOn: [check]
+    onlyIf: { upstream: check, field: photo, equals: true }
+    tool: free-photo
+    toolInputs:
+      query: "{{upstream.check.search}}"
+
   - id: draw
     type: llm-prompt
-    dependsOn: [check, shot]
+    dependsOn: [check, shot, photo]
     onlyIf: { upstream: check, field: ok, equals: true }
     provider: claude
     model: fable
@@ -250,8 +293,11 @@ nodes:
 
       What goes on it (draw only this, in these words): {{upstream.check.poster}}
       The answer's title, for a small kicker line: {{inputs.TITLE}}
-      The page's screenshot, kept with this run: {{upstream.shot.file}}, {{upstream.shot.width}}x{{upstream.shot.height}}px.
+      The picture: {{upstream.check.picture}} ("page", "photo" or "drawing"), of {{upstream.check.what}}.
+      The page's screenshot, kept with this run (a page): {{upstream.shot.file}}, {{upstream.shot.width}}x{{upstream.shot.height}}px.
       Where each phrase to mark sits on it (its pixels): {{upstream.shot.found}}
+      The photo, kept with this run (a photo): {{upstream.photo.file}}, {{upstream.photo.width}}x{{upstream.photo.height}}px; its credit, to show word for word: {{upstream.photo.credit}}
+      (A photo was asked for but none came back: draw the thing instead.)
 
       Lay it out like this:
       - Left, about 55%: the kicker ("TL;DR · " and the title, small caps,
@@ -263,9 +309,12 @@ nodes:
         screenshot. Then a rule, then the blocks side by side: a "change"
         as a two-point slope with both values, the new one big in the
         accent; a
-        "bars" as bars to scale with their values; each with its caption
+        "bars" as bars to scale with their values; "quotes" as short
+        pull quotes stacked (each line in curly quotes, its source's name
+        under it, small caps; when the answer sides with one, that one in
+        the accent); each with its caption
         and source.
-      - Right, about 40%: the screenshot in a plain browser frame (its
+      - Right, about 40%, a page: the screenshot in a plain browser frame (its
         address, {{inputs.PAGE_URL}} without https://, written as text in
         the bar, and "marks: sua" small at the right of it), as
         <image href="run:FILE" …/> with the file above, scaled to fit,
@@ -276,6 +325,17 @@ nodes:
         callout beside or below the frame, joined to its ring by a line,
         with its source. Callouts go in the same top-to-bottom order as
         their rings, so no two lines cross.
+      - Right, about 40%, a photo: the photo as <image href="run:FILE" …/>,
+        filling a rounded frame (preserveAspectRatio="xMidYMid slice",
+        clipped), at full colour, never washed back. Ring each mark's part
+        where you see it in the photo (an ellipse in the accent, 4px), its
+        note on a solid dark callout beside or below, joined by a line,
+        in top-to-bottom order. Under the frame, the credit, word for
+        word, small (18px), muted. No browser bar, no address.
+      - Right, about 40%, a drawing (no page, and no photo): draw the
+        thing yourself, simply and recognisably, in the poster's colours
+        (drawing-scenes above: flat shapes, no outlines on everything),
+        and ring its parts the same way. No credit line.
       - Bottom: a hairline, then the confidence and the sources given in
         one line,
         muted, and "Made with sua" at the right. No date.
@@ -286,8 +346,8 @@ nodes:
       Then look at it once, before replying:
       1. Call picture-from-svg with the whole draft and draft: true, once.
       2. Look at it and its notes: the lead reads first; every ring sits on
-         its phrase; no two leader lines cross; no text sits bare on the
-         screenshot; nothing overlaps
+         its phrase or part; no two leader lines cross; no text sits bare
+         on the picture; nothing overlaps
          or runs off; it would read at 600px.
       3. Fix what's wrong. Don't call the tool again.
 
@@ -296,7 +356,7 @@ nodes:
 
   - id: verify
     type: shell
-    dependsOn: [draw]
+    dependsOn: [check, photo, draw]
     onlyIf: { upstream: check, field: ok, equals: true }
     timeout: 30
     command: |
@@ -323,6 +383,11 @@ nodes:
           texts = [html.unescape(re.sub(r"<[^>]+>", " ", t)) for t in re.findall(r"<text\b[\s\S]*?</text\s*>", body)]
           words = " ".join(texts)
           have = set(numbers(os.environ.get("ANSWER", "")))
+          # A photo's credit has its licence's version ("CC BY 2.0"): those numbers are the credit's, not claims.
+          try:
+              have |= set(numbers((json.loads(os.environ.get("UPSTREAM_PHOTO_OUTPUTS") or "{}") or {}).get("credit")))
+          except ValueError:
+              pass
           out = []
           stray = sorted({n for n in numbers(words) if n not in have})
           if stray:
@@ -332,8 +397,20 @@ nodes:
           bad = [q for q in quoted if flat(q).rstrip(".…") not in known]
           if bad:
               out.append("Quotes that aren't the page's or the answer's words: \"" + bad[0][:60] + "\". Quote exactly, or drop the quotes.")
-          if not re.search(r"href\s*=\s*[\"']run:", body):
-              out.append("The page's screenshot isn't in it (<image href=\"run:FILE\" …/>).")
+          # The screenshot or the photo must be in it; a photo's credit too, word for word. A drawing has neither.
+          try:
+              picture = json.loads(os.environ.get("UPSTREAM_CHECK_OUTPUTS") or "{}").get("picture") or "page"
+          except ValueError:
+              picture = "page"
+          try:
+              photo = json.loads(os.environ.get("UPSTREAM_PHOTO_OUTPUTS") or "{}")
+          except ValueError:
+              photo = {}
+          has_photo = picture == "photo" and bool((photo or {}).get("file"))
+          if (picture == "page" or has_photo) and not re.search(r"href\s*=\s*[\"']run:", body):
+              out.append(("The photo" if has_photo else "The page's screenshot") + " isn't in it (<image href=\"run:FILE\" …/>).")
+          if has_photo and flat(photo.get("credit")) not in flat(words):
+              out.append("The photo's credit isn't on it word for word: \"" + str(photo.get("credit"))[:90] + "\". Put it under the photo.")
           return out
 
       # The fixed drawing when a fix ran (final), else the first (verify).
@@ -346,7 +423,7 @@ nodes:
 
   - id: fix
     type: llm-prompt
-    dependsOn: [check, draw, verify]
+    dependsOn: [check, photo, draw, verify]
     onlyIf: { upstream: verify, field: ok, equals: false }
     provider: claude
     model: fable
@@ -360,6 +437,7 @@ nodes:
       everything else as it is, and reply with only the fixed <svg>…</svg>.
 
       Problems: {{upstream.verify.problems}}
+      The photo's credit, when there is one (word for word): {{upstream.photo.credit}}
       What may go on it: {{upstream.check.poster}}
 
       The drawing:
@@ -367,7 +445,7 @@ nodes:
 
   - id: final
     type: shell
-    dependsOn: [draw, verify, fix]
+    dependsOn: [check, photo, draw, verify, fix]
     onlyIf: { upstream: check, field: ok, equals: true }
     timeout: 30
     command: |
@@ -394,6 +472,11 @@ nodes:
           texts = [html.unescape(re.sub(r"<[^>]+>", " ", t)) for t in re.findall(r"<text\b[\s\S]*?</text\s*>", body)]
           words = " ".join(texts)
           have = set(numbers(os.environ.get("ANSWER", "")))
+          # A photo's credit has its licence's version ("CC BY 2.0"): those numbers are the credit's, not claims.
+          try:
+              have |= set(numbers((json.loads(os.environ.get("UPSTREAM_PHOTO_OUTPUTS") or "{}") or {}).get("credit")))
+          except ValueError:
+              pass
           out = []
           stray = sorted({n for n in numbers(words) if n not in have})
           if stray:
@@ -403,8 +486,20 @@ nodes:
           bad = [q for q in quoted if flat(q).rstrip(".…") not in known]
           if bad:
               out.append("Quotes that aren't the page's or the answer's words: \"" + bad[0][:60] + "\". Quote exactly, or drop the quotes.")
-          if not re.search(r"href\s*=\s*[\"']run:", body):
-              out.append("The page's screenshot isn't in it (<image href=\"run:FILE\" …/>).")
+          # The screenshot or the photo must be in it; a photo's credit too, word for word. A drawing has neither.
+          try:
+              picture = json.loads(os.environ.get("UPSTREAM_CHECK_OUTPUTS") or "{}").get("picture") or "page"
+          except ValueError:
+              picture = "page"
+          try:
+              photo = json.loads(os.environ.get("UPSTREAM_PHOTO_OUTPUTS") or "{}")
+          except ValueError:
+              photo = {}
+          has_photo = picture == "photo" and bool((photo or {}).get("file"))
+          if (picture == "page" or has_photo) and not re.search(r"href\s*=\s*[\"']run:", body):
+              out.append(("The photo" if has_photo else "The page's screenshot") + " isn't in it (<image href=\"run:FILE\" …/>).")
+          if has_photo and flat(photo.get("credit")) not in flat(words):
+              out.append("The photo's credit isn't on it word for word: \"" + str(photo.get("credit"))[:90] + "\". Put it under the photo.")
           return out
 
       # The fixed drawing when a fix ran (final), else the first (verify).
