@@ -37,6 +37,14 @@ describe('a notebook as a document', () => {
     expect('layout' in back).toBe(false);
   });
 
+  it('writes a read step with its page and reads it back', () => {
+    const setup = { ...SETUP, steps: [step('s1', 'Read the page', 'read', { page: 'https://agents.example/' })] };
+    const md = notebookToMarkdown(setup, undefined);
+    expect(md).toContain('1. Read the page (read; reads https://agents.example/)');
+    const back = notebookFromMarkdown(md, setup, undefined, AGENTS);
+    expect('error' in back ? back.error : back.setup.steps).toEqual(setup.steps);
+  });
+
   it('takes what you changed, keeps how far kept steps got, and leaves a section you left out as it was', () => {
     const md = notebookToMarkdown(SETUP, undefined)
       .replace('# Prepare for a meeting with Dana Reyes', '# Meet Dana Reyes')

@@ -1021,6 +1021,8 @@ export interface Notebook {
   layoutBy?: string;
   /** Who it's about, when it's about someone (a profile step learns it): the person, their company. */
   about?: NotebookAbout;
+  /** How a page reads to a first-time visitor (a read step: sua's site reader), its quotes checked against the page. */
+  siteRead?: NotebookSiteRead;
   /** What sua wrote from it (a write step): for a meeting, the talking points. */
   briefing?: NotebookBriefing;
   /** The answer a write step wrote (a notebook that answers a question). */
@@ -1096,9 +1098,12 @@ function cleanTags(v: unknown): NotebookTags | undefined {
  * notebook can check without a model (stepProgress), and the agent that
  * works toward it; it's given the job in its inputs, never edited for it.
  */
-/** profile: learn about who the notebook is about (a person, their company), not its options. */
-export type NotebookStepKind = 'profile' | 'find' | 'source' | 'check' | 'narrow' | 'decide' | 'write';
-export const NOTEBOOK_STEP_KINDS: readonly NotebookStepKind[] = ['profile', 'find', 'source', 'check', 'narrow', 'decide', 'write'];
+/**
+ * profile: learn about who the notebook is about (a person, their company), not its options.
+ * read: read a web page the way a first-time visitor does (sua's site reader): how it reads, every quote checked.
+ */
+export type NotebookStepKind = 'profile' | 'read' | 'find' | 'source' | 'check' | 'narrow' | 'decide' | 'write';
+export const NOTEBOOK_STEP_KINDS: readonly NotebookStepKind[] = ['profile', 'read', 'find', 'source', 'check', 'narrow', 'decide', 'write'];
 /** todo → running → met (waits for Continue) → done; stuck when it ran out of tries short of its goal. */
 export type NotebookStepStatus = 'todo' | 'running' | 'met' | 'stuck' | 'done';
 export interface NotebookStep {
@@ -1120,6 +1125,8 @@ export interface NotebookStep {
   top?: number;
   /** profile: who to learn about ("Dana Reyes", "Acme Robotics"). None: from what the notebook is for. */
   subject?: string;
+  /** read: the page to read (an address). None: the page the question named. */
+  page?: string;
   /**
    * write: what it writes. "answer": the answer to the question the notebook
    * is for; "plan": a plan in order (a trip, a week); "writeup": a shortlist
@@ -1248,6 +1255,120 @@ export const NOTEBOOK_PARTS_MAX = 3;
  * is its own part), so it's none; past three, the rest go; ids are p1… in
  * order. Pure.
  */
+/** What a first screen tells a stranger, on a desktop or a phone (a read step). */
+export interface SiteFirstScreen {
+  /** What the product is, who it's for and what to do next, as the first screen says. */
+  is: string;
+  for: string;
+  do: string;
+  /** What a stranger would say after five seconds, in a stranger's words. */
+  repeatBack: string;
+  /** Whether that's what the page means to say. */
+  matches: boolean;
+}
+
+/** One note on a page: its own words (checked against the page), where, and how that part does. */
+export interface SiteObservation {
+  quote: string;
+  section?: string;
+  viewport?: 'desktop' | 'phone';
+  /** What that part of the page is trying to do. */
+  job?: string;
+  verdict: 'works' | 'weak' | 'broken';
+  /** Something seen on the page, or an opinion about it. */
+  kind: 'observation' | 'opinion';
+  why: string;
+}
+
+/**
+ * How a page reads to a first-time visitor (a read step, sua's site reader;
+ * docs/notebooks.md "Site reader"). Every quote in it was found on the page
+ * word for word; the ones that weren't are counted in `quotes`, not kept.
+ */
+export interface NotebookSiteRead {
+  url: string;
+  /** When it was read. */
+  at: string;
+  runId?: string;
+  /** Who the page is for and what it must get them to do: `given` when its owner said so, else assumed. */
+  buyer?: { who: string; given: boolean };
+  goal?: { what: string; given: boolean };
+  firstScreen: { desktop?: SiteFirstScreen; phone?: SiteFirstScreen };
+  works: Array<{ quote: string; why: string }>;
+  observations: SiteObservation[];
+  cta?: { quote?: string; competing?: number; after?: string; fits?: boolean; why?: string };
+  proof: Array<{ claim: string; proof?: string; wouldLand?: string }>;
+  objections: Array<{ objection: string; answer?: string }>;
+  jargon: Array<{ quote: string; explained: boolean }>;
+  has: { pricing?: boolean; socialProof?: boolean };
+  /** What it couldn't see or read (a banner, a section that didn't load). */
+  couldntSee: string[];
+  /** Quotes checked against the page, how many were dropped, and a few of them. */
+  quotes: { checked: number; dropped: number; examples: string[] };
+  /** What got in the way of reading it (a cookie banner noted, a wall). */
+  notes: string[];
+}
+
+/** A site read as kept: the site reader's JSON (or one kept before) made safe; none without a page and a note. Pure. */
+export function cleanSiteRead(raw: unknown): NotebookSiteRead | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
+  const str = (v: unknown, n = 600): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+  const list = (v: unknown, n: number): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').slice(0, n) as Array<Record<string, unknown>> : []);
+  const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : undefined);
+  const url = str(r.url, 500);
+  if (!/^https?:\/\//i.test(url)) return undefined;
+  const screen = (v: unknown): SiteFirstScreen | undefined => {
+    const x = obj(v);
+    const out = { is: str(x.is), for: str(x.for), do: str(x.do), repeatBack: str(x.repeatBack ?? x.repeat_back), matches: x.matches === true };
+    return out.is || out.repeatBack ? out : undefined;
+  };
+  const five = obj(r.firstScreen ?? r.five_second);
+  const desktop = screen(five.desktop);
+  const phone = screen(five.phone);
+  const observations: SiteObservation[] = list(r.observations, 10).map((o) => ({
+    quote: str(o.quote),
+    ...(str(o.section, 200) ? { section: str(o.section, 200) } : {}),
+    ...(o.viewport === 'desktop' || o.viewport === 'phone' ? { viewport: o.viewport } : {}),
+    ...(str(o.job, 300) ? { job: str(o.job, 300) } : {}),
+    verdict: o.verdict === 'works' || o.verdict === 'broken' ? o.verdict : 'weak',
+    kind: o.kind === 'opinion' ? 'opinion' : 'observation',
+    why: str(o.why),
+  } as SiteObservation)).filter((o) => o.quote);
+  if (!observations.length) return undefined;
+  const buyer = obj(r.buyer);
+  const goal = obj(r.goal);
+  const cta = obj(r.cta);
+  const has = obj(r.has);
+  const q = obj(r.quotes);
+  const at = str(r.at, 40);
+  return {
+    url,
+    at: at || new Date().toISOString(),
+    ...(str(r.runId, 80) ? { runId: str(r.runId, 80) } : {}),
+    ...(str(buyer.who) ? { buyer: { who: str(buyer.who), given: buyer.given === true } } : {}),
+    ...(str(goal.what) ? { goal: { what: str(goal.what), given: goal.given === true } } : {}),
+    firstScreen: { ...(desktop ? { desktop } : {}), ...(phone ? { phone } : {}) },
+    works: list(r.works, 3).map((w) => ({ quote: str(w.quote), why: str(w.why) })).filter((w) => w.quote),
+    observations,
+    ...(Object.keys(cta).length ? { cta: {
+      ...(str(cta.quote) ? { quote: str(cta.quote) } : {}),
+      ...(num(cta.competing) !== undefined ? { competing: num(cta.competing) } : {}),
+      ...(str(cta.after) ? { after: str(cta.after) } : {}),
+      ...(typeof cta.fits === 'boolean' ? { fits: cta.fits } : {}),
+      ...(str(cta.why) ? { why: str(cta.why) } : {}),
+    } } : {}),
+    proof: list(r.proof, 6).map((p) => ({ claim: str(p.claim), ...(str(p.proof) ? { proof: str(p.proof) } : {}), ...(str(p.wouldLand ?? p.would_land) ? { wouldLand: str(p.wouldLand ?? p.would_land) } : {}) })).filter((p) => p.claim),
+    objections: list(r.objections, 3).map((o) => ({ objection: str(o.objection), ...(str(o.answer) ? { answer: str(o.answer) } : {}) })).filter((o) => o.objection),
+    jargon: list(r.jargon, 12).map((j) => ({ quote: str(j.quote, 120), explained: j.explained === true })).filter((j) => j.quote),
+    has: { ...(typeof has.pricing === 'boolean' ? { pricing: has.pricing } : {}), ...(typeof (has.socialProof ?? has.social_proof) === 'boolean' ? { socialProof: (has.socialProof ?? has.social_proof) as boolean } : {}) },
+    couldntSee: (Array.isArray(r.couldntSee ?? r.couldnt_see) ? (r.couldntSee ?? r.couldnt_see) as unknown[] : []).map((x) => str(x)).filter(Boolean).slice(0, 10),
+    quotes: { checked: num(q.checked) ?? 0, dropped: num(q.dropped) ?? 0, examples: (Array.isArray(q.examples) ? q.examples : []).map((x) => str(x, 120)).filter(Boolean).slice(0, 3) },
+    notes: (Array.isArray(r.notes) ? r.notes : []).map((x) => str(x, 300)).filter(Boolean).slice(0, 8),
+  };
+}
+
 export function cleanParts(raw: unknown): NotebookPart[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
@@ -1973,7 +2094,7 @@ export class NotebookStore {
       ['notebooks', 'setup_at TEXT'], ['notebooks', "checks_json TEXT NOT NULL DEFAULT '[]'"], ['notebook_entries', 'checked_json TEXT'], ['notebook_entries', 'failed_checks_json TEXT'],
       ['notebook_searches', 'sources_json TEXT'], ['notebook_entries', 'ruled_out_gone INTEGER'], ['notebook_entries', 'fact_meta_json TEXT'],
       ['notebook_photos', "kind TEXT NOT NULL DEFAULT 'listing'"], ['notebook_photos', 'what TEXT'], ['notebook_entries', 'picture_tried_at TEXT'],
-      ['notebook_sightings', 'corrected_by TEXT'], ['notebooks', 'archived_at TEXT'], ['notebook_photos', 'tried_url TEXT'], ['notebooks', 'facets_json TEXT'], ['notebooks', 'tags_json TEXT'], ['notebooks', 'tldr_json TEXT'], ['notebooks', 'tldr_card TEXT'], ['notebooks', 'asked TEXT'], ['notebooks', 'brief_on_json TEXT'], ['notebooks', 'photo_json TEXT'], ['notebooks', 'given_json TEXT'], ['notebooks', 'parts_json TEXT'],
+      ['notebook_sightings', 'corrected_by TEXT'], ['notebooks', 'archived_at TEXT'], ['notebook_photos', 'tried_url TEXT'], ['notebooks', 'facets_json TEXT'], ['notebooks', 'tags_json TEXT'], ['notebooks', 'tldr_json TEXT'], ['notebooks', 'tldr_card TEXT'], ['notebooks', 'asked TEXT'], ['notebooks', 'brief_on_json TEXT'], ['notebooks', 'photo_json TEXT'], ['notebooks', 'given_json TEXT'], ['notebooks', 'parts_json TEXT'], ['notebooks', 'site_read_json TEXT'],
       ['notebooks', 'steps_json TEXT'], ['notebook_entries', 'chosen_at TEXT'], ['notebook_entries', 'suggested_at TEXT'], ['notebook_entries', 'origin_json TEXT'], ['notebook_entries', 'trace_json TEXT'],
       ['notebook_templates', 'archived_at TEXT'], ['notebooks', 'layout_json TEXT'], ['notebooks', 'about_json TEXT'], ['notebooks', 'layout_by TEXT'], ['notebooks', 'briefing_json TEXT'], ['notebooks', 'answer_json TEXT'], ['notebooks', 'plan_json TEXT'], ['notebooks', 'meeting_json TEXT'], ['notebook_about_photos', 'page_url TEXT'], ['notebook_about_photos', 'why TEXT'], ['notebooks', 'experiment_id TEXT'], ['notebooks', 'experiment_run_json TEXT'], ['notebooks', 'starred_at TEXT'], ['notebooks', 'asked_in TEXT'],
     ] as const) {
@@ -2323,6 +2444,14 @@ export class NotebookStore {
     this.mustGet(id);
     const clean = cleanParts(parts);
     this.db.prepare('UPDATE notebooks SET parts_json = ?, updated_at = ? WHERE id = ?').run(clean.length ? JSON.stringify(clean) : null, new Date().toISOString(), id);
+    return this.mustGet(id);
+  }
+
+  /** Keep how a page reads (a read step), or with none forget it. */
+  setSiteRead(id: string, read: unknown): Notebook {
+    this.mustGet(id);
+    const clean = cleanSiteRead(read);
+    this.db.prepare('UPDATE notebooks SET site_read_json = ?, updated_at = ? WHERE id = ?').run(clean ? JSON.stringify(clean) : null, new Date().toISOString(), id);
     return this.mustGet(id);
   }
 
@@ -3790,6 +3919,7 @@ export class NotebookStore {
       // Checked when it was set (setLayout); read as stored.
       ...((): { layout?: NotebookLayout } => { const l = r.layout_json ? parse<NotebookLayout | null>(r.layout_json, null) : null; return l && Array.isArray(l.components) ? { layout: l } : {}; })(),
       ...(r.about_json ? { about: parse<NotebookAbout>(r.about_json, {}) } : {}),
+      ...(r.site_read_json ? (() => { const x = cleanSiteRead(parse<unknown>(r.site_read_json, undefined)); return x ? { siteRead: x } : {}; })() : {}),
       ...(r.layout_by ? { layoutBy: String(r.layout_by) } : {}),
       ...(r.briefing_json ? { briefing: parse<NotebookBriefing>(r.briefing_json, { points: [], questions: [], watch: [], at: '', by: '' }) } : {}),
       ...(r.meeting_json ? (() => { const m = cleanMeeting(parse<unknown>(r.meeting_json, undefined)); return m ? { meeting: m } : {}; })() : {}),
@@ -4590,6 +4720,7 @@ export function cleanSteps(list: readonly unknown[], prior: readonly NotebookSte
       ...(facts.length ? { facts } : {}),
       ...((kind === 'source' || kind === 'check') && top !== undefined ? { top } : {}),
       ...(kind === 'profile' && typeof x.subject === 'string' && x.subject.trim() ? { subject: x.subject.replace(/\s+/g, ' ').trim().slice(0, 80) } : {}),
+      ...(kind === 'read' && typeof x.page === 'string' && /^https?:\/\/\S+$/i.test(x.page.trim()) ? { page: x.page.trim().slice(0, 500) } : {}),
       ...(kind === 'write' && (x.shape === 'answer' || x.shape === 'plan' || x.shape === 'writeup') ? { shape: x.shape } : {}),
       ...(note ? { note } : {}),
       ...(status === 'stuck' && stalled ? { stalled: true } : {}),
@@ -4694,6 +4825,11 @@ export function stepProgress(nb: Notebook, entries: readonly NotebookEntry[], st
     const have = Math.min(want, facts.length);
     const missing = have >= want ? [] : [...new Set([...(nb.about?.person?.notFound ?? []), ...(nb.about?.company?.notFound ?? [])])].slice(0, 6);
     return { met: have >= want, have, want, missing: have >= want ? [] : missing.length ? missing : ['who they are'] };
+  }
+  if (step.kind === 'read') {
+    // About a page, not its options: the page read, with at least one note that quotes it.
+    const have = nb.siteRead?.observations.length ? 1 : 0;
+    return { met: have === 1, have, want: 1, missing: have ? [] : ['how the page reads'] };
   }
   if (step.kind === 'write' && step.shape === 'plan') {
     // About the notebook, not its options: the plan written.
@@ -5160,7 +5296,7 @@ export function checksLeft(nb: Pick<Notebook, 'checks'>, o: Pick<NotebookViewOpt
  */
 export function optionPassesStep(nb: Pick<Notebook, 'fields' | 'checks'>, o: Pick<NotebookViewOption, 'fields' | 'checked' | 'chosen' | 'ruledOut' | 'linkIsList'> & { failed?: string[] }, step: Pick<NotebookStep, 'kind' | 'facts'> & { status?: NotebookStep['status'] }): boolean {
   if (step.kind === 'find') return true;
-  if (step.kind === 'profile' || step.kind === 'write') return true;
+  if (step.kind === 'profile' || step.kind === 'read' || step.kind === 'write') return true;
   // Kept when you narrowed (a narrow step not done yet has kept nothing).
   if (step.kind === 'narrow') return step.status === 'done' && !o.ruledOut;
   if (step.kind === 'source') return stepFacts(nb, step).length > 0 && missingFacts(nb, o, step).length === 0;
@@ -5168,12 +5304,12 @@ export function optionPassesStep(nb: Pick<Notebook, 'fields' | 'checks'>, o: Pic
   return !!o.chosen;
 }
 
-/** The steps options go through (a profile step is about who the notebook is about, a write step about all of it, not its options). */
+/** The steps options go through (a profile step is about who the notebook is about, a read step about a page, a write step about all of it, not its options). */
 export function optionSteps<T extends Pick<NotebookStep, 'kind'>>(steps: readonly T[]): T[] {
-  return steps.filter((s) => s.kind !== 'profile' && s.kind !== 'write');
+  return steps.filter((s) => s.kind !== 'profile' && s.kind !== 'read' && s.kind !== 'write');
 }
 
-const STEP_FUNNEL_WORD: Record<NotebookStepKind, string> = { profile: 'Learned', find: 'Found', source: 'Facts sourced', check: 'Checked', narrow: 'Kept', decide: 'Chosen', write: 'Written' };
+const STEP_FUNNEL_WORD: Record<NotebookStepKind, string> = { profile: 'Learned', read: 'Read', find: 'Found', source: 'Facts sourced', check: 'Checked', narrow: 'Kept', decide: 'Chosen', write: 'Written' };
 
 /** The funnel's stage names for a notebook's steps: "Found", "Checked"…; a kind used twice goes by its steps' titles. */
 export function stepFunnelLabels(steps: readonly Pick<NotebookStep, 'kind' | 'title'>[]): string[] {

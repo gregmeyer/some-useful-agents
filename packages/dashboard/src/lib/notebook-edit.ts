@@ -113,8 +113,8 @@ function listChange(what: string, before: readonly string[], after: readonly str
 }
 
 const fieldWords = (f: NotebookField) => [`${f.type}${f.unit ? ` in ${f.unit}` : ''}`, f.range ? 'range' : '', f.role ?? '', f.weight !== undefined ? `weight ${String(f.weight)}` : f.better ? `${f.better} is better` : '', f.axis ?? ''].filter(Boolean).join(', ');
-const stepWords = (s: Pick<NotebookStep, 'kind' | 'target' | 'agentId' | 'subject' | 'facts' | 'top' | 'shape'>) =>
-  [`${s.kind}${s.target ? ` ${String(s.target)}` : ''}`, s.shape ?? '', s.subject ? `about ${s.subject}` : '', s.facts?.length ? `facts ${s.facts.join(', ')}` : '', s.top ? `top ${String(s.top)}` : '', s.agentId ? `with ${s.agentId}` : ''].filter(Boolean).join('; ');
+const stepWords = (s: Pick<NotebookStep, 'kind' | 'target' | 'agentId' | 'subject' | 'page' | 'facts' | 'top' | 'shape'>) =>
+  [`${s.kind}${s.target ? ` ${String(s.target)}` : ''}`, s.shape ?? '', s.subject ? `about ${s.subject}` : '', s.page ? `reads ${s.page}` : '', s.facts?.length ? `facts ${s.facts.join(', ')}` : '', s.top ? `top ${String(s.top)}` : '', s.agentId ? `with ${s.agentId}` : ''].filter(Boolean).join('; ');
 
 /** The page's name: a ready-made one's label, the shortlist, or one drawn for it. Pure. */
 export function pageName(layout: NotebookLayout | undefined): string {
@@ -175,7 +175,7 @@ export function describeSetupChange(before: NotebookSetup, after: NotebookSetup,
 
 // ---- Steps keep how far they got ----------------------------------------------
 
-type StepIn = Pick<NotebookStep, 'title' | 'kind'> & Partial<Pick<NotebookStep, 'target' | 'agentId' | 'facts' | 'subject' | 'top' | 'shape'>>;
+type StepIn = Pick<NotebookStep, 'title' | 'kind'> & Partial<Pick<NotebookStep, 'target' | 'agentId' | 'facts' | 'subject' | 'page' | 'top' | 'shape'>>;
 
 /**
  * New steps against the ones it had: a step with the same title (else the
@@ -188,11 +188,11 @@ export function keepStepProgress(was: readonly NotebookStep[], next: readonly St
     const same = was.find((w) => !used.has(w.id) && norm(w.title) === norm(s.title))
       ?? (was[i] && !used.has(was[i].id) && was[i].kind === s.kind ? was[i] : undefined);
     if (same) used.add(same.id);
-    const { target: _t, agentId: _a, facts: _f, subject: _s, top: _p, shape: _h, ...base } = same ?? { id: '', status: 'todo' as const, tries: 0 };
+    const { target: _t, agentId: _a, facts: _f, subject: _s, page: _g, top: _p, shape: _h, ...base } = same ?? { id: '', status: 'todo' as const, tries: 0 };
     return {
       ...base, title: s.title, kind: s.kind,
       ...(s.target !== undefined ? { target: s.target } : {}), ...(s.agentId ? { agentId: s.agentId } : {}),
-      ...(s.facts?.length ? { facts: s.facts } : {}), ...(s.subject ? { subject: s.subject } : {}), ...(s.top ? { top: s.top } : {}),
+      ...(s.facts?.length ? { facts: s.facts } : {}), ...(s.subject ? { subject: s.subject } : {}), ...(s.page ? { page: s.page } : {}), ...(s.top ? { top: s.top } : {}),
       ...(s.shape ? { shape: s.shape } : {}),
     } as NotebookStep;
   });
@@ -281,6 +281,8 @@ function parseStep(line: string, agentIds: ReadonlySet<string>): StepIn | undefi
     if (with_ && agentIds.has(with_[1])) out.agentId = with_[1];
     const about = /^about\s+(.+)$/i.exec(p);
     if (about) out.subject = about[1].trim();
+    const reads = /^reads\s+(https?:\/\/\S+)$/i.exec(p);
+    if (reads && kind === 'read') out.page = reads[1];
     const facts = /^facts\s+(.+)$/i.exec(p);
     if (facts) out.facts = facts[1].split(',').map((x) => x.trim()).filter(Boolean);
     const top = /^top\s+(\d+)$/i.exec(p);

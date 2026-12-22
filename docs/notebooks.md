@@ -333,6 +333,16 @@ To have one **drawn** (pictures, not text in boxes), ask for an illustration, il
 - **Quotes are checked in code:** every quote must be on the page word for word, with curly quotes, dashes, spacing and capitals aside. A quote that isn't is dropped, and the read says how many were checked and dropped.
 - **Cost:** on agentvision.app, a read took about two minutes and cost $0.79, with 29 quotes checked and none dropped.
 
+**The read step.** A notebook runs the site reader with a **read** step ("Read the page", with the page in its `page`). With no `page`, it reads the page the question named, else the first address in what the notebook is for. With none of those, it stops and says to name one.
+
+- **What its owner said:** three things you gave the notebook are passed to the read, by these labels: *who the page is for*, *what the page must get a visitor to do* and *where its visitors come from*. Left out, the read works out the first two from the page and says they're assumed.
+- **What it keeps:**
+  - the read on the notebook (`siteRead`), with when it was read and how many quotes were checked and dropped;
+  - each note as evidence of the page: what works, then each observation, in the page's own words, with its section, screen, verdict and why, and "(an opinion)" when it is one.
+- **Its goal:** the page read, with at least one note that quotes it ("page read"). A read with no notes left after the quote check isn't kept, and the step says why.
+- **Reading it again:** once it's done, its card has **Read again →**. **Update all** runs it again, and so does adding or changing what its owner said. A new read replaces the last one, and its evidence too, so a page never has two reads.
+- **Who does it:** sua's site reader (`site-reader`). It's about a page, not options, so it isn't part of the options funnel.
+
 **The answer poster.** [Answer poster](../agents/examples/answer-poster.yaml) draws an answer's TL;DR as one picture to share: the answer's point first and biggest, the numbers or quoted lines behind it, and the page the question named, screenshotted and marked where the answer speaks to it ("Their page leads on parallel agents · 84% of Claude Code users peak at 1–2 at once (Jellyfish)"). It's drawn from the written answer only, with no new research:
 
 1. **A look at the page.** [web-screenshot](tools/web-screenshot.md) takes its first screen and the words that show on it, since a mark can only go where something is visible.
@@ -1032,6 +1042,7 @@ Each step has a **kind**, which decides its goal. The notebook checks that goal 
 | Kind | Its goal | Shown as |
 |------|----------|----------|
 | `profile` | at least 4 facts learned about its `subject` (who the notebook is about) and their company; see [Learning about who it's about](#a-notebooks-page) | "4 of 4 facts learned" |
+| `read` | the page in its `page` (else the one the question named) read, with at least one note that quotes it; see [the read step](#pictures-an-agent-made) | "page read" |
 | `find` | at least `target` options in the running (5 if not given) | "8 of 10 found" |
 | `source` | every option in the running has each fact the step looks up: its `facts` (field keys or labels) when it names them, else every fact the notebook tracks (not its link, picture or fit score). Counted fact by fact | "93 of 120 facts" |
 | `check` | every option in the running has each of the notebook's checks ticked; one that fails is ruled out, so it's no longer in the running | "12 of 12 checked" |
