@@ -231,7 +231,7 @@ export interface NotebookWidgetData extends NotebookViewData {
     /** The notebook's numbers by field key, from the options in the running: the best by the field's better way, the high, the low, the count (Lead stat). Money and number fields only. */
     numbers: Record<string, { best: NotebookLeadStat; high: NotebookLeadStat; low: NotebookLeadStat; count: NotebookLeadStat }>;
     /** The notebook's TL;DR picture (Picture): its image, what it shows, and where it's redrawn. */
-    picture: { src: string; alt: string; href: string; caption?: string };
+    picture: { src: string; alt: string; href: string; caption?: string; /** Drawn small: the card only repeats the answer (ADR-0112). */ small?: boolean };
     /** A photo of what it's about, kept from one of its sources (Picture): absent when no source has a real photo. */
     photo?: NotebookSubjectPhoto;
     /** The plan a write step wrote, as a Callout; before then, where it stands (the Plan page). */
@@ -1170,10 +1170,12 @@ export function withoutTldrCard<T extends { notebook: { picture?: unknown } }>(d
 }
 
 /** The notebook's widgets as A2UI messages, or undefined when it has nothing to show as widgets yet. */
-export function notebookWidgetMessages(nb: Notebook, entries: readonly NotebookEntry[], history?: NotebookWidgetHistory, opts: { /** A step is running: empty parts keep their place as skeletons. */ pending?: boolean; /** false: the TL;DR card isn't shown (showsTldrCard), so its Picture part goes. */ tldrCard?: boolean } = {}): unknown[] | undefined {
+export function notebookWidgetMessages(nb: Notebook, entries: readonly NotebookEntry[], history?: NotebookWidgetHistory, opts: { /** A step is running: empty parts keep their place as skeletons. */ pending?: boolean; /** false: the TL;DR card isn't shown (showsTldrCard), so its Picture part goes. */ tldrCard?: boolean; /** The card only repeats the answer (tldrCardOnlyRepeats): drawn small, not as a second copy (ADR-0112). */ tldrSmall?: boolean } = {}): unknown[] | undefined {
   // The shortlist needs fields and options; a page drawn for this notebook shows what it has.
   if (!nb.layout && (nb.fields.length === 0 || !entries.some((e) => e.kind === 'option'))) return undefined;
-  const data = withoutTldrCard(notebookWidgetData(nb, entries, history), opts.tldrCard === false);
+  const full = withoutTldrCard(notebookWidgetData(nb, entries, history), opts.tldrCard === false);
+  const pic = full.notebook.picture;
+  const data = opts.tldrSmall && pic ? { ...full, notebook: { ...full.notebook, picture: { ...pic, small: true, caption: 'The TL;DR picture, as it\'s shared' } } } : full;
   const v = validateViewComponents(resolvedPage(nb, entries, data, opts.pending === true).rest);
   if (!v.ok) return undefined;
   return viewToMessages(`notebook-${nb.id}`, answersWithSources(nb) ? asSources(v.components) : v.components, data);
