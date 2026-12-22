@@ -894,9 +894,10 @@ function sentencesOf(t) {
   return out;
 }
 function calloutShort(t) {
-  let two = sentencesOf(t).slice(0, 2).join(' ');
-  const w = wordsOf(two);
-  if (w.length > OPEN_PROSE_WORDS) two = `${w.slice(0, OPEN_PROSE_WORDS).join(' ')}…`;
+  // Whole sentences only: the first two, else as many as fit under the limit, else the first one whole.
+  const all = sentencesOf(t);
+  let two = all.slice(0, 2).join(' ');
+  if (wordsOf(two).length > OPEN_PROSE_WORDS) two = all[0] ?? two;
   // A bold run the cut left open is closed, so no stray asterisks show.
   if ((two.match(/\*\*/g) ?? []).length % 2) two += '**';
   return two;
@@ -920,6 +921,30 @@ const Callout = define('Callout', 'sua-a2ui-callout',
     @media print { .readall, .text.screen { display: none; } .text.print { display: block; } }`,
   function () { const img = this.controller?.props?.image; const photo = typeof img === 'string' && /^\/notebooks\/[^/]+\/entries\/[^/]+\/photo$/.test(img); return html`<div class="box">${typeof img === 'string' && (photo || /^data:image\/svg\+xml;base64,/.test(img)) ? html`<img class="art${photo ? ' photo' : ''}" src=${img} alt="">` : nothing}${said(this.controller?.props?.label) ? html`<div class="label">${said(this.controller.props.label)}</div>` : nothing}<p class="text screen"></p><p class="text print"></p>${calloutLong(said(this.controller?.props?.text)) && !this._all ? html`<button type="button" class="readall" @click=${() => { this._all = true; this.requestUpdate(); }}>Read all</button>` : nothing}${said(this.controller?.props?.next) ? html`<p class="next"><b>${said(this.controller.props.nextLabel) || 'Next:'}</b> ${said(this.controller.props.next)}</p>` : nothing}</div>`; },
   { updated() { const el = this.renderRoot.querySelector('.text.screen'); const pr = this.renderRoot.querySelector('.text.print'); const full = said(this.controller?.props?.text); const v = this._all || !calloutLong(full) ? full : calloutShort(full); if (el && el.__v !== v) { el.innerHTML = boldOnly(v); el.__v = v; } if (pr && pr.__v !== full) { pr.innerHTML = boldOnly(full); pr.__v = full; } } });
+
+// An answer's next step (ADR-0112): how sure and why, then the one thing still to settle, asked as a follow-up in one press.
+const AnswerNext = define('AnswerNext', 'sua-a2ui-answer-next',
+  Common.extend({ sure: Str.optional(), unsure: Str.optional(), todo: Str.optional(), ask: Str.optional() }).strict(),
+  css`
+    :host { display: block; }
+    .strip { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; gap: var(--space-2, 8px) var(--space-4, 16px); align-items: baseline; padding: var(--space-3, 12px) 0; border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
+    .k { font: 600 12px/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--color-text-muted); white-space: nowrap; }
+    .k.sure { color: var(--color-primary); }
+    .v { color: var(--color-text); min-width: 0; }
+    form { margin: 0; }
+    button { font: inherit; font-size: var(--font-size-sm); padding: 4px 12px; border-radius: var(--radius-sm, 6px); border: 1px solid var(--color-primary); background: none; color: var(--color-primary); cursor: pointer; white-space: nowrap; }
+    button:hover { background: var(--color-surface-raised); }
+    .span { grid-column: 2 / 4; }
+    @media (max-width: 560px) { .strip { grid-template-columns: 1fr; } .span { grid-column: 1; } .k { margin-top: 4px; } }
+    @media print { form { display: none; } }`,
+  function (p) {
+    const sure = said(p.sure); const unsure = said(p.unsure); const todo = said(p.todo); const ask = said(p.ask);
+    if (!sure && !todo) return nothing;
+    return html`<div class="strip">
+      ${sure ? html`<span class="k ${sure === 'sure' ? 'sure' : ''}">${sure}</span><span class="v span">${unsure || nothing}</span>` : nothing}
+      ${todo ? html`<span class="k">Still to do</span><span class="v">${todo}</span>${ask && safeUrl(ask) ? html`<form method="POST" action=${ask}><input type="hidden" name="question" value=${`What would it take to settle this: ${todo.replace(/[.?!]+$/, '')}?`}><button type="submit" title="Ask it as a follow-up: a new answer of its own, linked from here">Ask this →</button></form>` : html`<span></span>`}` : nothing}
+    </div>`;
+  });
 
 const StatStrip = define('StatStrip', 'sua-a2ui-stat-strip',
   Common.extend({ items: CommonSchemas.DynamicValue }).strict(),
@@ -2733,7 +2758,7 @@ const VegaChart = define('VegaChart', 'sua-a2ui-vega-chart',
     disconnectedCallback() { A2uiLitElement.prototype.disconnectedCallback?.call(this); this._view?.finalize?.(); },
   });
 
-export const suaComponents = [VegaChart, Metric, Badge, KeyValue, Table, Disclosure, Link, Code, Sparkline, Funnel, OptionGrid, Scatter, Columns, Panel, Callout, StatStrip, Steps, Coverage, Checklist, Timeline, ProfileCard, FactSheet, QuoteList, Agenda, Itinerary, AnswerSections, RunbookLesson, Figure, Lead, Bars, Compare, Scorecard, Changes, Stories, NotebookHeader, ChipList, SanitizedHtml, Grid, Cell, Section, AgentTile, SystemTile, Picture, DayBars];
+export const suaComponents = [VegaChart, Metric, Badge, KeyValue, Table, Disclosure, Link, Code, Sparkline, Funnel, OptionGrid, Scatter, Columns, Panel, Callout, AnswerNext, StatStrip, Steps, Coverage, Checklist, Timeline, ProfileCard, FactSheet, QuoteList, Agenda, Itinerary, AnswerSections, RunbookLesson, Figure, Lead, Bars, Compare, Scorecard, Changes, Stories, NotebookHeader, ChipList, SanitizedHtml, Grid, Cell, Section, AgentTile, SystemTile, Picture, DayBars];
 export const suaCatalog = new Catalog(SUA_CATALOG_ID, '1.0',
   [...basicCatalog.components.values(), ...suaComponents],
   // sua's own functions (join, relativeTime, formatRange, count) beside the basic ones (ADR-0087).

@@ -100,6 +100,7 @@ A notebook's page is drawn for its job (a briefing, a shortlist, a report), so i
   - **Findings and sources:** 3, then "Show N more".
   - **Print:** opens every fold.
   - **Table shapes (ADR-0111):** a rewrite is numbered before → after rows (before muted, a teal →, the new line bold, Why one press away). The case for a claim, proof and a buyer's questions are ✓ ○ ✗ lines with their state in words (✓ an outside source, ○ the page's own word or one click away, ✗ nothing), never a count. Terms are chips, the unexplained ones first.
+  - **The first screen (ADR-0112):** the header (one meta line, no bands for nothing new), the poster, then the next-step strip: two ruled rows, a mono caps key (the sureness in teal when sure, else muted; NEXT) and its line, with an outlined teal **Ask this →** at the right. No framed "Done when" beside the answer: it's in Steps and details.
   - **A drawn page that would open a wall** (two heroes; all the parts open high up; an uncapped Table or QuoteList; a typed note over 40 words; two open Disclosures; a part placed twice) is sent back when it's drawn.
 - **Type:** the 2xl (28px) display size is for a cover's name, pull quotes, a hero's title and a Lead's value on notebook pages; everything else keeps the scale above. No new colours: teal for ledes and numerals, rules in the border tokens.
 

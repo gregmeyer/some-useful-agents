@@ -5,7 +5,7 @@
  * and decisions, evidence), and the forms to add to it, edit it, and close it
  * with a decision.
  */
-import { showsTldrCard } from './notebook-tldr.js';
+import { showsTldrCard, ANSWER_POSTER_ID } from './notebook-tldr.js';
 import type { NotebookMadeBy } from '../lib/notebook-made-by.js';
 import { countParts } from '../lib/notebook-card.js';
 import { shortDay, whatsNewLines, type WhatsNew } from '../lib/notebook-whats-new.js';
@@ -344,7 +344,8 @@ export function answerBehindBand(nb: Notebook, entries: readonly NotebookEntry[]
 export function whatsNewBand(w: WhatsNew | undefined): SafeHtml {
   if (!w) return html``;
   const day = shortDay;
-  if (w.empty) return html`<p class="nb-new nb-new--none" role="status">Looked again ${day(w.at)}: nothing new since ${day(w.since)}.</p>`;
+  // Nothing new isn't news: it goes on the meta line (lookedAgainNote), not in a band above the answer.
+  if (w.empty) return html``;
   return html`<section class="nb-new" aria-labelledby="nb-new-h">
     <h2 class="nb-new__h" id="nb-new-h">What's new since ${day(w.since)}</h2><span class="nb-new__at">looked again ${day(w.at)}</span>
     <ul class="nb-new__list">${whatsNewLines(w).map((l) => html`<li>${l}</li>`) as unknown as SafeHtml[]}</ul>
@@ -677,7 +678,7 @@ function hero(nb: Notebook, stages: PipelineStage[], running?: { step: number; o
         </div>
         ${String(asked).trim() ? asked : head?.statement === false || (nb.statement && sameWords(nb.statement, nb.title)) ? html`` : nb.statement ? html`<p class="nb-hero__statement">${nb.statement}</p>` : html`<p class="nb-hero__statement nb-hero__statement--empty">Say what this answer is for under Edit.</p>`}
         ${conflictLine(nb, busy.includes(CHECKING_WHO))}
-        <p class="nb-hero__meta">started ${formatAge(nb.createdAt)}${sourcesCount(entries, nb)}${nb.askedIn ? html` · <a href="/inbox/${encodeURIComponent(nb.askedIn)}" title="The conversation you asked it in">From this conversation →</a>` : html``}</p>
+        <p class="nb-hero__meta">started ${formatAge(nb.createdAt)}${sourcesCount(entries, nb)}${fresh?.empty ? ` · looked again ${shortDay(fresh.at)}, nothing new` : ''}${nb.askedIn ? html` · <a href="/inbox/${encodeURIComponent(nb.askedIn)}" title="The conversation you asked it in">From this conversation →</a>` : html``}</p>
         ${isRunning && nb.steps?.length ? html`<div class="nb-hero__steps">${stepsCard(nb, { still: true })}</div>` : html``}
         ${liveBar(live ?? { work: [...(running ? [`Running step ${String(running.step)} of ${String(running.of)}`] : []), ...busy] }, nb)}
         ${band}
@@ -828,7 +829,15 @@ function surfaceColumn(nb: Notebook, compiled: CompiledSurface, entries: Noteboo
   const note = settingUp
     ? html`<p class="nb-setup" role="status"><span class="working__spin" aria-hidden="true"></span>sua is setting up this answer: what each option records, the stages they go through, and a page that fits what it's for. This page updates when it's done.</p>`
     : html``;
-  return html`${note}${surfaceColumnBody(nb, compiled, entries, history, running)}${picturesSection(nb, entries, pictures)}`;
+  // The poster the TL;DR card already is isn't drawn a second time under Pictures (ADR-0112).
+  const card = showsTldrCard(nb, entries, history) ? newestPoster(entries, pictures) : undefined;
+  return html`${note}${surfaceColumnBody(nb, compiled, entries, history, running)}${picturesSection(nb, entries, card ? pictures.filter((x) => x !== card) : pictures)}`;
+}
+
+/** The newest answer poster among an answer's pictures: the one its TL;DR card shows. Pure. */
+export function newestPoster(entries: readonly NotebookEntry[], ids: readonly string[]): string | undefined {
+  const posters = entries.filter((e) => ids.includes(e.id) && e.by === `agent:${ANSWER_POSTER_ID}`);
+  return posters.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.id;
 }
 
 /**
@@ -862,7 +871,8 @@ export function picturesSection(nb: Notebook, entries: readonly NotebookEntry[],
 function surfaceColumnBody(nb: Notebook, compiled: CompiledSurface, entries: NotebookEntry[], history?: NotebookViewHistory, running = false): SafeHtml {
   const byId = new Map(entries.map((e) => [`nbentry:${e.id}`, e]));
   const views = new Map(notebookViewData(nb, entries, history).notebook.options.map((o) => [o.id, o]));
-  const canPhoto = nb.fields.some((f) => f.role === 'image' || f.role === 'link') || entries.some((e) => e.kind === 'option' && optionLink(nb.fields, e.data));
+  // Photos are of options: an answer with none has nothing to photograph.
+  const canPhoto = entries.some((e) => e.kind === 'option') && (nb.fields.some((f) => f.role === 'image' || f.role === 'link') || entries.some((e) => e.kind === 'option' && optionLink(nb.fields, e.data)));
   const regions = compiled.regions.filter((r) => r.entries.length > 0);
   // A page drawn for this notebook shows what it has, even before it has entries.
   if (regions.length === 0 && !nb.layout) {
@@ -1021,9 +1031,9 @@ function sideForms(nb: Notebook, entries: readonly NotebookEntry[], lastWord?: {
       </section>` : html``}
     </div>` : html``}
     ${unfiled.length ? html`
-      <section class="nb-side__card nb-unfiled" aria-labelledby="nb-unfiled-title">
-        <h2 class="nb-side__title" id="nb-unfiled-title">Runs not in this answer yet</h2>
-        <p class="nb-unfiled__lede">Finished, but not filed here. Add what they found, or skip ones that don't belong.</p>
+      <details class="nb-side__card nb-unfiled" aria-labelledby="nb-unfiled-title">
+        <summary class="nb-side__title" id="nb-unfiled-title">&nbsp;${String(unfiled.length)} run${unfiled.length === 1 ? '' : 's'} not filed here</summary>
+        <p class="nb-unfiled__lede">Finished, but not filed in this answer. Add what they found, or skip ones that don't belong.</p>
         <ul class="nb-unfiled__list">${unfiled.map((r) => html`
           <li class="nb-unfiled__item">
             <span class="nb-unfiled__what"><a href="/runs/${encodeURIComponent(r.id)}">${r.agentId}</a><span class="nb-unfiled__when">${formatAge(r.startedAt)}</span></span>
@@ -1035,7 +1045,7 @@ function sideForms(nb: Notebook, entries: readonly NotebookEntry[], lastWord?: {
                 </span>`}
           </li>`) as unknown as SafeHtml[]}</ul>
         ${unfiled.filter((r) => !r.adding).length > 1 ? html`<form method="POST" action="/notebooks/${id}/runs/skip-all" class="nb-unfiled__all"><button type="submit" class="btn btn--sm btn--ghost">Skip all</button></form>` : html``}
-      </section>` : html``}
+      </details>` : html``}
 `;
 }
 

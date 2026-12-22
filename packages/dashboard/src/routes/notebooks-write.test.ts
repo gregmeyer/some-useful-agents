@@ -620,7 +620,7 @@ describe('a write step', () => {
     expect(after.answer!.findings.map((f) => f.from)).toEqual([[a.id], [b.id]]);
 
     const d = notebookWidgetData(after, s.entries(nb.id)).notebook;
-    expect(d.answer).toEqual({ question: 'What do 10-person sales teams pay for a CRM in 2026?', label: 'Answer · fairly sure', text: 'Most pay **$20–40 a seat a month**; a 10-person team spends about $250–400.', next: 'A vendor page and one survey agree; no invoices.', nextLabel: 'How sure:', cover: expect.stringMatching(/^data:image\/svg\+xml;base64,/) });
+    expect(d.answer).toEqual({ question: 'What do 10-person sales teams pay for a CRM in 2026?', label: 'Answer · fairly sure', text: 'Most pay **$20–40 a seat a month**; a 10-person team spends about $250–400.', next: 'A vendor page and one survey agree; no invoices.', nextLabel: 'How sure:', cover: expect.stringMatching(/^data:image\/svg\+xml;base64,/), sure: 'fairly sure', unsure: 'A vendor page and one survey agree' });
     expect(d.findings[1]).toEqual({ text: 'Teams surveyed pay $20–40.', refs: [{ label: 'Survey of 200 teams', href: `/notebooks/${nb.id}/entries/${b.id}` }] });
     expect(d.openQuestions).toEqual([{ text: 'Do annual plans cut it further?' }]);
     page = (await get(`/notebooks/${nb.id}`)).text;

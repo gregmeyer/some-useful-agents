@@ -118,6 +118,7 @@ This directory captures the **why** behind architectural choices in
 | [0109](0109-site-read-linked-pages.md) | A site read glances at up to five linked pages, one level deep, as text | Accepted |
 | [0110](0110-answer-page-density.md) | An answer page shows a few parts open; the rest fold with their point in a line, whoever lays it out | Accepted |
 | [0111](0111-answer-table-shapes.md) | A table can say how a page draws it: before → after rows, ✓ ○ ✗ checks, or chips | Accepted |
+| [0112](0112-answer-first-screen.md) | An answer's first screen: the poster, how sure, and the next step | Accepted |
 
 ## Template
 

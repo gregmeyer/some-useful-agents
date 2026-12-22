@@ -229,9 +229,9 @@ describe('notebooks pages', () => {
     const brief = (await get(app, `/notebooks/${nb.id}/brief.html?new=1`)).text;
     expect(brief).toContain("What's new since");
     expect(brief).toContain('<span class="mark">changed</span> <span class="muted">(was VP Ops)</span>');
-    // Again with nothing new: it says so.
+    // Again with nothing new: it says so, quietly, on the meta line (ADR-0112).
     look('29', [{ key: 'role', value: 'COO' }]);
-    expect((await get(app, `/notebooks/${nb.id}`)).text).toContain('nothing new since Oct 28.');
+    expect((await get(app, `/notebooks/${nb.id}`)).text).toMatch(/looked again \w+ \d+, nothing new/);
   });
 
   it('starts a notebook, shows its cover, adds entries, ticks criteria, decides', async () => {
