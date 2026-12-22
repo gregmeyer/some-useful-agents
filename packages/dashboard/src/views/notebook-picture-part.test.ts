@@ -33,7 +33,7 @@ describe("a page can lead with the notebook's TL;DR picture", () => {
     const p = notebookWidgetData(nb(), entries).notebook.picture;
     expect(p).toEqual({
       src: `/notebooks/choose-batteries/tldr.png?v=${encodeURIComponent('2026-11-10T01:02:03.000Z.standard')}`,
-      alt: 'Choose batteries, in short', href: '/notebooks/choose-batteries/tldr', caption: 'The TL;DR picture. Open it to redraw or download it.',
+      alt: 'Choose batteries, in short', href: '/notebooks/choose-batteries/tldr',
     });
     const redrawn = notebookWidgetData(nb({ tldr: { size: 'square', tone: 'bold', layout: 'hero', parts: ['lead'], at: '2026-11-10T05:00:00.000Z' } }), entries).notebook.picture;
     expect(redrawn.src).not.toBe(p.src);

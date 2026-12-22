@@ -741,7 +741,7 @@ describe('runs not in the notebook yet', () => {
     // Only runs it offers can be skipped.
     expect(decodeURIComponent((await post('run-g0/skip')).headers.location.replace(/\+/g, ' '))).toContain("isn't offered here");
     expect(decodeURIComponent((await post('skip-all')).headers.location.replace(/\+/g, ' '))).toContain('Skipped 2 runs');
-    expect((await get()).text).not.toContain('Runs not in this answer yet');
+    expect((await get()).text).not.toContain('not filed here');
     expect(store.skippedRunIds(nb.id).sort()).toEqual(['run-g1', 'run-g2', 'run-g3']);
   });
 
@@ -763,7 +763,7 @@ describe('runs not in the notebook yet', () => {
     run('run-other', 'weather', 'completed', 60_000, keeper);
     const get = () => request(app).get(`/notebooks/${nb.id}`).set('Host', `127.0.0.1:${PORT}`).set('Cookie', COOKIE);
     let page = await get();
-    expect(page.text).toContain('Runs not in this answer yet');
+    expect(page.text).toContain('not filed here');
     expect(page.text).toContain(`/notebooks/${nb.id}/runs/run-new/add`);
     for (const r of ['run-filed', 'run-failed', 'run-old', 'run-other']) expect(page.text).not.toContain(`/runs/${r}/add`);
     // A run already filed into another notebook belongs there.
@@ -787,7 +787,7 @@ describe('runs not in the notebook yet', () => {
     for (let i = 0; i < 50 && !store.entries(nb.id).some((e) => e.title.startsWith('2007 Forester')); i++) await new Promise((r) => setTimeout(r, 20));
     expect(store.entries(nb.id).find((e) => e.title.startsWith('2007 Forester'))?.runId).toBe('run-new');
     page = await get();
-    expect(page.text).not.toContain('Runs not in this answer yet');
+    expect(page.text).not.toContain('not filed here');
     expect(decodeURIComponent((await post('run-new')).headers.location.replace(/\+/g, ' '))).toContain('already in the notebook');
     // Adding it was a pass of its own, and the Workflow draws it.
     const passes = store.passes(nb.id);

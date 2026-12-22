@@ -634,6 +634,7 @@ A notebook with no layout of its own uses the Shortlist, drawn exactly as before
 - **A folded part** is one line: its title and its point ("'Who makes this?' goes unanswered", "no pricing on the page; 3 claims unbacked").
 - **Long parts:** tables show 5 rows, then **Show N more**; long cells and prose are clipped, the rest one press away. Findings and sources show 3 each.
 - **Print and the brief** show everything.
+- **The first screen** ([ADR-0112](adr/0112-answer-first-screen.md)) is the header, the TL;DR poster, then one line of how sure the answer is (and why not surer) and its next step: the first done-when not met, with **Ask this →** to ask it as a follow-up. "Done when" is under Steps and details. The poster isn't shown again under Pictures.
 - **Tables that read better as something else** draw that way ([ADR-0111](adr/0111-answer-table-shapes.md)): a site review's changes as before → after rows; proof, a buyer's questions and the case for a line as ✓ ○ ✗ lines (an outside source, only the page's own word or one click away, nothing); the words a stranger won't know as chips.
 
 ## An option's page

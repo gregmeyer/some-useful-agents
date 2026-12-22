@@ -406,6 +406,12 @@ const SUA_COMPONENTS = [
     schema: Common.extend({ options: CS.DynamicValue, fields: CS.DynamicValue.optional(), top: z.number().int().min(2).max(3).optional(), by: z.string().max(64).optional(), facts: z.array(z.string().max(64)).max(8).optional(), empty: Str.optional() }).strict(),
   },
   {
+    name: 'AnswerNext',
+    summary: 'An answer\'s next step (ADR-0112): how sure it is (`sure`, e.g. "not sure yet") and why (`unsure`), then the one thing still to settle (`todo`) with an Ask this button that asks it as a follow-up (`ask`, where it posts). sua places it after the TL;DR card on every answer page; a page that places it keeps its own.',
+    example: { id: 'answer_next', component: 'AnswerNext', sure: { path: '/notebook/answer/sure' }, unsure: { path: '/notebook/answer/unsure' }, todo: { path: '/notebook/answer/todo' }, ask: { path: '/notebook/answer/ask' } },
+    schema: Common.extend({ sure: CS.DynamicValue.optional(), unsure: CS.DynamicValue.optional(), todo: CS.DynamicValue.optional(), ask: CS.DynamicValue.optional() }).strict(),
+  },
+  {
     name: 'Agenda',
     summary: 'What to talk about: numbered `points` (strings or {text, note?, refs?: [{label, href}]}) to tick off as you go (kept in this browser), then `questions` to ask and things to `watch` for (strings or {text}), with Copy as text, Edit when `editHref` is given, and Replace on each point when `replaceHref` is (it posts the point\'s place `at` and `text` there).',
     example: { id: 'agenda', component: 'Agenda', points: { path: '/notebook/talkingPoints' }, questions: { path: '/notebook/questions' }, maxQuestions: 3 },

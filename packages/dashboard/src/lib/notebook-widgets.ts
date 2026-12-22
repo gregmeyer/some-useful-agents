@@ -13,7 +13,7 @@
  *   Search log (coverage)          | Limits (disagreements flagged)
  */
 import { answerCover, answerDiagramView, type AnswerDiagramView } from './answer-art.js';
-import { kindLine, readerPage, answerConfidence, findingStatus, type FindingTrace, answerSubjects, evidenceOrigin, evidenceQuote, sourceSpread, sourceSpreadCaution, SOURCE_KINDS, type SourceKind, settleFolds, siteGists, withSiteShape } from '@some-useful-agents/core';
+import { kindLine, readerPage, answerConfidence, findingStatus, type FindingTrace, answerSubjects, evidenceOrigin, evidenceQuote, sourceSpread, sourceSpreadCaution, SOURCE_KINDS, type SourceKind, settleFolds, siteGists, withSiteShape, withAnswerNextSlot, withoutDoneWhenPanel } from '@some-useful-agents/core';
 import { missingExperimentData, rankBy, rankOptions, isRange,
   notebookViewData, notebookLayoutOf, withTldrCardSlot, resolveNotebookLayout, splitNotebookHeader, resolvePointer, type NotebookLayout, type NotebookLayoutFlag, type NotebookLayoutValueKey, cleanData, fieldNumber, validateViewComponents, viewToMessages,
   type Notebook, type NotebookAffiliation, type NotebookEntry, type NotebookField, type NotebookViewHistory, type NotebookViewData,
@@ -207,7 +207,7 @@ export interface NotebookWidgetData extends NotebookViewData {
     /** Where to strike one and have sua write a new one in its place (an open notebook with a talking-points write step) (Agenda replaceHref). */
     talkingPointsReplace?: string;
     /** The answer a write step wrote, as a Callout; before then, where it stands (the Answer page). */
-    answer: { question: string; label: string; text: string; next?: string; nextLabel: string; cover?: string };
+    answer: { question: string; label: string; text: string; next?: string; nextLabel: string; cover?: string; /** Its next step (ADR-0112): how sure, why not surer, what's still to settle, and where Ask this posts. */ sure?: string; unsure?: string; todo?: string; ask?: string };
     /** The findings the answer rests on, each linked to its sources (Agenda points). */
     /** `trace`: how the sources it cites traced (ADR-0082), once the check step has looked. */
     findings: Array<{ text: string; refs: Array<{ label: string; href: string }>; trace?: FindingTrace | 'interpretation' }>;
@@ -231,7 +231,7 @@ export interface NotebookWidgetData extends NotebookViewData {
     /** The notebook's numbers by field key, from the options in the running: the best by the field's better way, the high, the low, the count (Lead stat). Money and number fields only. */
     numbers: Record<string, { best: NotebookLeadStat; high: NotebookLeadStat; low: NotebookLeadStat; count: NotebookLeadStat }>;
     /** The notebook's TL;DR picture (Picture): its image, what it shows, and where it's redrawn. */
-    picture: { src: string; alt: string; href: string; caption: string };
+    picture: { src: string; alt: string; href: string; caption?: string };
     /** A photo of what it's about, kept from one of its sources (Picture): absent when no source has a real photo. */
     photo?: NotebookSubjectPhoto;
     /** The plan a write step wrote, as a Callout; before then, where it stands (the Plan page). */
@@ -494,7 +494,7 @@ export function notebookWidgetData(nb: Notebook, entries: readonly NotebookEntry
       runbook: { glance: runbookGlance(nb.answer, written.answerSections), lesson: runbookLessonView(nb.answer) },
       numbers,
       // Its TL;DR picture; the address changes when the notebook or the way it's drawn does, so a browser shows the new one.
-      picture: { src: `/notebooks/${encodeURIComponent(nb.id)}/tldr.png?v=${encodeURIComponent(`${nb.updatedAt}.${nb.tldr?.at ?? 'standard'}`)}`, alt: `${nb.title}, in short`, href: `/notebooks/${encodeURIComponent(nb.id)}/tldr`, caption: 'The TL;DR picture. Open it to redraw or download it.' },
+      picture: { src: `/notebooks/${encodeURIComponent(nb.id)}/tldr.png?v=${encodeURIComponent(`${nb.updatedAt}.${nb.tldr?.at ?? 'standard'}`)}`, alt: `${nb.title}, in short`, href: `/notebooks/${encodeURIComponent(nb.id)}/tldr` },
       // A photo of the thing itself ("a picture of a hot dog"), from its sources: never the TL;DR card, a logo or a drawing.
       ...((photo) => (photo ? { photo } : {}))(subjectPhoto(nb, active)),
       ...changesViews(nb, v.options, history, summary, next),
@@ -968,7 +968,7 @@ function answerViews(nb: Notebook, active: readonly NotebookViewOption[], summar
   return {
     answer: writeup
       ? { question, label: `The lay of the land · ${SURE[sure.shown]}`, text: a.text, ...(how ? { next: how } : {}), nextLabel: 'How well checked:' }
-      : { question, label: `${nb.briefOn ? 'Briefing' : 'Answer'} · ${SURE[sure.shown]}`, text: a.text, ...(how ? { next: how } : {}), nextLabel: 'How sure:', cover: subjectLeadPicture(nb, active) ?? answerCover(nb).src },
+      : { question, label: `${nb.briefOn ? 'Briefing' : 'Answer'} · ${SURE[sure.shown]}`, text: a.text, ...(how ? { next: how } : {}), nextLabel: 'How sure:', cover: subjectLeadPicture(nb, active) ?? answerCover(nb).src, ...answerNext(nb, sure) },
     // The case against it comes last among what it rests on, with its own sources: it's part of the argument, not a loose end.
     findings: [
       ...a.findings.map((f) => { const t = findingStatus(nb, f, byId); return { text: f.text, refs: refs(f.from, f.text), ...(t ? { trace: t } : {}) }; }),
@@ -980,6 +980,19 @@ function answerViews(nb: Notebook, active: readonly NotebookViewOption[], summar
     sources: sourcePoints(nb, entries),
     sourceCautions: caution ? [{ text: caution }] : [],
   };
+}
+
+/**
+ * An answer's next step (ADR-0112): how sure it is, the first reason it
+ * isn't surer (else its first open question), and the first done-when it
+ * hasn't met, to ask as a follow-up. Pure.
+ */
+export function answerNext(nb: Pick<Notebook, 'id' | 'criteria' | 'answer'>, sure: { shown: 'high' | 'medium' | 'low'; why: string[] }): { sure: string; unsure?: string; todo?: string; ask?: string } {
+  // Why it isn't surer: code's own cap first, else the first clause of how sure the writer said it is, else its first open question.
+  const basis = nb.answer?.basis?.split(/;\s|\.\s/)[0]?.trim();
+  const unsure = sure.shown === 'high' ? undefined : sure.why[0] ?? (basis || undefined) ?? nb.answer?.open[0];
+  const todo = nb.criteria.find((c) => !c.met)?.text;
+  return { sure: SURE[sure.shown], ...(unsure ? { unsure: unsure.replace(/\.$/, '') } : {}), ...(todo ? { todo, ask: `/notebooks/${encodeURIComponent(nb.id)}/follow-up` } : {}) };
 }
 
 /**
@@ -1144,7 +1157,9 @@ function resolvedPage(nb: Notebook, entries: readonly NotebookEntry[], data?: un
   const layout = drawnNotebookLayout(nb);
   // Nothing to quote ever (no quote field, and not about a person): its quotes panel isn't held open while a step runs.
   const cantFill = canQuote(nb) ? undefined : new Set(['QuoteList']);
-  return splitNotebookHeader(withListCaps(resolveNotebookLayout(layout.components, notebookLayoutFlags(nb, entries.some((e) => e.kind === 'option')), notebookLayoutValues(nb, data), { ...emptyPartsGo(layout, data), ...(pending ? { pending } : {}), ...(cantFill ? { cantFill } : {}) })));
+  // An answer's page carries its next step after the TL;DR card, whoever drew it (ADR-0112); a write-up's page has its own.
+  const components = nb.answer?.text && !writesUp(nb) ? withAnswerNextSlot(withoutDoneWhenPanel(layout.components)) : layout.components;
+  return splitNotebookHeader(withListCaps(resolveNotebookLayout(components, notebookLayoutFlags(nb, entries.some((e) => e.kind === 'option')), notebookLayoutValues(nb, data), { ...emptyPartsGo(layout, data), ...(pending ? { pending } : {}), ...(cantFill ? { cantFill } : {}) })));
 }
 
 /** The page's data without its TL;DR card (`drop`): a Picture part with nothing to show goes. */

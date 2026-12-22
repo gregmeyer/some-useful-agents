@@ -319,7 +319,8 @@ const COMPANY: ViewComponent[] = [
 const ANSWER: ViewComponent[] = [
   { id: 'root', component: 'Column', children: ['header', 'top', 'sections_p', 'findings_p', 'sources_p', 'evidence_p', 'more'] },
   { id: 'header', component: 'NotebookHeader', subtitle: 'Answer', steps: 'fold', cover: 'none' },
-  { id: 'top', component: 'Columns', children: ['answer', 'steps_panel'], widths: [2, 1], align: 'start' },
+  // The answer full width; "Done when" is in the header's Steps and details, its unmet one the next step (ADR-0112).
+  { id: 'top', component: 'Column', children: ['answer'] },
   { id: 'answer', component: 'Callout', label: { path: '/notebook/answer/label' }, text: { path: '/notebook/answer/text' }, next: { path: '/notebook/answer/next' }, nextLabel: { path: '/notebook/answer/nextLabel' }, image: { path: '/notebook/answer/cover' } },
   // The parts it was asked for lead the page, full width: a rubric as ruled rows, a diagram large.
   ...answerSectionsPart('sections_p').map((c) => (c.id === 'sections_p' ? { ...c, hero: true } : { ...c, rubric: 'auto' })),
@@ -334,8 +335,6 @@ const ANSWER: ViewComponent[] = [
     id: 'sources', component: 'Agenda', title: SOURCES_TITLE, points: { path: '/notebook/sources' }, questions: { path: '/notebook/sourceCautions' },
     questionsLabel: 'To weigh', maxQuestions: 3, maxPoints: 3, check: false, empty: 'No pages yet.',
   },
-  panel('steps_panel', 'Done when', 'steps'),
-  { id: 'steps', component: 'Steps', steps: { path: '/notebook/steps' }, label: 'Progress' },
   { ...panel('evidence_p', 'The evidence', 'evidence', 'what sua found and checked'), treatment: 'feature', when: 'options' },
   {
     id: 'evidence', component: 'OptionGrid', options: { path: '/notebook/options' }, fields: { path: '/notebook/fields' }, stages: { path: '/notebook/stages' },
@@ -811,6 +810,47 @@ export function withTldrCardSlot(components: readonly ViewComponent[]): ViewComp
     ...components.map((c) => (c === root ? { ...c, children: [...kids.slice(0, at), 'tldr_card_p', ...kids.slice(at)] } : c)),
     { ...panel('tldr_card_p', 'In short', 'tldr_card'), treatment: 'feature' },
     { id: 'tldr_card', component: 'Picture', picture: { path: '/notebook/picture' } },
+  ];
+}
+
+/**
+ * An answer's page without a framed "Done when" (a Panel holding Steps of
+ * /notebook/steps): it's in the header's Steps and details, and the one not
+ * met is the answer's next step (ADR-0112). A row it sat in loses its width
+ * with it. Pure.
+ */
+export function withoutDoneWhenPanel(components: readonly ViewComponent[]): ViewComponent[] {
+  const steps = new Set(components.filter((c) => c.component === 'Steps' && (c.steps as { path?: unknown } | undefined)?.path === '/notebook/steps').map((c) => c.id as string));
+  const gone = new Set(components.filter((c) => c.component === 'Panel' && typeof c.child === 'string' && steps.has(c.child)).map((c) => c.id as string));
+  if (!gone.size) return [...components];
+  return components.filter((c) => !gone.has(c.id as string) && !steps.has(c.id as string)).map((c) => {
+    if (!Array.isArray(c.children)) return c;
+    const kids = c.children as string[];
+    const keep = kids.map((k, i) => [k, i] as const).filter(([k]) => !gone.has(k));
+    if (keep.length === kids.length) return c;
+    const widths = Array.isArray(c.widths) && c.widths.length === kids.length ? keep.map(([, i]) => (c.widths as number[])[i]!) : undefined;
+    return { ...c, children: keep.map(([k]) => k), ...(widths ? { widths } : {}) };
+  });
+}
+
+/**
+ * An answer's page with its next step (ADR-0112): how sure it is and why,
+ * and the one thing still to settle with Ask this, right after the TL;DR
+ * card (else after the header), whoever drew the page. A page that places
+ * it itself keeps its own. Pure.
+ */
+export function withAnswerNextSlot(components: readonly ViewComponent[]): ViewComponent[] {
+  const root = components.find((c) => c.id === 'root');
+  const kids = Array.isArray(root?.children) ? (root!.children as string[]) : undefined;
+  if (!root || !kids || components.some((c) => c.component === 'AnswerNext')) return [...components];
+  const isCard = (id: string) => { const c = components.find((x) => x.id === id); if (!c) return false; if (c.id === 'tldr_card_p') return true; const child = components.find((x) => x.id === c.child); const b = child?.picture as { path?: unknown } | undefined; return child?.component === 'Picture' && b?.path === '/notebook/picture'; };
+  const header = new Set(components.filter((c) => c.component === 'NotebookHeader').map((c) => c.id));
+  const card = kids.findIndex(isCard);
+  const first = kids.findIndex((id) => !header.has(id));
+  const at = card >= 0 ? card + 1 : first < 0 ? kids.length : first;
+  return [
+    ...components.map((c) => (c === root ? { ...c, children: [...kids.slice(0, at), 'answer_next', ...kids.slice(at)] } : c)),
+    { id: 'answer_next', component: 'AnswerNext', sure: { path: '/notebook/answer/sure' }, unsure: { path: '/notebook/answer/unsure' }, todo: { path: '/notebook/answer/todo' }, ask: { path: '/notebook/answer/ask' }, when: 'answered' },
   ];
 }
 
