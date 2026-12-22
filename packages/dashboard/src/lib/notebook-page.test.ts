@@ -8,7 +8,7 @@ const BRIEFING = [
   { id: 'agenda_panel', component: 'Panel', title: 'What to talk about', child: 'agenda' },
   { id: 'agenda', component: 'Agenda', points: { path: '/notebook/talkingPoints' }, questions: { path: '/notebook/questions' } },
   { id: 'said_panel', component: 'Panel', title: 'What they care about', child: 'said' },
-  { id: 'said', component: 'QuoteList', items: { path: '/notebook/quotes' } },
+  { id: 'said', component: 'QuoteList', items: { path: '/notebook/quotes' }, maxItems: 5 },
 ];
 
 describe('a notebook deciding its page', () => {

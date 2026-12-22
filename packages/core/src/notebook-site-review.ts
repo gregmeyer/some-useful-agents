@@ -13,6 +13,7 @@
  * and the review's parts are laid out in code, in one order, from the read
  * itself (counts, dates and what it couldn't see in full). Pure.
  */
+import { firstWords, fitWords, SITE_PLACES } from './notebook-density.js';
 import type { NotebookAnswerSection, NotebookSiteChange, NotebookSiteRead, NotebookSiteReview } from './notebooks.js';
 
 /** Quotes and dashes as plain ones, spacing collapsed, capitals aside (the site reader's own rule). */
@@ -197,5 +198,39 @@ export function siteReviewSections(read: NotebookSiteRead, review: NotebookSiteR
       rows: rest.map((o) => ({ cells: [`"${o.quote}"`, whereOf(o), `${o.verdict === 'works' ? 'Works' : o.verdict === 'broken' ? 'Broken' : 'Weak'}${o.kind === 'opinion' ? ' (an opinion)' : ''}`, o.why], from: cite(o.quote) })),
     });
   }
+  // What each part is for and its point in a line, so a page shows the changes and folds the read (ADR-0110).
+  const gists = siteGists(read, review);
+  return out.map((x) => ({ ...x, place: SITE_PLACE[x.key ?? ''] ?? 'read', ...(gists[x.key ?? ''] ? { gist: gists[x.key ?? '']! } : {}) }));
+}
+
+const SITE_PLACE = SITE_PLACES;
+
+/**
+ * Each part's closed line: the worst thing in it, in a few words, never only
+ * a count ("\"who makes this?\" goes unanswered", not "3 questions"). Pure.
+ */
+export function siteGists(read: NotebookSiteRead, review?: NotebookSiteReview): Record<string, string> {
+  const q = (t: string, n = 6) => `"${firstWords(t.replace(/^"|"$/g, ''), n)}"`;
+  const out: Record<string, string> = {};
+  if (read.buyer) out['site-buyer'] = `${firstWords(read.buyer.who.replace(/^assumed\b[^:]{0,60}:\s*/i, ''), 8)}${read.buyer.given ? '' : ' (assumed)'}`;
+  const first = review?.changes[0];
+  if (first) out['site-changes'] = `say ${q(first.after, 8)}`;
+  const d = read.firstScreen.desktop ?? read.firstScreen.phone;
+  if (d) out['site-five-second'] = `a stranger says ${q(d.repeatBack, 7)}${d.matches ? '' : ', not what it means'}`;
+  if (read.works[0]) out['site-works'] = `${q(read.works[0].quote, 8)} works`;
+  // What happens after the click, said plainly: the reader's note when it says something, else that nothing says.
+  const after = read.cta?.after && !/\b(not (said|stated|shown)|unclear|doesn.t say|nothing)\b/i.test(read.cta.after) ? fitWords(read.cta.after.replace(/\.$/, ''), 7) : 'nothing says what happens next';
+  if (read.cta) out['site-cta'] = read.cta.quote ? `${q(read.cta.quote, 5)}: ${after}` : 'no main call to action';
+  const unbacked = read.proof.filter((p) => !p.proof);
+  const pricing = read.has.pricing === false && !read.has.foundOn?.pricing;
+  if (read.proof.length || read.has.pricing !== undefined) out['site-proof'] = pricing ? `no pricing${read.linked?.length ? ' on the page or a click away' : ' on the page'}${unbacked.length ? `; ${String(unbacked.length)} claims unbacked` : ''}` : unbacked[0] ? `${q(unbacked[0].claim, 6)} has no proof` : 'every claim has proof';
+  const open = read.objections.find((o) => !o.answer);
+  if (read.objections.length) out['site-objections'] = open ? `${q(open.objection, 7)} goes unanswered` : 'each question answered';
+  const unexplained = read.jargon.filter((j) => !j.explained);
+  if (read.jargon.length) out['site-jargon'] = unexplained.length ? `${unexplained.slice(0, 2).map((j) => `"${j.quote}"`).join(', ')}${unexplained.length > 2 ? ` and ${String(unexplained.length - 2)} more` : ''} unexplained` : 'every term explained';
+  out['site-unseen'] = read.couldntSee[0] ? fitWords(read.couldntSee[0].split(/(?<=[.;])\s/)[0]!.replace(/[.;]$/, ''), 12) : 'it saw the whole page';
+  const worst = read.observations.find((o) => o.verdict === 'broken') ?? read.observations.find((o) => o.verdict === 'weak');
+  if (worst) out['site-notes'] = `${q(worst.quote, 5)}: ${fitWords(worst.why.split(/(?<=[.;])\s/)[0]!.replace(/[.;]$/, ''), 6)}`;
   return out;
 }
+

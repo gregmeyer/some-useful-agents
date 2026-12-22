@@ -342,7 +342,8 @@ export function withSiteReview(answer: NotebookAnswer, raw: unknown, nb: Noteboo
 
 /** A review with research: the writer's sections (the case, by part), then the changes, then who it's for, then the rest of the read. Pure. */
 export function argumentFirst(writers: NonNullable<NotebookAnswer['sections']>, review: NonNullable<NotebookAnswer['sections']>): NonNullable<NotebookAnswer['sections']> {
-  const own = writers.filter((x) => !x.key?.startsWith('site-'));
+  // The writer's first part is the case for the line: it starts open; the rest fold past the page's budget (ADR-0110).
+  const own = writers.filter((x) => !x.key?.startsWith('site-')).map((x, i) => (i === 0 && !x.place ? { ...x, place: 'case' as const } : x));
   const pick = (key: string) => review.filter((x) => x.key === key);
   return [...own, ...pick('site-changes'), ...pick('site-buyer'), ...review.filter((x) => x.key !== 'site-changes' && x.key !== 'site-buyer')];
 }

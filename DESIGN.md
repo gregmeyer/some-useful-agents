@@ -91,6 +91,15 @@ A notebook's page is drawn for its job (a briefing, a shortlist, a report), so i
 - **Page shapes:** from the top, "hero + rail" (the hero full width, then a 2:1 row), "story + rail" (a feature column with asides), or a "band" opener (a Lead or StatStrip row, then the story).
 - **Row shapes:** full width, 2:1, 1:2, 3:2, 1:1:1. Two rows in a row never have the same shape.
 - **Rhythm:** one lede, at most 3 framed (`plain`) parts on a drawn page, long lists (quotes, tables, timelines) in a feature or a fold, never an aside.
+- **Density (ADR-0110):** a page shows about 500 words open, whoever lays it out. Most of the rules are set in code on the data:
+  - **What starts open:** at most two written parts, those that lead first (the changes, the case for the answer). A read's details and appendices are folds.
+  - **A folded part** is one row: a ▸ and its title in mono caps, then its point in muted small text (its `gist`, 12 words, the worst or most important thing in it, never just a count).
+  - **Tables:** 5 rows, then "Show N more".
+  - **Cells:** past about 14 words, clipped with "… more" in teal.
+  - **Prose:** past 80 words, "Read all".
+  - **Findings and sources:** 3, then "Show N more".
+  - **Print:** opens every fold.
+  - **A drawn page that would open a wall** (two heroes; all the parts open high up; an uncapped Table or QuoteList; a typed note over 40 words; two open Disclosures; a part placed twice) is sent back when it's drawn.
 - **Type:** the 2xl (28px) display size is for a cover's name, pull quotes, a hero's title and a Lead's value on notebook pages; everything else keeps the scale above. No new colours: teal for ledes and numerals, rules in the border tokens.
 
 ## Notebook briefs on paper

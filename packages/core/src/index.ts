@@ -35,6 +35,7 @@ export * from './notebook-trace.js';
 export * from './notebook-confidence.js';
 export * from './notebook-site-review.js';
 export * from './site-links.js';
+export * from './notebook-density.js';
 export { resolveLayout, checkLayout, whenHolds, type ResolveLayoutOptions, type ListCap } from './layout-resolve.js';
 export * from './board-layout.js';
 export * from './notebook-changes.js';

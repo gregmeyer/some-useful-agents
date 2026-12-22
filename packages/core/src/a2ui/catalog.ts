@@ -332,15 +332,17 @@ const SUA_COMPONENTS = [
   },
   {
     name: 'AnswerSections',
-    summary: 'The parts an answer was asked for, in order: `sections` [{key, title, kind: steps|table|text|diagram, items: [{text, detail?, refs?}] | columns + rows: [{cells, refs?}] + note? | body | diagram (laid out by sua: ladder, split or flow) + caption?}]; steps numbered, tables as a table, **bold** in text, diagrams drawn as bars; refs [{label, href}] link what each rests on. `only: ["key"]` draws just those parts, in that order (one key: without its own title, the Panel\'s says it); `rest: true` draws the parts no other part of the page places. A runbook\'s parts can be placed by what each is for: `roles: ["ready"]` (what to have ready), `["method"]` (the steps and what to copy), `["trouble"]` (what goes wrong), `["background"]` (the guides, the why); `style: "runbook"` draws steps as cards (a big number, how, a ✓ what you\'ll see, an if-not aside, a box to tick, and the part to copy inside the step that uses it) and a what-goes-wrong table as symptom → fix rows.',
+    summary: 'The parts an answer was asked for, in order: `sections` [{key, title, kind: steps|table|text|diagram, items: [{text, detail?, refs?}] | columns + rows: [{cells, refs?}] + note? | body | diagram (laid out by sua: ladder, split or flow) + caption?}]; steps numbered, tables as a table, **bold** in text, diagrams drawn as bars; refs [{label, href}] link what each rests on. Each part comes with a fold and a closed line (`gist`) sua set (ADR-0110): the answer\'s lead parts open, a read\'s details and anything past ~500 words folded, each folded part still saying its point in a line; tables show 5 rows, then "Show N more"; long cells and prose are clipped, the rest one press away; printing opens everything. `open: ["key"]` (two at most) opens a folded part this page leads with. `only: ["key"]` draws just those parts, in that order (one key: without its own title, the Panel\'s says it); `rest: true` draws the parts no other part of the page places. A runbook\'s parts can be placed by what each is for: `roles: ["ready"]` (what to have ready), `["method"]` (the steps and what to copy), `["trouble"]` (what goes wrong), `["background"]` (the guides, the why); `style: "runbook"` draws steps as cards (a big number, how, a ✓ what you\'ll see, an if-not aside, a box to tick, and the part to copy inside the step that uses it) and a what-goes-wrong table as symptom → fix rows.',
     example: { id: 'details', component: 'AnswerSections', sections: { path: '/notebook/answerSections' } },
     schema: Common.extend({
       sections: CS.DynamicValue,
       title: Str.optional(),
       /** What it says with nothing yet. */
       empty: Str.optional(),
-      /** Only these parts, by key, in this order. */
+      /** Only these parts, by key, in this order. A part placed by key shows open. */
       only: z.array(Str).optional(),
+      /** At most two parts, by key, to show open though sua folded them (ADR-0110): the part this page leads with. */
+      open: z.array(Str).max(2).optional(),
       /** The parts no other part of the page places (a notebook page resolves it to `skip`). */
       rest: z.boolean().optional(),
       /** Every part but these, by key. */
@@ -412,6 +414,8 @@ const SUA_COMPONENTS = [
       questions: CS.DynamicValue.optional(),
       /** Questions shown before "Show N more" (default 3). */
       maxQuestions: z.number().int().min(1).max(20).optional(),
+      /** Points shown before "Show N more" (default: all). Printed whole. */
+      maxPoints: z.number().int().min(1).max(50).optional(),
       watch: CS.DynamicValue.optional(),
       title: Str.optional(),
       check: z.boolean().optional(),

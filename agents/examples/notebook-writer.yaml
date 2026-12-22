@@ -65,8 +65,9 @@ nodes:
       knows about the company or person (its facts, its competitors) is
       above too: use it. A briefing on a company says what it does, who for,
       and who it competes with (name its competitors when there are some).
-        - "answer": the answer itself, 1 to 4 sentences in plain words,
-          leading with the direct answer; **bold** the key part. If what's
+        - "answer": the answer itself, 1 to 4 sentences in plain words
+          and 60 words at most, leading with the direct answer; **bold**
+          the key part. If what's
           above can't settle it, say what it does show and what's missing.
         - "confidence": "high" (good sources from different publishers
           agree, at least one of them from outside the things it's about),
@@ -135,7 +136,14 @@ nodes:
         unless the lead says so.
         - "sections": the parts the ask and its done-whens ask for, beyond
           the short answer (none when it only asks a question). Up to 5,
-          each with a "title" and one "kind":
+          each with a "title", a "gist" (its point in 12 words at most, the
+          worst or most important thing in it: what a reader sees when the
+          part is folded, never only a count) and one "kind". Say each
+          thing once: a part never repeats the answer, another part, or
+          (for a site review) a part of the read; it points to it ("the
+          line above"). A table cell is 14 words at most: a label or a
+          short phrase, the detail in a "note". sua shows a page's lead
+          parts open and folds the rest:
             - "table" for a rubric, a framework, a scorecard, "how to think
               about…" or a comparison: {"kind": "table", "title": "…",
               "columns": 2 to 5 short headers (for a rubric, e.g. "If…",

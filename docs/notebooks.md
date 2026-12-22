@@ -625,6 +625,16 @@ A notebook with no layout of its own uses the Shortlist, drawn exactly as before
 
 **Deciding** (**Decide…** in the header) lists every option still in the running to pick from: with steps, the ones that got through the most steps first, then the best fit (or price); without, the furthest stage first. Each row opens its option's page (↗). The count ("3 of 10 picked") follows the decide step's target. Recording the decision closes the notebook.
 
+**How much a page shows open.** An answer's page shows a few parts open and folds the rest, whoever lays it out: the ready-made page, the page sua draws, or a template ([ADR-0110](adr/0110-answer-page-density.md)).
+
+- **What starts open:**
+  - the parts that lead (a site review's changes, the case for the answer) first;
+  - then others in order, at most two parts and about 500 words;
+  - a site read's details fold.
+- **A folded part** is one line: its title and its point ("'Who makes this?' goes unanswered", "no pricing on the page; 3 claims unbacked").
+- **Long parts:** tables show 5 rows, then **Show N more**; long cells and prose are clipped, the rest one press away. Findings and sources show 3 each.
+- **Print and the brief** show everything.
+
 ## An option's page
 
 Each option has its own page at `/notebooks/<notebook>/entries/<option>`, with everything the notebook keeps about it. Open it from a dot on **Where they sit** or an option's name on the **Shortlist**.

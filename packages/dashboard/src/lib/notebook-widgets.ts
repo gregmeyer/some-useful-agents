@@ -13,7 +13,7 @@
  *   Search log (coverage)          | Limits (disagreements flagged)
  */
 import { answerCover, answerDiagramView, type AnswerDiagramView } from './answer-art.js';
-import { kindLine, readerPage, answerConfidence, findingStatus, type FindingTrace, answerSubjects, evidenceOrigin, evidenceQuote, sourceSpread, sourceSpreadCaution, SOURCE_KINDS, type SourceKind } from '@some-useful-agents/core';
+import { kindLine, readerPage, answerConfidence, findingStatus, type FindingTrace, answerSubjects, evidenceOrigin, evidenceQuote, sourceSpread, sourceSpreadCaution, SOURCE_KINDS, type SourceKind, settleFolds, siteGists } from '@some-useful-agents/core';
 import { missingExperimentData, rankBy, rankOptions, isRange,
   notebookViewData, notebookLayoutOf, withTldrCardSlot, resolveNotebookLayout, splitNotebookHeader, resolvePointer, type NotebookLayout, type NotebookLayoutFlag, type NotebookLayoutValueKey, cleanData, fieldNumber, validateViewComponents, viewToMessages,
   type Notebook, type NotebookAffiliation, type NotebookEntry, type NotebookField, type NotebookViewHistory, type NotebookViewData,
@@ -220,7 +220,7 @@ export interface NotebookWidgetData extends NotebookViewData {
     /** What to weigh about where its sources come from (Agenda questions). */
     sourceCautions: Array<{ text: string }>;
     /** The parts the answer was asked for (AnswerSections), each step and row with links to what it rests on. */
-    answerSections: Array<{ key: string; title: string; kind: 'steps' | 'table' | 'text' | 'diagram' | 'copy'; /** What it is for in a runbook (core runbookRole). */ role?: NotebookRunbookRole; /** A part to copy drawn inside a step of the method: AnswerSections leaves it out on its own. */ inStep?: boolean; label?: string; lang?: string; items?: Array<{ text: string; detail?: string; how?: string; see?: string; ifNot?: string; time?: string; advice?: boolean; /** Its phase ("Prep"): consecutive steps with one are grouped under it. */ phase?: string; /** The part to copy this step uses, drawn inside it. */ copyPart?: { key: string; title: string; kind: 'copy'; body?: string; label?: string; lang?: string }; refs: Array<{ label: string; href: string }> }>; columns?: string[]; rows?: Array<{ cells: string[]; refs: Array<{ label: string; href: string }> }>; note?: string; body?: string; diagram?: AnswerDiagramView; caption?: string; refs?: Array<{ label: string; href: string }> }>;
+    answerSections: Array<{ key: string; title: string; kind: 'steps' | 'table' | 'text' | 'diagram' | 'copy'; /** Folded, with its point in a line (ADR-0110: settled by code, whatever lays the page out). */ fold?: boolean; gist?: string; place?: string; /** What it is for in a runbook (core runbookRole). */ role?: NotebookRunbookRole; /** A part to copy drawn inside a step of the method: AnswerSections leaves it out on its own. */ inStep?: boolean; label?: string; lang?: string; items?: Array<{ text: string; detail?: string; how?: string; see?: string; ifNot?: string; time?: string; advice?: boolean; /** Its phase ("Prep"): consecutive steps with one are grouped under it. */ phase?: string; /** The part to copy this step uses, drawn inside it. */ copyPart?: { key: string; title: string; kind: 'copy'; body?: string; label?: string; lang?: string }; refs: Array<{ label: string; href: string }> }>; columns?: string[]; rows?: Array<{ cells: string[]; refs: Array<{ label: string; href: string }> }>; note?: string; body?: string; diagram?: AnswerDiagramView; caption?: string; refs?: Array<{ label: string; href: string }> }>;
     /** A plan's parts besides its days (AnswerSections), the same shapes as an answer's. */
     planSections: NotebookWidgetData['notebook']['answerSections'];
     /** Each written part by its key (`/notebook/section/<key>`), an answer's and a plan's, for a page composed around them. */
@@ -732,7 +732,7 @@ type Ref = { label: string; href: string };
  */
 function sectionViews(sections: NonNullable<NonNullable<Notebook['answer']>['sections']> | undefined, struckList: readonly string[] | undefined, refs: (from: readonly string[], text?: string) => Ref[]): SectionView[] {
   const struck = new Set(struckList ?? []);
-  return (sections ?? []).map((x): SectionView => {
+  return (sections ?? []).map((x): SectionView => withFold(x, ((): SectionView => {
     const key = sectionKey(x);
     if (x.kind === 'steps') return { key, title: x.title, kind: x.kind, items: x.items.filter((i) => !struck.has(i.text)).map((i) => ({ text: i.text, ...(i.detail ? { detail: i.detail } : {}), ...(i.how ? { how: i.how } : {}), ...(i.see ? { see: i.see } : {}), ...(i.ifNot ? { ifNot: i.ifNot } : {}), ...(i.time ? { time: i.time } : {}), ...(i.advice ? { advice: true } : {}), ...(i.phase ? { phase: i.phase } : {}), refs: refs(i.from, `${i.text} ${i.detail ?? ''}`) })) };
     // Something to copy, as written; struck, it's gone.
@@ -749,8 +749,11 @@ function sectionViews(sections: NonNullable<NonNullable<Notebook['answer']>['sec
     // Struck, a diagram is gone whole.
     if (x.kind === 'diagram') return { key, title: x.title, kind: x.kind, ...(answerSectionLines(x).some((t) => struck.has(t)) ? { items: [] } : { diagram: answerDiagramView(x.diagram) }), ...(x.caption ? { caption: x.caption } : {}) };
     return { key, title: x.title, kind: x.kind, body: x.body, ...(x.from?.length ? { refs: refs(x.from) } : {}) };
-  }).filter((x) => (x.items ?? x.rows ?? [x.body ?? x.diagram]).length);
+  })())).filter((x) => (x.items ?? x.rows ?? [x.body ?? x.diagram]).length);
 }
+
+/** A part's view with the fold and closed line code settled for it (ADR-0110). */
+const withFold = (x: { fold?: boolean; gist?: string; place?: string }, v: SectionView): SectionView => ({ ...v, ...(x.fold !== undefined ? { fold: x.fold } : {}), ...(x.gist ? { gist: x.gist } : {}), ...(x.place ? { place: x.place } : {}) });
 
 /**
  * The options in the running a line names by their company ("Hims & Hers,
@@ -956,7 +959,8 @@ function answerViews(nb: Notebook, active: readonly NotebookViewOption[], summar
   const caution = answerSourceCaution(nb, entries);
   const refs = answerRefs(nb, active, entries, all);
   const byId = new Map(entries.map((e) => [e.id, e]));
-  const answerSections = runbookPlaced(a.sections ?? [], sectionViews(a.sections, a.struck, refs));
+  // Folds settled across the answer's parts (ADR-0110): whatever lays the page out shows at most PAGE_OPEN_WORDS open.
+  const answerSections = runbookPlaced(a.sections ?? [], sectionViews(settleFolds(a.sections ?? [], nb.siteRead ? { gists: siteGists(nb.siteRead, a.siteReview) } : {}), a.struck, refs));
   const writeup = writesUp(nb);
   // How sure, capped by its evidence (ADR-0083), and why it isn't higher than the writer said.
   const sure = answerConfidence(nb, entries) ?? { said: a.confidence, shown: a.confidence, why: [] };
@@ -1101,7 +1105,17 @@ export function notebookLayoutValues(nb: LayoutNotebook, data?: unknown): Partia
  * settings worked out for this notebook (core resolveNotebookLayout).
  */
 export function notebookWidgetComponents(nb: LayoutNotebook, layout: NotebookLayout = notebookLayoutOf(nb), data?: NotebookWidgetData): ViewComponent[] {
-  return resolveNotebookLayout(layout.components, notebookLayoutFlags(nb), notebookLayoutValues(nb, data), emptyPartsGo(layout, data));
+  return withListCaps(resolveNotebookLayout(layout.components, notebookLayoutFlags(nb), notebookLayoutValues(nb, data), emptyPartsGo(layout, data)));
+}
+
+/**
+ * An answer's findings and sources show three before "Show N more"
+ * (ADR-0110), on any page: a saved or drawn layout that didn't say how many
+ * gets three. Pure.
+ */
+export function withListCaps(components: ViewComponent[]): ViewComponent[] {
+  const capped = /^\/notebook\/(findings|sources)$/;
+  return components.map((c) => (c.component === 'Agenda' && c.maxPoints === undefined && typeof (c.points as { path?: unknown } | undefined)?.path === 'string' && capped.test((c.points as { path: string }).path) ? { ...c, maxPoints: 3 } : c));
 }
 
 /**
@@ -1130,7 +1144,7 @@ function resolvedPage(nb: Notebook, entries: readonly NotebookEntry[], data?: un
   const layout = drawnNotebookLayout(nb);
   // Nothing to quote ever (no quote field, and not about a person): its quotes panel isn't held open while a step runs.
   const cantFill = canQuote(nb) ? undefined : new Set(['QuoteList']);
-  return splitNotebookHeader(resolveNotebookLayout(layout.components, notebookLayoutFlags(nb, entries.some((e) => e.kind === 'option')), notebookLayoutValues(nb, data), { ...emptyPartsGo(layout, data), ...(pending ? { pending } : {}), ...(cantFill ? { cantFill } : {}) }));
+  return splitNotebookHeader(withListCaps(resolveNotebookLayout(layout.components, notebookLayoutFlags(nb, entries.some((e) => e.kind === 'option')), notebookLayoutValues(nb, data), { ...emptyPartsGo(layout, data), ...(pending ? { pending } : {}), ...(cantFill ? { cantFill } : {}) })));
 }
 
 /** The page's data without its TL;DR card (`drop`): a Picture part with nothing to show goes. */
