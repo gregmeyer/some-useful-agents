@@ -189,7 +189,7 @@ const IMAGE_TYPES: Record<string, (b: Uint8Array) => boolean> = {
 export interface FetchedImage { bytes: Uint8Array; contentType: string; finalUrl: string }
 
 /** Wikimedia asks automated clients to say who they are; a browser's name gets throttled harder. */
-const WIKIMEDIA_UA = 'some-useful-agents/1.0 (+https://github.com/gregmeyer/some-useful-agents) image-fetch';
+export const WIKIMEDIA_UA = 'some-useful-agents/1.0 (+https://github.com/gregmeyer/some-useful-agents) image-fetch';
 const isWikimedia = (host: string) => /(^|\.)(wikimedia|wikipedia|wikimediacommons)\.org$/i.test(host);
 
 function imageUserAgent(url: string): string {

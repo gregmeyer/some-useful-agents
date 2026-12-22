@@ -344,7 +344,12 @@ To have one **drawn** (pictures, not text in boxes), ask for an illustration, il
 
 It takes about the time and cost of an artboard: on the AgentVision answer, about four minutes and $1.64. You start it from an answer's TL;DR page, with **Make a poster** (see [The TL;DR picture](#the-tldr-picture)).
 
-**Which page it marks up.** It uses the page the question named. When the question named none, it uses the web page the answer cites most (the first one cited wins a tie). The TL;DR page says which page it will use. When there's no page at all, it says why instead of hiding **Make a poster**.
+**What it shows when no page was named.** A screenshot only when the question named a page. With none, it shows what the answer is about, with its parts ringed (for "is a hot dog a sandwich?", the split roll and the filling):
+
+- **A free photo of it,** from [free-photo](tools/free-photo.md), with the photographer's credit under it. The check makes sure the credit is on the poster word for word.
+- **A drawing of it,** by Fable, when no free photo fits, or when the answer isn't about a thing a photo can show.
+
+The TL;DR page says which of these the poster will use.
 
 **Answers without numbers.** An answer that rests on what sources say, like a definition or a ruling, can show two or three of the lines it quotes instead of numbers. Code checks that each line is the answer's own words.
 

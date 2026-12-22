@@ -43,12 +43,14 @@ const env = (extra: Record<string, string>) => ({ ANSWER, PAGE_TEXT: `${PAGE} Ag
 describe('answer-poster wiring', () => {
   it('picks, checks in code, screenshots with the phrases, draws on Fable with one look, verifies, fixes only when needed, renders', () => {
     const agent = parseAgent(yaml);
-    expect(agent.nodes.map((n) => n.id)).toEqual(['look', 'pick', 'check', 'shot', 'draw', 'verify', 'fix', 'final', 'render']);
+    expect(agent.nodes.map((n) => n.id)).toEqual(['look', 'pick', 'check', 'shot', 'photo', 'draw', 'verify', 'fix', 'final', 'render']);
+    // A named page is screenshotted; with none, a free photo of the thing (else Fable draws it).
+    expect(agent.nodes.find((n) => n.id === 'photo')).toMatchObject({ tool: 'free-photo', onlyIf: { upstream: 'check', field: 'photo', equals: true }, toolInputs: { query: '{{upstream.check.search}}' } });
     // It looks at the page first, so a mark is chosen from what shows.
     expect(agent.nodes.find((n) => n.id === 'look')).toMatchObject({ tool: 'web-screenshot', optional: true });
     expect(agent.nodes.find((n) => n.id === 'pick')!.prompt).toContain('{{upstream.look.visible}}');
     expect(agent.skills).toEqual(['drawing-artboards', 'drawing-scenes']);
-    expect(agent.nodes.find((n) => n.id === 'shot')).toMatchObject({ tool: 'web-screenshot', onlyIf: { upstream: 'check', field: 'ok', equals: true }, toolInputs: { find: '{{upstream.check.phrases}}' } });
+    expect(agent.nodes.find((n) => n.id === 'shot')).toMatchObject({ tool: 'web-screenshot', onlyIf: { upstream: 'check', field: 'page', equals: true }, toolInputs: { find: '{{upstream.check.phrases}}' } });
     expect(agent.nodes.find((n) => n.id === 'draw')).toMatchObject({ provider: 'claude', model: 'fable', tools: ['picture-from-svg'], maxTurns: 4 });
     expect(agent.nodes.find((n) => n.id === 'fix')).toMatchObject({ onlyIf: { upstream: 'verify', field: 'ok', equals: false }, maxTurns: 1 });
     expect(agent.nodes.find((n) => n.id === 'render')).toMatchObject({ tool: 'picture-from-svg', onlyIf: { upstream: 'final', field: 'ok', equals: true }, toolInputs: { svg: '{{upstream.final.svg}}', form: 'annotated-page' } });
@@ -75,6 +77,18 @@ describe.skipIf(!hasPython)('answer-poster check', () => {
     expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({}), UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ visible: '' }) }))).toMatchObject({ ok: false, reason: "Couldn't take a picture of the page." });
   });
 
+  it('no page named: a photo of the thing, its parts marked (no phrases to find on a page)', async () => {
+    const out = await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: pick({ subject: { search: 'hot dog', what: 'a hot dog in its bun' }, marks: [
+      { part: 'the split roll', note: 'Sonar: 65% of committed code', source: 'Sonar' },
+      { part: '', note: 'no part named' },
+      { phrase: 'Manage multiple agents working in parallel', note: 'a page mark, not a part' },
+    ] }) }), PAGE_URL: '' });
+    expect(out).toMatchObject({ ok: true, picture: 'photo', page: false, photo: true, search: 'hot dog', what: 'a hot dog in its bun', phrases: '' });
+    expect((JSON.parse(String(out.poster)) as { marks: unknown[] }).marks).toEqual([{ part: 'the split roll', note: 'Sonar: 65% of committed code', source: 'Sonar' }]);
+    // A named page is screenshotted, never photographed.
+    expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ subject: { search: 'hot dog' } }) }))).toMatchObject({ ok: true, picture: 'page', page: true, photo: false });
+  });
+
   it('an answer without numbers: two lines it quotes are enough; a quote that is not the answer\'s words is not', async () => {
     const said = JSON.stringify({ text: 'Your coding agents are working. See which one needs you.', findings: [{ text: 'Dictionary.com calls a hot dog "a sandwich consisting of a frankfurter in a split roll".' }, { text: 'Hodgman says sandwiches are "meant to be cut in half".' }] });
     const quotes = (lines: string[]) => pick({ blocks: [{ title: 'Who says', kind: 'quotes', items: lines.map((value, i) => ({ label: `Source ${String(i + 1)}`, value })), caption: 'The split', source: 'Dictionary.com' }], marks: [] });
@@ -89,7 +103,8 @@ describe.skipIf(!hasPython)('answer-poster check', () => {
     expect(stray).toMatchObject({ ok: false, reason: expect.stringContaining("Numbers that aren't in the answer: 71.") });
     const few = await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ blocks: [{ title: 'Why now', kind: 'number', items: [{ label: 'now', value: '65%' }], caption: '', source: 'Sonar' }] }) }));
     expect(few).toMatchObject({ ok: false, reason: expect.stringContaining('Fewer than two') });
-    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: pick({}) }), PAGE_URL: '' })).toMatchObject({ ok: false, reason: expect.stringContaining('no page to show') });
+    // No page named and nothing to photograph: a drawing of it.
+    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: pick({ marks: [] }) }), PAGE_URL: '' })).toMatchObject({ ok: true, picture: 'drawing', page: false, photo: false });
     // A lead in other words than the answer's misleads: no poster.
     expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ lead: 'Agents everywhere, all the time.' }) }))).toMatchObject({ ok: false, reason: expect.stringContaining("Its lead isn't the answer's own words") });
   });
@@ -112,6 +127,18 @@ describe.skipIf(!hasPython)('answer-poster verify and final', () => {
     expect(String(out.problems)).toContain("The page's screenshot isn't in it");
     // A quote that is the page's own words is fine.
     expect(await shellNode('verify', env({ UPSTREAM_DRAW_RESULT: good.replace('Your coding agents are working.', '“Manage multiple agents working in parallel.”') }))).toMatchObject({ ok: true });
+  });
+
+  it('a photo: it must be in the drawing with its credit word for word (the licence version is no stray number); a drawing needs neither', async () => {
+    const photo = { UPSTREAM_CHECK_OUTPUTS: JSON.stringify({ picture: 'photo' }), UPSTREAM_PHOTO_OUTPUTS: JSON.stringify({ file: 'photo-1.png', credit: 'Photo: Benimoto, CC BY 2.0, via Wikimedia Commons' }) };
+    const withPhoto = good.replace('run:shot-1.png', 'run:photo-1.png').replace('</svg>', '<text x="950" y="420">Photo: Benimoto, CC BY 2.0, via Wikimedia Commons</text></svg>');
+    expect(await shellNode('verify', { ...env({ UPSTREAM_DRAW_RESULT: withPhoto }), ...photo })).toMatchObject({ ok: true });
+    const noCredit = await shellNode('verify', { ...env({ UPSTREAM_DRAW_RESULT: good.replace('run:shot-1.png', 'run:photo-1.png') }), ...photo });
+    expect(String(noCredit.problems)).toContain("The photo's credit isn't on it word for word");
+    const noPhoto = await shellNode('verify', { ...env({ UPSTREAM_DRAW_RESULT: withPhoto.replace('href="run:photo-1.png"', 'href="#x"') }), ...photo });
+    expect(String(noPhoto.problems)).toContain("The photo isn't in it");
+    // A drawing of the thing (no page, no photo): nothing to embed, no credit.
+    expect(await shellNode('verify', { ...env({ UPSTREAM_DRAW_RESULT: good.replace('href="run:shot-1.png"', 'href="#x"') }), UPSTREAM_CHECK_OUTPUTS: JSON.stringify({ picture: 'drawing' }) })).toMatchObject({ ok: true });
   });
 
   it('final takes the fixed drawing when a fix ran, else the first', async () => {

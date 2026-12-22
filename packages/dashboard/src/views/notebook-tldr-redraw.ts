@@ -39,7 +39,7 @@ function hostOf(url: string): string {
   try { const u = new URL(url); return (u.hostname.replace(/^www\./, '') + (u.pathname.length > 1 ? u.pathname : '')).slice(0, 80); } catch { return url.slice(0, 80); }
 }
 
-export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; /** The answer poster: why there can't be one (`cant`), and the one being drawn or how the last ended. */ poster?: { cant?: string; /** The page it would mark up, and whether the question named it (else it's the source the answer cites most). */ page?: { url: string; named: boolean }; state?: PosterState; /** When the poster that's the picture now was drawn (it leads the card). */ leads?: string; /** The answer was rewritten after its poster: the poster no longer leads. */ stale?: boolean }; undos: number; /** What the notebook's page prefers, in words (tldrPreferenceWords). */ prefer?: string; flash?: { kind: 'error' | 'info' | 'ok'; message: string } }): string {
+export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; /** The answer poster: why there can't be one (`cant`), and the one being drawn or how the last ended. */ poster?: { cant?: string; /** The page the question named, which it screenshots and marks (none: a photo or a drawing of what the answer is about). */ page?: string; state?: PosterState; /** When the poster that's the picture now was drawn (it leads the card). */ leads?: string; /** The answer was rewritten after its poster: the poster no longer leads. */ stale?: boolean }; undos: number; /** What the notebook's page prefers, in words (tldrPreferenceWords). */ prefer?: string; flash?: { kind: 'error' | 'info' | 'ok'; message: string } }): string {
   const { nb, state } = args;
   const id = encodeURIComponent(nb.id);
   const spec = nb.tldr;
@@ -71,10 +71,10 @@ export function renderTldrRedraw(args: { nb: Notebook; state?: TldrRedrawState; 
         ${args.poster ? html`<section class="nbt__poster" aria-labelledby="nbt-poster-h">
           <h2 class="nbt__h" id="nbt-poster-h">Make a poster</h2>
           ${args.poster.stale ? html`<p class="nbt__about"><strong>The poster is out of date:</strong> the answer was rewritten after it was drawn, so it no longer leads the picture. Make a new one.</p>` : html``}
-          <p class="nbt__about">One picture of the answer: its point first, the numbers or quoted lines behind it, and a web page marked where the answer speaks to it. Every number and quote is checked against the answer and the page. About five minutes and a dollar or two, within this question's budget.</p>
+          <p class="nbt__about">One picture of the answer: its point first, the numbers or quoted lines behind it, and a picture marked where the answer speaks to it. Every number and quote is checked against the answer and the page. About five minutes and a dollar or two, within this question's budget.</p>
           ${args.poster.cant
             ? html`<p class="nbt__about nbt__cant">${args.poster.cant}</p>`
-            : html`<p class="nbt__about">It marks up ${args.poster.page ? html`<strong>${hostOf(args.poster.page.url)}</strong>, ${args.poster.page.named ? 'the page the question named' : 'the source the answer cites most'}` : 'the page'}. You can also type “make it a poster” below.</p>
+            : html`<p class="nbt__about">${args.poster.page ? html`It marks up <strong>${hostOf(args.poster.page)}</strong>, the page the question named.` : 'No page was named, so it shows what the answer is about: a free photo with its credit, or a drawing when no photo fits.'} You can also type “make it a poster” below.</p>
           ${form('poster', 'Make a poster', 'btn btn--primary btn--sm')}`}
         </section>` : html``}
         ${state?.status === 'working' ? working({ size: 'panel', title: 'sua is redrawing the picture', said: state.ask, text: 'Composing the card: its size, tone and what leads. Usually under a minute. You can leave this page: the picture changes when it\'s done.', since: state.since }) : html``}

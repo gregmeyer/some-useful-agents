@@ -1622,14 +1622,14 @@ notebooksRouter.get('/notebooks/:id/tldr', (req: Request, res: Response) => {
   clearTldrRedraw(ctx, nb.id);
   clearPosterState(ctx, nb.id);
   const prefer = tldrPreferenceWords(tldrPreferenceFor(nb, redrawCard(ctx, s, nb)));
-  const can = posterInputs(nb, s.entries(nb.id, 1000));
+  const can = posterInputs(nb);
   // The poster that's the picture now (the newest picture, leading the card), and when it was drawn.
   const lead = redrawCard(ctx, s, nb).photos?.[0];
   const leads = lead?.poster && lead.at ? new Date(lead.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : undefined;
   // A poster drawn before the answer was rewritten: it's kept under Pictures, but no longer leads.
   const all = answerPictures(ctx, s, nb, s.entries(nb.id, 1000), false);
   const stale = !leads && all.some((p) => p.agentId === ANSWER_POSTER_ID) && freshPictures(nb, all).every((p) => p.agentId !== ANSWER_POSTER_ID);
-  res.type('html').send(renderTldrRedraw({ nb, prefer, ...(state && state.status !== 'done' ? { state } : {}), poster: { ...('reason' in can ? { cant: can.reason } : { page: can.page }), ...(poster && poster.status !== 'done' ? { state: poster } : {}), ...(leads ? { leads: `on ${leads}` } : {}), ...(stale ? { stale: true } : {}) }, undos: s.tldrUndos(nb.id), flash: parseFlash(req) }));
+  res.type('html').send(renderTldrRedraw({ nb, prefer, ...(state && state.status !== 'done' ? { state } : {}), poster: { ...('reason' in can ? { cant: can.reason } : can.page ? { page: can.page } : {}), ...(poster && poster.status !== 'done' ? { state: poster } : {}), ...(leads ? { leads: `on ${leads}` } : {}), ...(stale ? { stale: true } : {}) }, undos: s.tldrUndos(nb.id), flash: parseFlash(req) }));
 });
 
 /** Whether a redraw is under way (the Redraw page polls this, and reloads when it's over). */

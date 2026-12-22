@@ -11,7 +11,8 @@ import type {
   BuiltinToolEntry,
   BuiltinToolContext,
 } from './tool-types.js';
-import { webFetch } from './web-fetch/index.js';
+import { webFetch, fetchImage } from './web-fetch/index.js';
+import { searchFreePhotos } from './free-photo.js';
 import { BoardConflictError, boardDocAgentIds, boardDocSystemTileIds, type BoardDoc } from './boards.js';
 import { applyBoardOps, describeBoardDoc } from './board-tree.js';
 import { brandGuideText } from './brand-theme.js';
@@ -553,6 +554,47 @@ const BUILTINS: BuiltinToolEntry[] = [
       // `result` is the node's stdout: the clean content, or the error so a
       // downstream text consumer (or small model) sees why it failed.
       return { ...r, result: r.content ?? (r.error ?? '') };
+    },
+  ),
+
+  def(
+    'free-photo',
+    'Free photo',
+    "Find a photo of a thing that anyone may share with a credit, and keep it with the run: searches Wikimedia Commons and keeps only CC0, public-domain, CC BY and CC BY-SA photos (never non-commercial or no-derivatives; no logos, maps, diagrams or drawings), big enough for a poster. Returns the picture, its credit line (which must be shown with it) and its Commons page. When none fits, file is empty and it says so: draw the thing instead.",
+    {
+      query: { type: 'string', description: 'What to find a photo of, in a few plain words ("hot dog", "espresso machine").', required: true },
+    },
+    {
+      file: { type: 'string', description: "The photo's name with the run (e.g. photo-1.png), or empty when none fits." },
+      path: { type: 'string', description: 'Where the photo is on disk.' },
+      width: { type: 'number', description: 'Photo width, px.' },
+      height: { type: 'number', description: 'Photo height, px.' },
+      credit: { type: 'string', description: 'The credit line to show with it ("Photo: <author>, CC BY-SA 4.0, via Wikimedia Commons").' },
+      licence: { type: 'string', description: "The photo's licence." },
+      page: { type: 'string', description: "The photo's page on Wikimedia Commons." },
+      title: { type: 'string', description: "The photo's title on Commons." },
+      error: { type: 'string', description: 'Plain-English failure reason, or null on success.' },
+    },
+    async (inputs, ctx) => {
+      const query = String(inputs.query ?? '').trim();
+      const none = (why: string) => ({ file: '', credit: '', licence: '', page: '', title: '', width: 0, height: 0, result: why });
+      if (!query) return none('No free photo: nothing to search for.');
+      if (!ctx.runFiles) return { error: 'No place to keep a photo here (it is kept with a run).', result: 'No place to keep a photo here (it is kept with a run).', isError: true };
+      let photos;
+      try { photos = await searchFreePhotos(query); } catch (e) { return none(`No free photo: ${(e as Error).message}`); }
+      // The first that fetches and turns into a picture (a run keeps PNGs).
+      for (const p of photos.slice(0, 4)) {
+        try {
+          const img = await fetchImage(p.url, { timeoutSec: 20, maxBytes: 8_000_000 });
+          const src = `data:${img.contentType};base64,${Buffer.from(img.bytes).toString('base64')}`;
+          const png = await htmlToPng(`<style>html,body{margin:0;padding:0}img{display:block;width:${String(p.width)}px;height:${String(p.height)}px}</style><img src="${src}" alt="">`, { width: p.width, scale: 1, selector: 'img' });
+          if (!png.available || !png.data.length) continue;
+          const file = saveRunFile(ctx.runFiles, png.data);
+          return { file, path: join(ctx.runFiles.dir, file), width: p.width, height: p.height, credit: p.credit, licence: p.licence, page: p.page, title: p.title,
+            result: `Found a free photo of ${query}: "${p.title}", ${String(p.width)}×${String(p.height)}px, kept with the run as ${file}. Show its credit with it: ${p.credit}. To put it in a drawing: <image href="run:${file}" …/>.` };
+        } catch { /* the next one */ }
+      }
+      return none(`No free photo of ${query} that fits a poster (free licence, a photo, big enough).`);
     },
   ),
 
