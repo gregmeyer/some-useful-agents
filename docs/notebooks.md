@@ -375,6 +375,15 @@ The TL;DR page says which of these the poster will use.
 
 **Answers without numbers.** An answer that rests on what sources say, like a definition or a ruling, can show two or three of the lines it quotes instead of numbers. Code checks that each line is the answer's own words.
 
+**A site review's poster.** For a site review ([ADR-0107](adr/0107-site-review.md)), code sets what the poster leads with, not the model:
+
+- **The lead** is "Say instead" and one of the review's changes, its "after" word for word: the first that needs no proof. When every change needs proof, it's the first, with a "Needs proof:" line under it.
+- **The line it replaces** sits under the lead, as "Your page says", in quotes.
+- **The marks** are the lines the review changes, each ringed on the screenshot and numbered 1–3. A line not on the first screen isn't ringed. When none of them shows there, there's no poster, and the reason is given.
+- **The notes** are the model's, one per change, else the first sentence of that change's why.
+
+The poster needs no numbers, and the page it screenshots is the one the read read.
+
 **Asking for it in words.** Typing "make it a poster", "annotated" or "mark up the page" into **Redraw it** makes the poster, or says why it can't.
 
 The photo of who a notebook is **about** (a person's photo on a person or meeting briefing, their company's logo) is part of what sua learned about them, so it's a correction: give a link, or ask for a new one and sua finds one that is clearly them, shows it, and offers the change.

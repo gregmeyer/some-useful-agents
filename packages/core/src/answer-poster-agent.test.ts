@@ -110,6 +110,40 @@ describe.skipIf(!hasPython)('answer-poster check', () => {
   });
 });
 
+describe.skipIf(!hasPython)('answer-poster check, a site review', () => {
+  const ANS = JSON.stringify({ text: 'A stranger would say it is a VR thing.', sections: [{ title: 'The top changes', rows: [
+    { cells: ['"BUILDING SOFTWARE IN MIXED REALITY" (under "Hero")', 'Direct your coding agents from one room. (Needs proof: one room.)', 'Says where, not what for.'] },
+    { cells: ['"Reclaim your attention."', 'See which agent needs you next.', 'Vague. A visitor can\'t say what changes.'] },
+  ] }] });
+  const REVIEW = JSON.stringify({ changes: [
+    { before: 'BUILDING SOFTWARE IN MIXED REALITY', after: 'Direct your coding agents from one room.', why: 'Says where, not what for.', needsProof: ['one room'], section: 'Hero' },
+    { before: '“Reclaim your attention.”', after: 'See which agent needs you next.', why: 'Vague. A visitor can\'t say what changes.' },
+    { before: 'Not on the first screen at all, further down.', after: 'x', why: 'y' },
+  ] });
+  const shown = 'Building software in mixed reality\nReclaim your attention. Direct the work.';
+  const run = (pickJson: Record<string, unknown>) => shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: `<poster>${JSON.stringify(pickJson)}</poster>`, UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ visible: shown }) }), ANSWER: ANS, REVIEW });
+
+  it('leads with the first "after" that needs no proof, word for word, under the line it replaces, whatever the model picked; rings each "before" that shows', async () => {
+    const out = await run({ skip: 'No numbers.', lead: 'Something else entirely.', notes: ['Says where, not what it is for.'], blocks: [], marks: [], confidence: 'fairly sure' });
+    expect(out).toMatchObject({ ok: true, review: true, page: true, phrases: 'Building software in mixed reality\nReclaim your attention' });
+    const poster = JSON.parse(String(out.poster)) as Record<string, unknown>;
+    expect(poster).toMatchObject({ lead_label: 'Say instead', lead: 'See which agent needs you next.', before: { text: 'Reclaim your attention.', where: '' }, needs_proof: [] });
+    // The model's note where it wrote one, else the change's own why, its first sentence; the one the lead replaces is marked.
+    expect(poster.marks).toEqual([
+      { phrase: 'Building software in mixed reality', note: 'Says where, not what it is for.', source: '', change: 1, lead: false },
+      { phrase: 'Reclaim your attention', note: 'Vague.', source: '', change: 2, lead: true },
+    ]);
+  });
+
+  it('every after needs proof: the first leads, saying what needs proof; nothing that shows: no poster', async () => {
+    const one = JSON.stringify({ changes: [JSON.parse(REVIEW).changes[0]] });
+    const out = await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: '<poster>{}</poster>', UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ visible: shown }) }), ANSWER: ANS, REVIEW: one });
+    expect(JSON.parse(String(out.poster))).toMatchObject({ lead: 'Direct your coding agents from one room.', needs_proof: ['one room'], before: { where: 'under "Hero"' } });
+    const none = await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: '<poster>{}</poster>', UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ visible: 'Something else' }) }), ANSWER: ANS, REVIEW: one });
+    expect(none).toMatchObject({ ok: false, reason: expect.stringContaining("None of the lines the review changes shows") });
+  });
+});
+
 describe.skipIf(!hasPython)('answer-poster verify and final', () => {
   const good = '<svg viewBox="0 0 1600 1000" width="1600" height="1000"><image href="run:shot-1.png" x="900" y="146" width="644" height="429"/><text x="56" y="222" font-size="64">Your coding agents are working.</text><text x="324" y="694">65%</text><text x="66" y="796">42%</text><text x="924" y="690">84% peak at 1–2 at once</text></svg>';
 

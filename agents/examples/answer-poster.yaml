@@ -12,7 +12,10 @@
 #           confidence)
 #   check   code: every number is the answer's, every phrase to mark shows
 #           on the first screen, enough to show; the sources are worked out
-#           from what's on it; else no poster, with the reason
+#           from what's on it; else no poster, with the reason. For a site
+#           review (REVIEW), code sets the lead: the first change's "after"
+#           that needs no proof, word for word, with the "before" it
+#           replaces; and the marks: each change's "before" that shows
 #   shot    the page's first screen, and where each phrase sits on it
 #           (web-screenshot `find`), when a page was named
 #   photo   with no page: a free photo of the thing (free-photo, credited)
@@ -68,6 +71,11 @@ inputs:
     required: false
     default: ""
     description: The answer's title, for the kicker line.
+  REVIEW:
+    type: string
+    required: false
+    default: ""
+    description: A site review's changes as JSON ({"changes":[{before, after, why, needsProof, section}]}), each checked against the page. Given, the poster leads with a change's "after" (code picks it) and rings each "before" on the first screen.
   STYLE:
     type: string
     required: false
@@ -107,6 +115,12 @@ nodes:
       What that page says: {{inputs.PAGE_TEXT}}
       What shows on its first screen, one piece per line (marks come only
       from these words): {{upstream.look.visible}}
+      A site review's changes (blank: it isn't one): {{inputs.REVIEW}}
+
+      A site review: never skip it. Its lead, the line it replaces and the
+      marks are set from its changes; you write only "notes": one per
+      change, in order, at most 14 words each, in the change's own "why"
+      terms (what a visitor misses now). "blocks" may be empty.
 
       Say there's no poster ("skip": why, in one sentence) when the answer
       has no clear point to lead with, or its confidence is low, or it has
@@ -152,7 +166,7 @@ nodes:
       - "confidence": the answer's ("fairly sure").
 
       Reply with only:
-      <poster>{"skip": "", "lead_label": "…", "lead": "…", "dropped": null, "blocks": [], "subject": null, "marks": [], "confidence": "…"}</poster>
+      <poster>{"skip": "", "lead_label": "…", "lead": "…", "dropped": null, "blocks": [], "subject": null, "marks": [], "notes": [], "confidence": "…"}</poster>
 
   - id: check
     type: shell
@@ -204,13 +218,55 @@ nodes:
       problems = []
       if not isinstance(pick, dict):
           pick = {}
+      def norm(s):
+          return flat(s).replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'").replace("–", "-").replace("—", "-").strip(' "')
+      try:
+          review = json.loads(os.environ.get("REVIEW") or "{}")
+      except ValueError:
+          review = {}
+      changes = [c for c in ((review or {}).get("changes") or []) if isinstance(c, dict) and str(c.get("before") or "").strip() and str(c.get("after") or "").strip()][:3] if isinstance(review, dict) else []
+      if changes:
+          # A site review: code, not the model, sets what it leads with. The lead is a change's "after" word for word:
+          # the first that needs no proof (else the first, saying what needs proof), under the "before" it replaces.
+          first = next((c for c in changes if not c.get("needsProof")), changes[0])
+          notes = pick.get("notes") if isinstance(pick.get("notes"), list) else []
+          raw_lines = [re.sub(r"\s+", " ", x).strip() for x in str((look or {}).get("visible") or "").split("\n") if x.strip()]
+          review_marks = []
+          def same(x):
+              # One character for one, so a place found in it is the same place in what shows.
+              return x.lower().replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'").replace("–", "-").replace("—", "-")
+          for i, c in enumerate(changes):
+              b = same(re.sub(r"\s+", " ", str(c["before"])).strip().strip('"“”'))
+              b = b.rstrip(".") or b
+              b_norm = norm(c["before"])
+              phrase = ""
+              for rl in raw_lines:
+                  at = same(rl).find(b)
+                  if at >= 0:
+                      phrase = rl[at:at + len(b)]
+                      break
+              # A "before" that runs over several pieces of the first screen: ring its first piece.
+              if not phrase:
+                  phrase = next((rl for rl in raw_lines if len(rl) >= 12 and norm(rl) in b_norm), "")
+              if not phrase:
+                  continue
+              note = str(notes[i]).strip() if i < len(notes) and str(notes[i] or "").strip() else ""
+              if not note:
+                  why = re.split(r"(?<=[.!?])\s", str(c.get("why") or "").strip())[0]
+                  w = why.split()
+                  note = " ".join(w[:14]) + ("…" if len(w) > 14 else "")
+              review_marks.append({"phrase": phrase, "note": note, "source": "", "change": i + 1, "lead": c is first})
+          pick = {**pick, "skip": "", "lead_label": "Say instead", "lead": str(first["after"]).strip(),
+                  "before": {"text": str(first["before"]).strip().strip('"“”'), "where": ('under "' + str(first["section"]).strip() + '"') if str(first.get("section") or "").strip() else ""},
+                  "needs_proof": [str(x) for x in (first.get("needsProof") or [])][:4], "dropped": None, "subject": None, "marks": review_marks}
+          pick.pop("notes", None)
       if pick.get("skip"):
           emit({"ok": False, "reason": str(pick["skip"])[:200], "phrases": "", "poster": ""})
           raise SystemExit(0)
       lead = flat(pick.get("lead", "")).replace("“", '"').replace("”", '"').replace("’", "'").strip(' "')
       if not lead:
           problems.append("It has no point to lead with.")
-      elif lead.rstrip(".") not in said:
+      elif not changes and lead.rstrip(".") not in said:
           problems.append("Its lead isn't the answer's own words: \"" + str(pick.get("lead"))[:80] + "\".")
       page = bool(os.environ.get("PAGE_URL", "").strip())
       subject = pick.get("subject") if isinstance(pick.get("subject"), dict) else {}
@@ -226,7 +282,8 @@ nodes:
       bad = [q for q in lines if q.rstrip(".") not in said]
       if bad:
           problems.append("Quoted lines that aren't the answer's words: \"" + bad[0][:60] + "\".")
-      if len([v for v in values if numbers(v)]) < 2 and len([q for q in lines if q.rstrip(".") in said]) < 2:
+      # A site review shows its rewrite and the lines it changes, not numbers.
+      if not changes and len([v for v in values if numbers(v)]) < 2 and len([q for q in lines if q.rstrip(".") in said]) < 2:
           problems.append("Fewer than two of the answer's numbers or quoted lines to show.")
       words = [pick.get("lead"), (pick.get("dropped") or {}).get("text") if isinstance(pick.get("dropped"), dict) else ""]
       words += [b.get("caption") for b in blocks] + values + [m.get("note") for m in (pick.get("marks") or []) if isinstance(m, dict)]
@@ -239,6 +296,8 @@ nodes:
           marks = [m for m in (pick.get("marks") or []) if isinstance(m, dict) and flat(m.get("phrase")) and any(flat(m.get("phrase")) in line for line in shown)][:3]
       else:
           marks = [{"part": str(m["part"]).strip()[:40], "note": m.get("note", ""), "source": m.get("source", "")} for m in (pick.get("marks") or []) if isinstance(m, dict) and str(m.get("part") or "").strip() and m.get("note")][:3]
+      if changes and page and not marks:
+          problems.append("None of the lines the review changes shows on the page's first screen.")
       dropped_marks = len([m for m in (pick.get("marks") or []) if isinstance(m, dict)]) - len(marks)
       # The sources are those of what's on it, in order: never one it doesn't use.
       sources = []
@@ -253,7 +312,7 @@ nodes:
       if problems:
           emit({"ok": False, "reason": " ".join(problems), "phrases": "", "poster": "", "page": False, "photo": False, "picture": "", "search": "", "what": ""})
       else:
-          emit({"ok": True, "reason": "", "dropped_marks": dropped_marks, "phrases": "\n".join(m["phrase"] for m in marks) if page else "", "poster": json.dumps(pick, ensure_ascii=False),
+          emit({"ok": True, "reason": "", "review": bool(changes), "dropped_marks": dropped_marks, "phrases": "\n".join(m["phrase"] for m in marks) if page else "", "poster": json.dumps(pick, ensure_ascii=False),
                 "page": picture == "page", "photo": picture == "photo", "picture": picture, "search": search, "what": what})
       PYEOF
 
@@ -303,7 +362,15 @@ nodes:
       - Left, about 55%: the kicker ("TL;DR · " and the title, small caps,
         the accent), then lead_label (small caps) and the lead, biggest on
         the poster (about 64px, the display face, the text colour), top
-        left. Under it, a
+        left. A site review (it has a "before"): lead_label is "Say
+        instead" and the lead is the line to put on the page, exactly as
+        given; under it, "Your page says" (small caps, muted) and the
+        before in curly quotes, muted (with its "where", small), never
+        struck through; when "needs_proof" has words, one line in the
+        accent: "Needs proof: " and those words. Its marks are the lines
+        the review changes, each ring and its callout numbered by its
+        "change" (1-3), the "lead" one's ring in the accent; it may have
+        no blocks, and then the callouts take that space. Under it, a
         "dropped" idea when there is one, muted, labelled "Earlier draft,
         dropped": never in quotes, never struck through, never on the
         screenshot. Then a rule, then the blocks side by side: a "change"
