@@ -166,6 +166,17 @@ describe('UPSTREAM_<ID>_RESULT_FILE fat-payload fallback', () => {
     expect(onDisk).toBe(fatValue);
   });
 
+  it('writes outputs too big for the environment to a file, at _OUTPUTS_FILE, instead of leaving them out', async () => {
+    const { buildNodeEnv, UPSTREAM_INLINE_THRESHOLD } = await import('./node-env.js');
+    const agent = { id: 'outputs-test', name: 'outputs-test', status: 'active' as const, source: 'local' as const, mcp: false, version: 1, nodes: [{ id: 'main', type: 'shell' as const, command: 'echo hi' }] };
+    const look = { text: 'w'.repeat(UPSTREAM_INLINE_THRESHOLD + 1_000), visible: 'Hi' };
+    const env = await buildNodeEnv(agent, agent.nodes[0], {}, { look: 'ok' }, { runStore: { } as never, dataRoot }, 'run-out', { look, small: { a: 1 } });
+    expect(env.UPSTREAM_LOOK_OUTPUTS).toBeUndefined();
+    expect(JSON.parse(readFileSync(env.UPSTREAM_LOOK_OUTPUTS_FILE, 'utf8'))).toEqual(look);
+    expect(env.UPSTREAM_SMALL_OUTPUTS).toBe('{"a":1}');
+    expect(env.UPSTREAM_SMALL_OUTPUTS_FILE).toBeUndefined();
+  });
+
   it('keeps small upstream values fully inline (no _FILE env, no tempfile)', async () => {
     const { buildNodeEnv } = await import('./node-env.js');
     const agent = {

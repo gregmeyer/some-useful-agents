@@ -1203,6 +1203,11 @@ export async function spawnNodeReal(
     if (o) {
       try { upstreamOutputs[o[1].toLowerCase().replace(/_/g, '-')] = JSON.parse(v) as Record<string, unknown>; } catch { /* not JSON */ }
     }
+    // Outputs too big for the environment are in a file (node-env): {{upstream.X.field}} still gets them.
+    const f = k.match(/^UPSTREAM_(.+)_OUTPUTS_FILE$/);
+    if (f && !env[`UPSTREAM_${f[1]}_OUTPUTS`]) {
+      try { upstreamOutputs[f[1].toLowerCase().replace(/_/g, '-')] = JSON.parse(readFileSync(v, 'utf8')) as Record<string, unknown>; } catch { /* gone or not JSON */ }
+    }
   }
   // {{state}} resolves to $STATE_DIR (set by node-env when dataRoot is
   // configured). Falls through to empty string when unset.

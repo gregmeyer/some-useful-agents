@@ -319,6 +319,10 @@ To have one **drawn** (pictures, not text in boxes), ask for an illustration, il
 **Site reader.** [Site reader](../agents/examples/site-reader.yaml) reads a web page as a first-time visitor does and says how it reads. Its read is evidence, not conclusions: a **site review** (the answer to "does my site read well?") files it and draws its verdict and changes from it.
 
 - **What it looks at:** the page scrolled through, with its folded sections opened, its outline and all its words, plus its first screen on a phone. Fable then looks at the page itself, with the full text beside it.
+- **The rest of the site, one click away:** it also reads up to five pages the page links to on the same site, one level deep, as text only: pricing, customers, how it works, about, questions ([ADR-0109](adr/0109-site-read-linked-pages.md)).
+  - These pages only answer "is it anywhere on the site?". Proof and a buyer's question may be answered there, and code says which page.
+  - Pricing or social proof on a linked page is shown as *one click away*, not missing.
+  - The read itself (the first screen, the observations, what works, the call to action) is still of the page you named only.
 - **What it writes:**
   - who the page is for and what it must get a visitor to do, marked *given* or *assumed*;
   - the five-second read on a desktop and a phone, including what a stranger would repeat back;

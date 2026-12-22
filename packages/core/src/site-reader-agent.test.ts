@@ -48,7 +48,9 @@ describe('site-reader wiring', () => {
   it('looks (outline, words, phone), reads on Fable with its own screenshots, then checks in code', () => {
     const agent = parseAgent(yaml);
     expect(agent.nodes.map((n) => n.id)).toEqual(['look', 'read', 'check']);
-    expect(agent.nodes.find((n) => n.id === 'look')).toMatchObject({ tool: 'web-screenshot', toolInputs: { full_page: 'true', outline: 'true', phone: 'true' } });
+    expect(agent.nodes.find((n) => n.id === 'look')).toMatchObject({ tool: 'web-screenshot', toolInputs: { full_page: 'true', outline: 'true', phone: 'true', linked: '5' } });
+    // The pages it links to are read as text beside it, for proof and answers only.
+    expect(agent.nodes.find((n) => n.id === 'read')!.prompt).toContain('{{upstream.look.linked_text}}');
     expect(agent.nodes.find((n) => n.id === 'read')).toMatchObject({ provider: 'claude', model: 'fable', tools: ['web-screenshot'] });
   });
 });
@@ -72,5 +74,37 @@ describe.skipIf(!hasPython)('site-reader check', () => {
     expect(JSON.parse(curly.read).observations).toHaveLength(1);
     expect(await check({ UPSTREAM_LOOK_OUTPUTS: look, UPSTREAM_READ_RESULT: read({ observations: [{ quote: 'Not there at all', verdict: 'weak' }] }) })).toMatchObject({ ok: false, reason: 'The read had no observations left that quote the page.' });
     expect(await check({ UPSTREAM_LOOK_OUTPUTS: '{}', UPSTREAM_READ_RESULT: read({}) })).toMatchObject({ ok: false, reason: 'There was no page text to check the read against.' });
+  });
+
+  it('proof or an answer on a page it links to is kept, saying which; a "found on" names only a page it read; one it couldn\'t read is said', async () => {
+    const linked = [
+      { url: 'https://agentvision.example/pricing', label: 'Pricing', kind: 'pricing', text: 'Free during the beta. Team plans later.' },
+      { url: 'https://agentvision.example/customers', label: 'Customers', kind: 'customers', text: 'Used by 40 teams at Acme.' },
+      { url: 'https://agentvision.example/about', label: 'About', kind: 'about', error: 'refused' },
+    ];
+    const out = await check({ UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ ...JSON.parse(look), linked }), URL: 'https://agentvision.example/', UPSTREAM_READ_RESULT: read({
+      proof: [{ claim: 'Give your coding agents room to build.', proof: 'Used by 40 teams at Acme.', would_land: 'Logos' }],
+      objections: [{ objection: 'What does it cost?', answer: 'Not on this page. Pricing is a click away: "Free during the beta."' }, { objection: 'Do I need a headset?', answer: 'Made up answer' }],
+      has: { pricing: false, social_proof: false, found_on: { pricing: 'https://agentvision.example/pricing', social_proof: 'https://elsewhere.example/' } },
+    }) });
+    const r = JSON.parse(out.read) as Record<string, any>;
+    expect(r.proof[0]).toMatchObject({ proof: 'Used by 40 teams at Acme.', on: 'https://agentvision.example/customers' });
+    // Words of its own around a quote: the quote is kept, from the page it's on.
+    expect(r.objections).toEqual([{ objection: 'What does it cost?', answer: 'Free during the beta.', on: 'https://agentvision.example/pricing' }, { objection: 'Do I need a headset?', answer: null }]);
+    expect(r.has).toEqual({ pricing: false, social_proof: false, found_on: { pricing: 'https://agentvision.example/pricing' } });
+    expect(r.linked.map((l: { label: string }) => l.label)).toEqual(['Pricing', 'Customers']);
+    expect(r.couldnt_see).toEqual(["Couldn't read the linked page About (refused)."]);
+    // An observation still has to be on the page itself, not a linked one.
+    const notHere = await check({ UPSTREAM_LOOK_OUTPUTS: JSON.stringify({ ...JSON.parse(look), linked }), UPSTREAM_READ_RESULT: read({ observations: [{ quote: 'Free during the beta.', verdict: 'weak' }] }) });
+    expect(notHere.ok).toBe(false);
+  });
+
+  it('reads the page from a file when its words and linked pages are too big for the environment', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const file = join(mkdtempSync(join(tmpdir(), 'sua-look-')), 'look.outputs.json');
+    writeFileSync(file, look);
+    const out = await check({ UPSTREAM_LOOK_OUTPUTS_FILE: file, UPSTREAM_READ_RESULT: read({}), URL: 'https://agentvision.example/' });
+    expect(out.ok).toBe(true);
   });
 });

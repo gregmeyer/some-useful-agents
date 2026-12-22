@@ -115,6 +115,7 @@ This directory captures the **why** behind architectural choices in
 | [0106](0106-answers-in-parts.md) | A question that needs different places to look is answered in parts | Accepted |
 | [0107](0107-site-review.md) | A site review is an answer drawn from a read of the page, its words checked in code | Accepted |
 | [0108](0108-page-questions-read-the-page.md) | An answer about what a page should say reads the page, and keeps its research | Accepted |
+| [0109](0109-site-read-linked-pages.md) | A site read glances at up to five linked pages, one level deep, as text | Accepted |
 
 ## Template
 

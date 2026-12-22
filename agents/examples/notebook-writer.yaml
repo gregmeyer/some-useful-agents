@@ -277,6 +277,11 @@ nodes:
           "after". A change that needs a page section that doesn't exist
           (pricing, a customer logo) says so in "why" instead of inventing
           its words.
+        - What's on a page it links to ("siteReview.linked"; "has.foundOn";
+          a proof or answer with "on") is one click away, not missing:
+          never say the page or site doesn't say it. A change may still
+          bring it onto this page ("say what it costs here; Pricing is a
+          click away") and says where it already is.
         - Criticise the line, never the person. Say "the line" or "the
           page", not "you failed to". An opinion is said as one.
         - "findings" cite the notes on the page (their ids above) and any

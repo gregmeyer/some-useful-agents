@@ -125,11 +125,22 @@ export async function buildNodeEnv(
   // (test paths, one-shot CLI runs without a dataRoot).
   const stateDir = deps.dataRoot ? ensureStateDir(agent.id, deps.dataRoot) : undefined;
   // Structured outputs ride next to the result as UPSTREAM_<NODEID>_OUTPUTS
-  // (JSON), for `{{upstream.<id>.<field>}}` in prompts. Skipped when too big
-  // to pass in the environment.
+  // (JSON), for `{{upstream.<id>.<field>}}` in prompts. Too big to pass in
+  // the environment (a page's words and the pages it links to), they're
+  // written to a file instead, at UPSTREAM_<NODEID>_OUTPUTS_FILE
+  // (sua_helpers.upstream_outputs reads either).
   for (const [upstreamId, value] of Object.entries(upstreamOutputs)) {
     const json = JSON.stringify(value);
-    if (json.length <= UPSTREAM_INLINE_THRESHOLD) env[`UPSTREAM_${upstreamId.toUpperCase().replace(/-/g, '_')}_OUTPUTS`] = json;
+    const key = `UPSTREAM_${upstreamId.toUpperCase().replace(/-/g, '_')}_OUTPUTS`;
+    if (json.length <= UPSTREAM_INLINE_THRESHOLD) { env[key] = json; continue; }
+    if (!stateDir || !runId) continue;
+    try {
+      const dir = join(stateDir, '_upstream', runId);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, `${upstreamId}.outputs.json`);
+      writeFileSync(path, json, 'utf8');
+      env[`${key}_FILE`] = path;
+    } catch { /* left out, as before */ }
   }
   for (const [upstreamId, value] of Object.entries(upstreamSnapshot)) {
     const key = `UPSTREAM_${upstreamId.toUpperCase().replace(/-/g, '_')}_RESULT`;

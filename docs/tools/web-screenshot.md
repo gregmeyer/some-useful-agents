@@ -12,6 +12,7 @@ Take a **picture of a web page** as a browser shows it, and keep it with the run
 | `find` | array | no | Up to 8 phrases to locate on the picture, in the page's own words |
 | `phone` | boolean | no | Also the first screen on a phone (390 wide), as a second picture |
 | `outline` | boolean | no | Also the page's outline and all its words. The page is scrolled through first. |
+| `linked` | number | no | With `outline`: also read up to this many (at most 5) pages it links to on the same site, one level deep, as text only (default 0). See [Linked pages](#linked-pages). |
 | `timeout` | number | no | Timeout in seconds (default 30) |
 
 ## Outputs
@@ -29,6 +30,8 @@ Take a **picture of a web page** as a browser shows it, and keep it with the run
 | `phone_file`, `phone_visible` | string | With `phone`: the phone picture's name with the run, and the words on its first screen |
 | `outline` | array | With `outline`: headings `{kind: heading, level, text, y}` and calls to action `{kind: action, text, y, href}`, top to bottom (at most 80) |
 | `text` | string | With `outline`: all the page's words as a visitor reads them (up to 60,000 characters), what a quote from the page is checked against |
+| `linked` | array | With `linked`: the pages read beside it, each `{url, label, kind, title, text}`, or `{url, label, kind, error}` when one couldn't be read |
+| `linked_text` | string | With `linked`: those pages' words, each under its label, kind and address |
 | `notes` | array | What got in the way and what was done ("Declined a cookie banner (nothing accepted).") |
 | `wall` | string | `login`, `bot-check` or `refused`, when a wall stopped it (with `error`) |
 | `error` | string | Plain-English failure reason, or null on success |
@@ -44,6 +47,15 @@ Take a **picture of a web page** as a browser shows it, and keep it with the run
 - **Cookie banners:** declined when the banner offers that (reject, necessary only, close), and **never accepted**. A banner that can only be accepted is left in place, as a visitor sees it, and noted.
 - **Walls:** a sign-in (a password box on the first screen, or a sign-in address), a bot check, or a page that refuses the visit (401, 403, 429) stops it, with the reason in `error` and the kind in `wall`. It never tries to get past one.
 - **Phone:** with `phone`, the first screen is also taken as a phone shows it: 390 wide, with a phone's browser. The fold, the headline's wrap and the button can all differ from the desktop's.
+
+## Linked pages
+
+With `linked`, it also reads a few pages the page links to, for what the page itself may not say but its site does (ADR-0109):
+
+- **One level deep:** only links on the page itself. A link found on a linked page is never followed.
+- **The same site only:** `www.` or not. Never another site, a sign-in or sign-up, a legal page, a blog, careers, or a file.
+- **By what a visitor goes for, at most 5:** pricing, customers (case studies, reviews), how it works (product, features), about, then questions (FAQ, help, security). Each kind gets its first link before any kind gets a second.
+- **Text only:** each page is read as [web-fetch](web-fetch.md) reads it, up to 5,000 characters. There are no screenshots and no model calls, so it adds seconds, not dollars.
 
 ## Finding phrases on the picture
 

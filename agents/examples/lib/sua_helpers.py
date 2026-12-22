@@ -16,7 +16,7 @@ import json
 import os
 import re
 
-__all__ = ["upstream", "upstream_json", "last_json", "tagged_json", "as_obj", "emit"]
+__all__ = ["upstream", "upstream_outputs", "upstream_json", "last_json", "tagged_json", "as_obj", "emit"]
 
 
 def upstream(name):
@@ -101,6 +101,25 @@ def tagged_json(text, tag):
         return json.loads(m.group(1))
     except ValueError:
         return None
+
+
+def upstream_outputs(name):
+    """An upstream step's structured outputs, as a dict ({} when there are none).
+
+    They're in UPSTREAM_<ID>_OUTPUTS as JSON; too big for the environment
+    (past 32KB), in the file at UPSTREAM_<ID>_OUTPUTS_FILE instead.
+    """
+    key = "UPSTREAM_" + re.sub(r"[^A-Za-z0-9]", "_", name).upper() + "_OUTPUTS"
+    text = os.environ.get(key) or ""
+    path = os.environ.get(key + "_FILE")
+    if not text and path and os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    try:
+        got = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
 
 
 def as_obj(value, *keys):

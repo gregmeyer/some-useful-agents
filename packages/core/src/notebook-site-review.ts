@@ -166,23 +166,28 @@ export function siteReviewSections(read: NotebookSiteRead, review: NotebookSiteR
     ].filter(Boolean);
     out.push({ kind: 'text', title: 'The call to action', key: 'site-cta', body: lines.join('\n\n'), ...(cite(c.quote).length ? { from: cite(c.quote) } : {}) });
   }
+  // Where something the page doesn't say is on the site, one click away (ADR-0109).
+  const onLinked = (url: string | undefined) => { const l = url ? (read.linked ?? []).find((x) => x.url === url) : undefined; return l ? ` (one click away, on ${l.label})` : ''; };
+  const hasLine = (what: string, here: boolean | undefined, there: string | undefined) => (here === undefined ? '' : here ? `${what} on the page: yes.` : there ? `${what}: not on the page, but one click away (${(read.linked ?? []).find((x) => x.url === there)?.label ?? there}).` : `${what} on the page: no${(read.linked ?? []).length ? ', nor on the pages it links to that the read glanced at' : ''}.`);
   if (read.proof.length || read.has.pricing !== undefined || read.has.socialProof !== undefined) {
     out.push({
       kind: 'table', title: 'Claims and their proof', key: 'site-proof',
-      columns: ['Claim', 'Proof on the page', 'Proof that would land'],
-      rows: read.proof.map((p) => ({ cells: [`"${p.claim}"`, p.proof ? `"${p.proof}"` : 'None', p.wouldLand ?? ''], from: cite(p.claim) })),
-      note: [read.has.pricing !== undefined ? `Pricing on the page: ${yes(read.has.pricing).toLowerCase()}.` : '', read.has.socialProof !== undefined ? `Social proof (customers, reviews, logos): ${yes(read.has.socialProof).toLowerCase()}.` : ''].filter(Boolean).join(' '),
+      columns: ['Claim', (read.linked ?? []).length ? 'Proof on the site' : 'Proof on the page', 'Proof that would land'],
+      rows: read.proof.map((p) => ({ cells: [`"${p.claim}"`, p.proof ? `"${p.proof}"${onLinked(p.on)}` : 'None', p.wouldLand ?? ''], from: cite(p.claim) })),
+      note: [hasLine('Pricing', read.has.pricing, read.has.foundOn?.pricing), hasLine('Social proof (customers, reviews, logos)', read.has.socialProof, read.has.foundOn?.socialProof)].filter(Boolean).join(' '),
     });
   }
-  if (read.objections.length) out.push({ kind: 'table', title: 'What a buyer would ask', key: 'site-objections', columns: ['Objection', 'The page answers'], rows: read.objections.map((o) => ({ cells: [o.objection, o.answer ? `"${o.answer}"` : 'Not answered'], from: cite(o.answer) })) });
+  if (read.objections.length) out.push({ kind: 'table', title: 'What a buyer would ask', key: 'site-objections', columns: ['Objection', (read.linked ?? []).length ? 'The site answers' : 'The page answers'], rows: read.objections.map((o) => ({ cells: [o.objection, o.answer ? `"${o.answer}"${onLinked(o.on)}` : 'Not answered'], from: cite(o.answer) })) });
   if (read.jargon.length) out.push({ kind: 'table', title: "Words a stranger won't know", key: 'site-jargon', columns: ['Term', 'Explained where it first appears'], rows: read.jargon.map((j) => ({ cells: [`"${j.quote}"`, yes(j.explained)], from: cite(j.quote) })) });
   const date = read.at.slice(0, 10);
+  const linkedPages = read.linked ?? [];
   const seen = [
     `Read on ${date}, on a desktop and a phone. ${String(read.quotes.checked)} quotes were checked against the page${read.quotes.dropped ? `; ${String(read.quotes.dropped)} weren't on it word for word and were left out` : ', all found on it'}.${review?.dropped ? ` ${String(review.dropped)} suggested change${review.dropped === 1 ? '' : 's'} quoted words not on the page and ${review.dropped === 1 ? 'was' : 'were'} left out.` : ''}`,
+    ...(linkedPages.length ? [`Beside it, it glanced at ${String(linkedPages.length)} page${linkedPages.length === 1 ? '' : 's'} it links to, as text only, for what the page doesn't say but the site might: ${linkedPages.map((l) => `${l.label} (${l.url})`).join(', ')}. Nothing further away was read.`] : []),
     ...read.couldntSee.map((c) => `- ${c}`),
     ...read.notes.map((n) => `- ${n}`),
   ];
-  out.push({ kind: 'text', title: "What the read couldn't see", key: 'site-unseen', body: read.couldntSee.length || read.notes.length ? seen.join('\n') : `${seen[0]} It saw the whole page.` });
+  out.push({ kind: 'text', title: "What the read couldn't see", key: 'site-unseen', body: read.couldntSee.length || read.notes.length ? seen.join('\n') : [`${seen[0]!} It saw the whole page.`, ...seen.slice(1)].join('\n') });
   const used = new Set((review?.changes ?? []).map((c) => siteNorm(c.before)));
   const rest = read.observations.filter((o) => !used.has(siteNorm(o.quote)));
   if (rest.length) {

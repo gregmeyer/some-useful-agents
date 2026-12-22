@@ -56,6 +56,7 @@ command: |
 | `last_json(text, *keys)` | The object a model's reply carries: the reply itself when it's one JSON object, else the last top-level object in it (words around it are fine). With keys, only an object that has one of them (a nested one when no top-level object has them). |
 | `tagged_json(text, tag)` | The JSON inside `<tag>…</tag>` in a reply. |
 | `upstream_json("step-id", default)` | The result as JSON, else the last object in it, else `default`. |
+| `upstream_outputs("step-id")` | The step's structured outputs as a dict. Past 32 KB they're passed in a file (`$UPSTREAM_<ID>_OUTPUTS_FILE`) instead of the environment; this reads either. `{{upstream.<id>.<field>}}` in a prompt reads the file too. |
 | `as_obj(value, *keys)` | A sub-run's answer as an object, whether it came back as one or as text. |
 | `emit(obj)` | The step's result, printed as one line of JSON. |
 
