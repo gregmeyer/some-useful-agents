@@ -379,8 +379,8 @@ export function notebookWidgetData(nb: Notebook, entries: readonly NotebookEntry
       ...(s.runId ? { link: `/runs/${encodeURIComponent(s.runId)}`, linkText: `run ${s.runId.slice(0, 8)}` } : {}),
     });
   }
-  // A profile or write step run again (Look again, Write again): what it did; the latest with what's new.
-  const rerunSteps = new Map((nb.steps ?? []).filter((x) => x.kind === 'profile' || x.kind === 'write').map((x) => [x.id, x]));
+  // A profile, read or write step run again (Look again, Read again, Write again): what it did; the latest with what's new.
+  const rerunSteps = new Map((nb.steps ?? []).filter((x) => x.kind === 'profile' || x.kind === 'read' || x.kind === 'write').map((x) => [x.id, x]));
   const stepRuns = (history?.passes?.(nb.id, 60) ?? []).filter((x) => x.stepId && rerunSteps.has(x.stepId) && x.finishedAt && x.startedAt)
     .sort((a, b) => a.startedAt!.localeCompare(b.startedAt!));
   const seenStep = new Set<string>();
@@ -390,8 +390,8 @@ export function notebookWidgetData(nb: Notebook, entries: readonly NotebookEntry
     const latest = fresh && x.finishedAt === fresh.at;
     const lines = latest ? whatsNewLines(fresh) : [];
     timeline.push({
-      at: x.finishedAt!, kind: 'search', who: step.agentId ?? (step.kind === 'profile' ? 'research-one' : 'notebook-writer'),
-      title: `${step.kind === 'profile' ? 'Looked again' : 'Wrote again'}: ${step.title}`,
+      at: x.finishedAt!, kind: 'search', who: step.agentId ?? (step.kind === 'profile' ? 'research-one' : step.kind === 'read' ? 'site-reader' : 'notebook-writer'),
+      title: `${step.kind === 'profile' ? 'Looked again' : step.kind === 'read' ? 'Read again' : 'Wrote again'}: ${step.title}`,
       ...(latest && fresh.empty ? { body: 'Nothing new since the run before.', empty: true } : lines.length ? { body: lines.join(' · ') } : x.note ? { body: clip(x.note, 150) } : {}),
     });
   }

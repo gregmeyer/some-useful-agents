@@ -374,6 +374,8 @@ export interface DashboardContext {
   notebookPersonPhotoCheck?: (page: string, name: string, want?: string) => Promise<import('@some-useful-agents/core').PersonPhotoFound | { why: string }>;
   /** Tests only: answer for research-one in a profile step (lib/notebook-profile.ts) instead of running it. */
   notebookResearchRun?: (inputs: Record<string, string>) => Promise<string | undefined>;
+  /** Tests: stands in for sua's site reader (a read step); gets its inputs (URL, BUYER, GOAL, TRAFFIC), returns its result. */
+  notebookSiteReadRun?: (inputs: Record<string, string>) => Promise<string | undefined>;
   /** Tests only: answer for the notebook-finder agent (a find step without its own agent) instead of running it. */
   notebookFinderRun?: (inputs: Record<string, string>) => Promise<string | undefined>;
   /** Notebooks whose pictures are being found or drawn right now. */

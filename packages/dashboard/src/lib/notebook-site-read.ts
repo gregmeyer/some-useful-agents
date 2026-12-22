@@ -1,0 +1,117 @@
+/**
+ * A read step: sua's site reader reads a page the way a first-time visitor
+ * does (agents/examples/site-reader.yaml), and what it says is kept on the
+ * notebook (`siteRead`) and filed as evidence of that page: each note with
+ * the page's own words, which code checked against the page before they got
+ * here. It's the evidence a site review answers from (docs/notebooks.md
+ * "Read step").
+ */
+import { cleanSiteRead, type Notebook, type NotebookSiteRead, type NotebookStep, type NotebookStore } from '@some-useful-agents/core';
+import type { DashboardContext } from '../context.js';
+import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
+import { NAMED_PAGE_LABEL } from './notebook-named-page.js';
+import { SITE_READER_ID } from './notebook-step-agents.js';
+
+type Ctx = DashboardContext;
+
+/**
+ * What a page's owner can tell the read (each a given input, by these
+ * labels): who it's for, what it must get a visitor to do, where its
+ * visitors come from. Left out, the read works them out and says they're
+ * assumed.
+ */
+export const SITE_READ_ASKS = {
+  BUYER: { label: 'who the page is for', why: 'The read judges the page for this visitor; left out, it works it out from the page and says it assumed.' },
+  GOAL: { label: 'what the page must get a visitor to do', why: 'The one action the page is for (sign up, book a demo, buy); left out, it works it out and says it assumed.' },
+  TRAFFIC: { label: 'where its visitors come from', why: 'Search, an ad, a friend\'s link: what a visitor already knows when they land.' },
+} as const;
+
+const PAGE = /^https?:\/\/\S+$/i;
+
+/** The page a read step reads: its own, else the page the question named, else the first address in what it's for. Pure. */
+export function sitePage(nb: Pick<Notebook, 'given' | 'statement' | 'asked'>, step: Pick<NotebookStep, 'page'>): string | undefined {
+  if (step.page && PAGE.test(step.page)) return step.page;
+  const named = (nb.given ?? []).find((g) => g.state === 'given' && g.label.startsWith(NAMED_PAGE_LABEL) && g.text)?.text?.split('\n')[0]?.trim();
+  if (named && PAGE.test(named)) return named;
+  const said = `${nb.statement ?? ''}\n${nb.asked ?? ''}`.match(/https?:\/\/[^\s)<>"'\]]+/i)?.[0]?.replace(/[.,;:!?]+$/, '');
+  return said && PAGE.test(said) ? said : undefined;
+}
+
+/** What the owner told it, by input (BUYER, GOAL, TRAFFIC), from the notebook's given inputs. Pure. */
+export function siteReadGiven(nb: Pick<Notebook, 'given'>): Record<'BUYER' | 'GOAL' | 'TRAFFIC', string> {
+  const out = { BUYER: '', GOAL: '', TRAFFIC: '' };
+  for (const k of Object.keys(SITE_READ_ASKS) as Array<keyof typeof SITE_READ_ASKS>) {
+    const g = (nb.given ?? []).find((x) => x.state === 'given' && x.label.toLowerCase() === SITE_READ_ASKS[k].label && x.text?.trim());
+    if (g) out[k] = g.text!.replace(/\s+/g, ' ').trim().slice(0, 500);
+  }
+  return out;
+}
+
+/** The site reader's result as a read, else why there isn't one. Pure. */
+export function readSiteResult(result: string | undefined, url: string, runId?: string, at = new Date().toISOString()): { read: NotebookSiteRead } | { error: string } {
+  let out: { ok?: unknown; reason?: unknown; read?: unknown };
+  try { out = JSON.parse(result ?? '') as typeof out; } catch { return { error: 'its answer wasn\'t the read' }; }
+  if (out.ok !== true) return { error: typeof out.reason === 'string' && out.reason ? out.reason : 'it had nothing to say about the page' };
+  let raw: unknown = out.read;
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { return { error: 'its read wasn\'t JSON' }; } }
+  const read = cleanSiteRead({ ...(raw && typeof raw === 'object' ? raw : {}), url, at, ...(runId ? { runId } : {}) });
+  return read ? { read } : { error: 'no note on the page was left that quotes it' };
+}
+
+const VERDICT_WORD: Record<'works' | 'weak' | 'broken', string> = { works: 'Works', weak: 'Weak', broken: 'Broken' };
+
+/** Each note of a read as evidence of its page: its words, then how it does and why. Pure. */
+export function siteReadEvidence(read: NotebookSiteRead): Array<{ title: string; body: string }> {
+  const where = (o: { section?: string; viewport?: string }) => [o.section ? `under "${o.section}"` : '', o.viewport ? `on a ${o.viewport}` : ''].filter(Boolean).join(', ');
+  const works = read.works.map((w) => ({ title: `What works: ${w.quote}`, body: `"${w.quote}" Works: ${w.why}` }));
+  const notes = read.observations.map((o) => ({
+    title: `${VERDICT_WORD[o.verdict]}: ${o.quote}`,
+    body: `"${o.quote}"${where(o) ? ` (${where(o)})` : ''} ${VERDICT_WORD[o.verdict]}${o.kind === 'opinion' ? ' (an opinion)' : ''}: ${o.why}`,
+  }));
+  return [...works, ...notes];
+}
+
+/** Who filed a read's evidence. */
+export const SITE_READ_BY = `agent:${SITE_READER_ID}`;
+
+/**
+ * Read the page and keep how it reads. Returns notes for the step's log;
+ * never throws. Read again, the notes filed before for that page go, so
+ * evidence never holds two reads of it.
+ */
+export async function readSite(ctx: Ctx, store: NotebookStore, notebookId: string, step: NotebookStep, onRun?: (runId: string) => void): Promise<string[]> {
+  const nb = store.get(notebookId);
+  if (!nb) return [];
+  const url = sitePage(nb, step);
+  if (!url) return ['there was no page to read: name one (its address) in the step or the question'];
+  const inputs = { URL: url, ...siteReadGiven(nb) };
+  let run: { runId?: string; result?: string; error?: string };
+  if (ctx.notebookSiteReadRun) {
+    run = { result: await ctx.notebookSiteReadRun(inputs) };
+  } else {
+    const agent = ctx.agentStore.getAgent(SITE_READER_ID);
+    if (!agent) return [`${SITE_READER_ID} isn't installed`];
+    const r = await runDispatchedAgentToTerminal(ctx, agent, inputs);
+    run = r.status === 'completed' ? { runId: r.id, result: r.result } : { runId: r.id, error: r.error ?? r.status };
+  }
+  if (run.runId) onRun?.(run.runId);
+  if (run.error) return [`${SITE_READER_ID}: ${run.error.slice(0, 160)}`];
+  const got = readSiteResult(run.result, url, run.runId);
+  if ('error' in got) return [`${SITE_READER_ID}: ${got.error}`];
+  const { read } = got;
+  store.setSiteRead(notebookId, read);
+  const page = url.toLowerCase().replace(/[#?].*$/, '').replace(/\/+$/, '');
+  for (const e of store.entries(notebookId, 1000)) {
+    if (e.by === SITE_READ_BY && e.fingerprint && e.fingerprint.toLowerCase().replace(/[#?].*$/, '').replace(/\/+$/, '') === page) store.removeEntry(notebookId, e.id);
+  }
+  for (const e of siteReadEvidence(read)) {
+    try { store.addEntry(notebookId, { kind: 'evidence', title: e.title, body: e.body, by: SITE_READ_BY, ...(run.runId ? { runId: run.runId } : {}), source: url }); } catch { /* one it can't keep */ }
+  }
+  const host = (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } })();
+  const notes = [`read ${host}: ${String(read.observations.length)} note${read.observations.length === 1 ? '' : 's'}, ${String(read.works.length)} that work${read.works.length === 1 ? 's' : ''}`];
+  notes.push(read.quotes.dropped
+    ? `${String(read.quotes.dropped)} of ${String(read.quotes.checked)} quotes weren't on the page word for word and were left out`
+    : `all ${String(read.quotes.checked)} quotes found on the page`);
+  if (read.couldntSee.length) notes.push(`couldn't see ${String(read.couldntSee.length)} thing${read.couldntSee.length === 1 ? '' : 's'} on it`);
+  return notes;
+}

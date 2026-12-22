@@ -26,12 +26,13 @@ import { keep, passNote, perItemInputs, pipelineInputs, readItemAnswer } from '.
 import { notebookThread } from './notebook-chat.js';
 import { reconcileStepCards } from './notebook-step-queue.js';
 import { learnAbout } from './notebook-profile.js';
+import { readSite } from './notebook-site-read.js';
 import { optionWords } from './notebook-card.js';
 import { startNotebookPictures } from './notebook-pictures.js';
 import { traceAnswerSources, traceOnItsOwn, traceWords, tracingNow } from './notebook-trace-step.js';
 import { whatsNew, whatsNewSummary } from './notebook-whats-new.js';
 import { decideNotebookPage, pageIsItsOwn, pageIsPicked } from './notebook-page.js';
-import { NOTEBOOK_CHECKER_ID, NOTEBOOK_FIND_ONE_ID, NOTEBOOK_FINDER_ID, NOTEBOOK_RESEARCHER_ID, NOTEBOOK_WRITER_ID, stepAgentHelpers, suaStepAgent, suaStepAgentName } from './notebook-step-agents.js';
+import { NOTEBOOK_CHECKER_ID, NOTEBOOK_FIND_ONE_ID, NOTEBOOK_FINDER_ID, NOTEBOOK_RESEARCHER_ID, NOTEBOOK_WRITER_ID, SITE_READER_ID, stepAgentHelpers, suaStepAgent, suaStepAgentName } from './notebook-step-agents.js';
 
 export { NOTEBOOK_CHECKER_ID, NOTEBOOK_FIND_ONE_ID, NOTEBOOK_FINDER_ID, suaStepAgent, suaStepAgentName };
 
@@ -80,6 +81,7 @@ export function progressWords(step: Pick<NotebookStep, 'kind'> & { shape?: Noteb
   if (step.kind === 'write' && step.shape === 'answer') return p.have ? 'answer written' : 'no answer yet';
   if (step.kind === 'write' && step.shape === 'plan') return p.have ? 'plan written' : 'no plan yet';
   if (step.kind === 'write' && step.shape === 'writeup') return p.have ? 'write-up written' : 'no write-up yet';
+  if (step.kind === 'read') return p.have ? 'page read' : 'not read yet';
   if (step.kind === 'find') return p.have > p.want ? `${String(p.have)} ${p.unit ?? 'found'}, goal ${String(p.want)}` : `${String(p.have)} of ${String(p.want)} ${p.unit ?? 'found'}`;
   const unit = p.unit ?? (step.kind === 'profile' ? 'facts learned' : step.kind === 'write' ? 'points written' : step.kind === 'source' ? 'facts sourced' : step.kind === 'check' ? 'checked' : step.kind === 'narrow' ? 'kept' : 'chosen');
   return `${String(p.have)} of ${String(p.want)} ${unit}`;
@@ -313,8 +315,8 @@ function stepAgent(ctx: Ctx, step: NotebookStep, notebookId?: string): { agentId
     return { ...sua, note: misfitWords(step, misfit) };
   }
   const agentId = step.agentId ?? suaStepAgent(step.kind);
-  const sua = agentId === NOTEBOOK_CHECKER_ID || agentId === NOTEBOOK_FINDER_ID || agentId === NOTEBOOK_RESEARCHER_ID || agentId === NOTEBOOK_WRITER_ID;
-  const fake = agentId === NOTEBOOK_CHECKER_ID ? ctx.notebookCheckerRun : agentId === NOTEBOOK_FINDER_ID ? ctx.notebookFinderRun : agentId === NOTEBOOK_RESEARCHER_ID ? ctx.notebookResearchRun : agentId === NOTEBOOK_WRITER_ID ? ctx.notebookWriterRun : undefined;
+  const sua = agentId === NOTEBOOK_CHECKER_ID || agentId === NOTEBOOK_FINDER_ID || agentId === NOTEBOOK_RESEARCHER_ID || agentId === SITE_READER_ID || agentId === NOTEBOOK_WRITER_ID;
+  const fake = agentId === NOTEBOOK_CHECKER_ID ? ctx.notebookCheckerRun : agentId === NOTEBOOK_FINDER_ID ? ctx.notebookFinderRun : agentId === NOTEBOOK_RESEARCHER_ID ? ctx.notebookResearchRun : agentId === SITE_READER_ID ? ctx.notebookSiteReadRun : agentId === NOTEBOOK_WRITER_ID ? ctx.notebookWriterRun : undefined;
   if (sua && !fake && !(ensureSystemAgentCurrent(ctx, agentId, `a notebook ${step.kind} step`)
     && stepAgentHelpers(agentId).every((id) => ensureSystemAgentCurrent(ctx, id, `a notebook ${step.kind} step`)))) {
     return { reason: `${suaStepAgentName(step.kind) ?? 'sua’s agent'} isn’t available.` };
@@ -386,7 +388,7 @@ export function searchAgain(ctx: Ctx, notebookId: string, opts: { stepId?: strin
     ? nb.steps?.find((s) => s.id === opts.stepId || s.title.toLowerCase() === want)
     : nb.steps?.find((s) => s.kind === 'find');
   if (!step) return { started: false, reason: want ? 'The notebook has no such step.' : 'The notebook has no find step to run again.' };
-  if (step.kind !== 'find' && step.kind !== 'profile' && step.kind !== 'write') return { started: false, reason: `${step.title} isn't a find step, so there's nothing to search again.`, step };
+  if (step.kind !== 'find' && step.kind !== 'profile' && step.kind !== 'read' && step.kind !== 'write') return { started: false, reason: `${step.title} isn't a find step, so there's nothing to search again.`, step };
   // Not there yet: that's the step's own run.
   if (step === currentStep(nb) && step.status !== 'met') return startNotebookStep(ctx, nb.id, { stepId: step.id });
   // Write again: the talking points once more, from what the notebook has now, leaving the steps where they are.
@@ -402,11 +404,11 @@ export function searchAgain(ctx: Ctx, notebookId: string, opts: { stepId?: strin
     }));
     return { started: true, step };
   }
-  // Look again: learn about them once more (new facts, a photo that's clearly them), leaving the steps where they are.
-  if (step.kind === 'profile') {
+  // Look again: learn about them once more (new facts, a photo that's clearly them), or read the page once more, leaving the steps where they are.
+  if (step.kind === 'profile' || step.kind === 'read') {
     const index = (nb.steps ?? []).findIndex((s) => s.id === step.id);
     ctx.notebookPipelines ??= new Map();
-    ctx.notebookPipelines.set(notebookId, { agentId: NOTEBOOK_RESEARCHER_ID, step: index + 1, of: nb.steps!.length, startedAt: Date.now(), again: true });
+    ctx.notebookPipelines.set(notebookId, { agentId: step.kind === 'read' ? SITE_READER_ID : NOTEBOOK_RESEARCHER_ID, step: index + 1, of: nb.steps!.length, startedAt: Date.now(), again: true });
     inBackground(ctx, 'lookAgain', lookAgain(ctx, store, nb.id, step).catch((err: unknown) => {
       try { store.noteRun(notebookId, `${step.title}, again: ${err instanceof Error ? err.message.slice(0, 160) : 'it failed'}`); } catch { /* the notebook is gone */ }
     }).finally(() => {
@@ -442,24 +444,25 @@ export function searchAgain(ctx: Ctx, notebookId: string, opts: { stepId?: strin
 
 /**
  * The steps an update runs again, in the notebook's order: each done
- * profile, find and write step, and a done source or check step after a
- * find (for the new ones it finds).
+ * profile, read, find and write step, and a done source or check step
+ * after a find (for the new ones it finds).
  */
 export function updateSteps(nb: Pick<Notebook, 'steps'>): NotebookStep[] {
   const done = (nb.steps ?? []).filter((s) => s.status === 'done' || s.status === 'met');
   const afterFind = (s: NotebookStep) => done.some((f) => f.kind === 'find' && done.indexOf(f) < done.indexOf(s));
-  return done.filter((s) => s.kind === 'profile' || s.kind === 'find' || s.kind === 'write' || ((s.kind === 'source' || s.kind === 'check') && afterFind(s)));
+  return done.filter((s) => s.kind === 'profile' || s.kind === 'read' || s.kind === 'find' || s.kind === 'write' || ((s.kind === 'source' || s.kind === 'check') && afterFind(s)));
 }
 
 /**
  * The steps that work from what you gave the notebook and have already run:
- * with a profile step, the profile and what's written from it (a search
- * isn't run again for a file about one person); else every step an update
- * runs. Pure.
+ * with a profile or read step, that and what's written from it (a search
+ * isn't run again for a file about one person, or for who a page is for);
+ * else every step an update runs. Pure.
  */
 export function givenUpdateSteps(nb: Pick<Notebook, 'steps'>): NotebookStep[] {
   const steps = updateSteps(nb);
-  return steps.some((s) => s.kind === 'profile') ? steps.filter((s) => s.kind === 'profile' || s.kind === 'write') : steps;
+  const own = (s: NotebookStep) => s.kind === 'profile' || s.kind === 'read';
+  return steps.some(own) ? steps.filter((s) => own(s) || s.kind === 'write') : steps;
 }
 
 /**
@@ -515,8 +518,8 @@ export function updateBriefing(ctx: Ctx, notebookId: string, opts: { only?: read
     for (const step of steps) {
       if (running.stopped) { said.push(`You stopped it before **${step.title}**.`); break; }
       running.step = all.indexOf(step) + 1;
-      if (step.kind === 'profile') {
-        running.agentId = NOTEBOOK_RESEARCHER_ID;
+      if (step.kind === 'profile' || step.kind === 'read') {
+        running.agentId = step.kind === 'read' ? SITE_READER_ID : NOTEBOOK_RESEARCHER_ID;
         said.push(await lookAgain(ctx, store, notebookId, step, true));
         continue;
       }
@@ -776,9 +779,12 @@ export function replaceTalkingPoint(ctx: Ctx, notebookId: string, at: number, te
 /** A done profile step, once more: what it learned this time, said in the conversation (unless `quiet`: the update says it). */
 async function lookAgain(ctx: Ctx, store: NotebookStore, notebookId: string, step: NotebookStep, quiet = false): Promise<string> {
   const passId = store.startPass(notebookId, 'pipeline', undefined, { stepId: step.id });
-  const notes = await learnAbout(ctx, store, notebookId, step, (runId) => store.addRunToPass(passId, runId));
-  store.finishPass(passId, `${NOTEBOOK_RESEARCHER_ID}, again: ${sentenceOf(notes) || 'looked'}`);
-  const words = notes.length ? `Looked again (**${step.title}**): ${notes.join('; ')}.` : `Looked again (**${step.title}**): sua's researcher didn't answer. Nothing changed.`;
+  // A read step reads its page again (it may have changed); a profile step learns about them again.
+  const reads = step.kind === 'read';
+  const notes = await (reads ? readSite : learnAbout)(ctx, store, notebookId, step, (runId) => store.addRunToPass(passId, runId));
+  store.finishPass(passId, `${reads ? SITE_READER_ID : NOTEBOOK_RESEARCHER_ID}, again: ${sentenceOf(notes) || (reads ? 'read' : 'looked')}`);
+  const did = reads ? 'Read again' : 'Looked again';
+  const words = notes.length ? `${did} (**${step.title}**): ${notes.join('; ')}.` : `${did} (**${step.title}**): ${reads ? "sua's site reader" : "sua's researcher"} didn't answer. Nothing changed.`;
   store.noteRun(notebookId, `${step.title}, again: ${words.replace(/\*\*/g, '')}`);
   const nb = store.get(notebookId);
   const threadId = nb && ctx.inboxStore && !quiet ? notebookThread(ctx, nb) : undefined;
@@ -851,7 +857,7 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
   let nb = store.get(notebookId)!;
   let before = stepProgress(nb, store.entries(nb.id, 1000), step);
   // Already there (a search earlier found enough): no run needed. A profile step runs whenever it's started (to learn more, or find their photo).
-  if (before.met && step.kind !== 'profile' && step.kind !== 'write') return finish(ctx, store, notebookId, step, before, ['its goal was already met']);
+  if (before.met && step.kind !== 'profile' && step.kind !== 'read' && step.kind !== 'write') return finish(ctx, store, notebookId, step, before, ['its goal was already met']);
   // A write step: sua's writer writes the talking points from what the notebook has (lib/notebook-write.ts); like a profile step, it runs whenever it's started (to write them again).
   if (step.kind === 'write') {
     const tries = step.tries + 1;
@@ -880,6 +886,17 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
     const now = stepProgress(nb, store.entries(nb.id, 1000), step);
     store.updateStep(nb.id, step.id, { tries, note: progressWords(step, now) });
     return finish(ctx, store, notebookId, { ...step, tries }, now, [traceWords(traced)], now.have <= before.have, traceWords(traced));
+  }
+  // A read step: sua's site reader reads the page as a first-time visitor does (lib/notebook-site-read.ts).
+  if (step.kind === 'read') {
+    const tries = step.tries + 1;
+    const passId = store.startPass(nb.id, 'pipeline', undefined, { stepId: step.id });
+    const read = await readSite(ctx, store, notebookId, step, (runId) => store.addRunToPass(passId, runId));
+    store.finishPass(passId, `${SITE_READER_ID}: ${sentenceOf(read) || 'read'}`);
+    nb = store.get(notebookId)!;
+    const now = stepProgress(nb, store.entries(nb.id, 1000), step);
+    store.updateStep(nb.id, step.id, { tries, note: progressWords(step, now) });
+    return finish(ctx, store, notebookId, { ...step, tries }, now, read, !now.met, sentenceOf(read));
   }
   // A profile step: sua's researcher learns about who the notebook is about (lib/notebook-profile.ts).
   if (step.kind === 'profile') {

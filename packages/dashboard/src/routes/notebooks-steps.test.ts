@@ -210,6 +210,40 @@ describe('a profile step', () => {
     expect(said).toContain('Looked again (**Learn about Dana**): learned 1 about Dana Reyes; kept a photo (captioned with their name on a page about them)');
   });
 
+  it('reads a page with a read step, then Read again replaces the read and its evidence', async () => {
+    const app = await makeApp();
+    const { NotebookStore, InboxStore } = await import('@some-useful-agents/core');
+    const { getContext } = await import('../context.js');
+    const { startNotebookStep } = await import('../lib/notebook-steps.js');
+    const ctx = getContext(app.locals);
+    const urls: string[] = [];
+    const read = { buyer: { who: 'Developers', given: false }, goal: { what: 'Sign up', given: false }, five_second: { desktop: { is: 'A tool', for: 'developers', do: 'sign up', repeat_back: 'A dev tool', matches: true } }, works: [], observations: [{ quote: 'Ship faster.', verdict: 'weak', kind: 'opinion', why: 'Says nothing new.' }], quotes: { checked: 3, dropped: 0, examples: [] } };
+    ctx.notebookSiteReadRun = async (inputs) => { urls.push(inputs.URL); return JSON.stringify({ ok: true, reason: '', read: JSON.stringify(read) }); };
+    const store = NotebookStore.fromHandle(S.runStore.databaseHandle());
+    const nb = store.create({ title: 'Does tools.example read well?' });
+    store.setSteps(nb.id, [{ title: 'Read the page', kind: 'read', page: 'https://tools.example/' }, { title: 'Choose', kind: 'decide', target: 1 }]);
+    const s1 = store.get(nb.id)!.steps![0].id;
+    const { greetNotebook } = await import('../lib/notebook-chat.js');
+    greetNotebook(ctx, nb.id);
+    expect(startNotebookStep(ctx, nb.id)).toMatchObject({ started: true });
+    for (let i = 0; i < 200 && ctx.notebookPipelines?.has(nb.id); i++) await new Promise((r) => setTimeout(r, 25));
+    expect(store.get(nb.id)!.steps![0]).toMatchObject({ status: 'met', note: 'page read' });
+    store.updateStep(nb.id, s1, { status: 'done' });
+    const get = (path: string) => request(app).get(path).set('Host', `127.0.0.1:${PORT}`).set('Cookie', COOKIE);
+    const page = (await get(`/notebooks/${nb.id}`)).text;
+    expect(page).toContain('Read again →');
+    expect(page).toContain('page read');
+    expect(page).not.toContain('1 of 1 read');
+    const res = await request(app).post(`/notebooks/${nb.id}/steps/${s1}/again`).set('Host', `127.0.0.1:${PORT}`).set('Origin', `http://127.0.0.1:${PORT}`).set('Cookie', COOKIE).type('form').send({});
+    expect(res.status).toBe(303);
+    for (let i = 0; i < 200 && ctx.notebookPipelines?.has(nb.id); i++) await new Promise((r) => setTimeout(r, 25));
+    expect(urls).toEqual(['https://tools.example/', 'https://tools.example/']);
+    expect(store.entries(nb.id).filter((e) => e.by === 'agent:site-reader')).toHaveLength(1);
+    const said = InboxStore.fromHandle(S.runStore.databaseHandle()).listResponses(store.get(nb.id)!.conversationId!).map((r) => r.body).join('\n');
+    expect(said).toContain('Read again (**Read the page**): read tools.example: 1 note, 0 that work; all 3 quotes found on the page.');
+    ctx.notebookSiteReadRun = undefined;
+  });
+
   it('updates it all (Update all, or sua\'s card): Look again then Write again, one run, then what\'s new in the conversation', async () => {
     const app = await makeApp();
     const { NotebookStore, InboxStore } = await import('@some-useful-agents/core');

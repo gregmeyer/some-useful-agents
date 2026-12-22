@@ -207,7 +207,7 @@ function decideForm(nb: Notebook, candidates: readonly NotebookViewOption[], mod
   </form>`;
 }
 
-const STEP_UNIT: Record<NotebookStep['kind'], string> = { profile: 'facts', find: 'found', source: 'facts', check: 'checked', narrow: 'kept', decide: 'chosen', write: 'points' };
+const STEP_UNIT: Record<NotebookStep['kind'], string> = { profile: 'facts', read: 'read', find: 'found', source: 'facts', check: 'checked', narrow: 'kept', decide: 'chosen', write: 'points' };
 /** "today", "tomorrow", "in 3 days", "2 days ago" for a meeting's date. */
 function meetingDays(when: string, now = new Date()): string {
   const [y, m, d] = when.split('T')[0].split('-').map(Number);
@@ -295,6 +295,9 @@ function stepActions(nb: Notebook, step: NotebookStep, p: Pick<ReturnType<typeof
   ${!running && nb.status === 'active' && step.kind === 'profile' && (step.status === 'done' || step.status === 'met')
     ? html`<form method="POST" action="/notebooks/${encodeURIComponent(nb.id)}/steps/${step.id}/again" class="nb-step__focus"><button type="submit" class="nb-step__focus-btn" title="Learn about them once more: new facts, and a photo that's clearly them; what it learned stays">Look again →</button></form>`
     : html``}
+  ${!running && nb.status === 'active' && step.kind === 'read' && (step.status === 'done' || step.status === 'met')
+    ? html`<form method="POST" action="/notebooks/${encodeURIComponent(nb.id)}/steps/${step.id}/again" class="nb-step__focus"><button type="submit" class="nb-step__focus-btn" title="Read the page once more, as a first-time visitor does; this read replaces the last">Read again →</button></form>`
+    : html``}
   ${!running && nb.status === 'active' && step.kind === 'write' && (step.status === 'done' || step.status === 'met')
     ? step.shape === 'answer' || step.shape === 'plan' || step.shape === 'writeup'
       ? html`<form method="POST" action="/notebooks/${encodeURIComponent(nb.id)}/steps/${step.id}/again" class="nb-step__focus"><button type="submit" class="nb-step__focus-btn" title="Write the ${step.shape === 'writeup' ? 'write-up' : step.shape} once more, from what the notebook has now; this one is replaced">${step.shape === 'plan' ? 'Plan again' : step.shape === 'writeup' ? 'Write up again' : 'Answer again'} →</button></form>`
@@ -353,6 +356,7 @@ function stepWords(step: NotebookStep, p: ReturnType<typeof stepProgress>): { pr
     : step.kind === 'narrow' && step.status !== 'done' ? (step.target ? `keep ${String(step.target)}` : 'keep the best')
     : step.kind === 'find' && p.have > p.want ? `${String(p.have)} ${p.unit ?? 'found'}, goal ${String(p.want)}`
       : p.unit ? `${String(p.have)} of ${String(p.want)} ${p.unit}`
+      : step.kind === 'read' ? (p.have ? 'page read' : 'not read yet')
       : step.kind === 'write' && step.shape === 'answer' ? (p.have ? 'answer written' : 'no answer yet')
       : step.kind === 'write' && step.shape === 'plan' ? (p.have ? 'plan written' : 'no plan yet')
       : step.kind === 'write' && step.shape === 'writeup' ? (p.have ? 'write-up written' : 'no write-up yet')
@@ -554,7 +558,7 @@ export function liveBar(live: NotebookLive | undefined, nb?: Notebook): SafeHtml
     </div>`;
 }
 
-/** Update all: each done profile, find and write step again, in order (two or more of them); nothing while it's working. */
+/** Update all: each done profile, read, find and write step again, in order (two or more of them); nothing while it's working. */
 function updateAllButton(nb: Notebook, running: boolean): SafeHtml {
   const again = updateSteps(nb);
   return !running && nb.status === 'active' && again.length >= 2
@@ -584,7 +588,7 @@ function stepChips(nb: Notebook, steps: readonly NotebookStep[], entries: readon
       const word = step.title.split(/\s+/)[0] ?? step.title;
       const count = step.kind === 'decide' ? (p.have ? `${String(p.have)}/${String(p.want)}` : String(p.want))
         : step.kind === 'narrow' ? (step.target ? String(step.target) : '')
-        : step.kind === 'write' || step.kind === 'profile' ? ''
+        : step.kind === 'write' || step.kind === 'profile' || step.kind === 'read' ? ''
         : p.want ? `${String(p.have)}/${String(p.want)}` : '';
       const by = step.agentId ?? suaStepAgentName(step.kind) ?? (isYourStep(step) ? 'you' : '');
       const kind = short ? 'short' : yours ? 'yours' : finished ? 'done' : step.status;

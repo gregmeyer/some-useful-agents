@@ -46,7 +46,7 @@ export function notebookMadeBy(nb: Pick<Notebook, 'steps'>, lineage: Pick<Notebo
     if (step && !stepPass[step]) stepPass[step] = p.id;
   }
   // sua's own step agents by their role ("sua’s finder"); the rest by name.
-  const sua = new Map((['find', 'check', 'profile', 'write'] as const).map((k) => [suaStepAgent(k)!, suaStepAgentName(k)!]));
+  const sua = new Map((['find', 'check', 'profile', 'read', 'write'] as const).map((k) => [suaStepAgent(k)!, suaStepAgentName(k)!]));
   const agents = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => sua.get(id) ?? nameOf(id) ?? id);
   return { runs, agents: [...new Set(agents)], ...(lastAt ? { lastAt } : {}), stepPass };
 }
