@@ -303,7 +303,10 @@ describe('a question about what a page should say (ADR-0108)', () => {
       return `<answer>${JSON.stringify({
         answer: 'Lead with **Direct your coding agents from one room.** Agents now write most code.', confidence: 'high', basis: 'Surveys and the page.',
         findings: [{ text: 'Agents write 48% of code.', from: [themes[0]!.id], kind: 'fact' }], open: [],
-        sections: [{ kind: 'text', title: 'Why now', body: 'The share of code agents write rose.' }],
+        sections: [{ kind: 'text', title: 'Why now', body: 'The share of code agents write rose.' }, { kind: 'table', title: 'The case', shape: 'checks', columns: ['Part', 'What backs it'], rows: [
+          { cells: ['Why now', 'A survey'], from: [themes[0]!.id], mark: 'outside' },
+          { cells: ['Why', 'The page'], from: [themes.find((t) => t.source === URL_)!.id], mark: 'outside' },
+        ] }],
         site_review: { changes: [{ before: 'BUILDING SOFTWARE IN MIXED REALITY', after: 'Direct your coding agents from one room.', why: 'Says what it does.' }] },
       })}</answer>`;
     };
@@ -314,6 +317,9 @@ describe('a question about what a page should say (ADR-0108)', () => {
     expect(research).toHaveLength(8);
     expect(themes.some((t) => t.source === URL_)).toBe(true);
     const a = s.get(nb.id)!.answer!;
-    expect(a.sections!.slice(0, 3).map((x) => x.title)).toEqual(['Why now', 'The top changes', "Who it's for"]);
+    expect(a.sections!.slice(0, 4).map((x) => x.title)).toEqual(['Why now', 'The case', 'The top changes', "Who it's for"]);
+    // An "outside source" that cites only the page's own read is the page's own word (ADR-0111).
+    const kase = a.sections!.find((x) => x.title === 'The case') as { rows: Array<{ mark?: string }> };
+    expect(kase.rows.map((r) => r.mark)).toEqual(['outside', 'own']);
   });
 });

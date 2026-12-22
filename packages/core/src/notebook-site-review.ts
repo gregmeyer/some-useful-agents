@@ -135,7 +135,7 @@ export function siteReviewSections(read: NotebookSiteRead, review: NotebookSiteR
   if (who.length) out.push({ kind: 'text', title: "Who it's for", key: 'site-buyer', body: who.join('\n\n') });
   if (review?.changes.length) {
     out.push({
-      kind: 'table', title: 'The top changes', key: 'site-changes',
+      kind: 'table', title: 'The top changes', key: 'site-changes', shape: 'compare',
       columns: ['Your page says', 'Say instead', 'Why'],
       rows: review.changes.map((c) => ({
         cells: [
@@ -174,12 +174,13 @@ export function siteReviewSections(read: NotebookSiteRead, review: NotebookSiteR
     out.push({
       kind: 'table', title: 'Claims and their proof', key: 'site-proof',
       columns: ['Claim', (read.linked ?? []).length ? 'Proof on the site' : 'Proof on the page', 'Proof that would land'],
-      rows: read.proof.map((p) => ({ cells: [`"${p.claim}"`, p.proof ? `"${p.proof}"${onLinked(p.on)}` : 'None', p.wouldLand ?? ''], from: cite(p.claim) })),
+      rows: read.proof.map((p) => ({ cells: [`"${p.claim}"`, p.proof ? `"${p.proof}"${onLinked(p.on)}` : 'None', p.wouldLand ?? ''], from: cite(p.claim), mark: p.proof ? (p.on ? 'away' as const : 'own' as const) : 'none' as const })),
+      shape: 'checks',
       note: [hasLine('Pricing', read.has.pricing, read.has.foundOn?.pricing), hasLine('Social proof (customers, reviews, logos)', read.has.socialProof, read.has.foundOn?.socialProof)].filter(Boolean).join(' '),
     });
   }
-  if (read.objections.length) out.push({ kind: 'table', title: 'What a buyer would ask', key: 'site-objections', columns: ['Objection', (read.linked ?? []).length ? 'The site answers' : 'The page answers'], rows: read.objections.map((o) => ({ cells: [o.objection, o.answer ? `"${o.answer}"${onLinked(o.on)}` : 'Not answered'], from: cite(o.answer) })) });
-  if (read.jargon.length) out.push({ kind: 'table', title: "Words a stranger won't know", key: 'site-jargon', columns: ['Term', 'Explained where it first appears'], rows: read.jargon.map((j) => ({ cells: [`"${j.quote}"`, yes(j.explained)], from: cite(j.quote) })) });
+  if (read.objections.length) out.push({ kind: 'table', title: 'What a buyer would ask', key: 'site-objections', shape: 'checks', columns: ['Objection', (read.linked ?? []).length ? 'The site answers' : 'The page answers'], rows: read.objections.map((o) => ({ cells: [o.objection, o.answer ? `"${o.answer}"${onLinked(o.on)}` : 'Not answered'], from: cite(o.answer), mark: o.answer ? (o.on ? 'away' as const : 'own' as const) : 'none' as const })) });
+  if (read.jargon.length) out.push({ kind: 'table', title: "Words a stranger won't know", key: 'site-jargon', shape: 'chips', columns: ['Term', 'Explained where it first appears'], rows: read.jargon.map((j) => ({ cells: [`"${j.quote}"`, yes(j.explained)], from: cite(j.quote), mark: j.explained ? 'yes' as const : 'no' as const })) });
   const date = read.at.slice(0, 10);
   const linkedPages = read.linked ?? [];
   const seen = [
@@ -234,3 +235,19 @@ export function siteGists(read: NotebookSiteRead, review?: NotebookSiteReview): 
   return out;
 }
 
+
+/**
+ * A site part written before tables carried a shape (ADR-0111), with the
+ * shape and marks its key and cells say: the changes compare; proof and a
+ * buyer's questions check (one click away, the page's own, none); words
+ * chip. Any other part as it is. Pure.
+ */
+export function withSiteShape<T extends NotebookAnswerSection>(x: T): T {
+  if (x.kind !== 'table' || x.shape || !x.key?.startsWith('site-')) return x;
+  const mark = (cell: string | undefined, none: RegExp) => (!cell || none.test(cell.trim()) ? 'none' as const : /one click away/i.test(cell) ? 'away' as const : 'own' as const);
+  if (x.key === 'site-changes') return { ...x, shape: 'compare' };
+  if (x.key === 'site-proof') return { ...x, shape: 'checks', rows: x.rows.map((r) => ({ ...r, mark: mark(r.cells[1], /^none$/i) })) };
+  if (x.key === 'site-objections') return { ...x, shape: 'checks', rows: x.rows.map((r) => ({ ...r, mark: mark(r.cells[1], /^not answered$/i) })) };
+  if (x.key === 'site-jargon') return { ...x, shape: 'chips', rows: x.rows.map((r) => ({ ...r, mark: /^yes$/i.test(r.cells[1]?.trim() ?? '') ? 'yes' as const : 'no' as const })) };
+  return x;
+}

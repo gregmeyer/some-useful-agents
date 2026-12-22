@@ -642,10 +642,23 @@ export type NotebookAnswerSection = { title: string; delivers?: string; /** What
   | { kind: 'steps'; items: NotebookAnswerStep[] }
   /** Something to copy as it is (a runbook's prompt for Claude, a starter file, a command): shown with a copy button, printed in monospace. */
   | { kind: 'copy'; body: string; label?: string; lang?: 'prompt' | 'html' | 'css' | 'js' | 'shell' | 'text' }
-  | { kind: 'table'; columns: string[]; rows: Array<{ cells: string[]; from: string[] }>; note?: string }
+  /**
+   * A table. `shape` says how a page draws it (ADR-0111); anything else
+   * (the brief, print, a text copy) reads it as the table it is:
+   * "compare", before → after rows (the first column what it says now,
+   * the second what to say, the rest why); "checks", one line per row with
+   * its `mark` (outside: an outside source backs it; own: only the page's
+   * or subject's own word; away: on a page one click away; none: nothing
+   * backs it); "chips", its first column as chips, marked yes or no.
+   */
+  | { kind: 'table'; columns: string[]; rows: Array<{ cells: string[]; from: string[]; mark?: NotebookRowMark }>; note?: string; shape?: 'compare' | 'checks' | 'chips' }
   | { kind: 'text'; body: string; /** The sources a part of a subject briefing rests on (option ids). */ from?: string[] }
   | { kind: 'diagram'; diagram: NotebookAnswerDiagram; caption?: string }
 );
+
+/** How a row of a checks or chips table stands (ADR-0111). */
+export type NotebookRowMark = 'outside' | 'own' | 'away' | 'none' | 'yes' | 'no';
+const ROW_MARKS: ReadonlySet<string> = new Set(['outside', 'own', 'away', 'none', 'yes', 'no']);
 
 /**
  * A diagram an answer draws from its own numbers (sua draws it, never a
@@ -5104,10 +5117,16 @@ function cleanAnswerSections(raw: unknown, ids: ReadonlySet<string>, criteria: r
       const rows = (Array.isArray(o.rows) ? o.rows : []).map((row) => {
         const x = (Array.isArray(row) ? { cells: row } : row ?? {}) as Record<string, unknown>;
         const cells = columns.map((_, i) => line(Array.isArray(x.cells) ? x.cells[i] : undefined, 200));
-        return cells.some(Boolean) ? { cells, from: cites(x.from) } : undefined;
+        // A row's mark (ADR-0111): "outside" only with something cited; with nothing cited, the page's own word at most.
+        const from = cites(x.from);
+        const said = typeof x.mark === 'string' && ROW_MARKS.has(x.mark) ? x.mark as NotebookRowMark : undefined;
+        const mark = said === 'outside' && !from.length ? 'own' : said;
+        return cells.some(Boolean) ? { cells, from, ...(mark ? { mark } : {}) } : undefined;
       }).filter((row): row is NonNullable<typeof row> => !!row).slice(0, 12);
       const note = line(o.note, 240);
-      if (rows.length) out.push({ ...head, kind: 'table', columns, rows, ...(note ? { note } : {}) });
+      // How a page draws it: the writer's "checks" or "compare" (chips are sua's own, for a read's words).
+      const shape = o.shape === 'checks' || o.shape === 'compare' ? o.shape : undefined;
+      if (rows.length) out.push({ ...head, kind: 'table', columns, rows, ...(note ? { note } : {}), ...(shape ? { shape } : {}) });
     } else if (o.kind === 'diagram' && out.filter((x) => x.kind === 'diagram').length < 2) {
       const diagram = cleanAnswerDiagram(o.diagram, line, amounts);
       const caption = line(o.caption, 200);

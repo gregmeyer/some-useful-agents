@@ -13,7 +13,7 @@
  *   Search log (coverage)          | Limits (disagreements flagged)
  */
 import { answerCover, answerDiagramView, type AnswerDiagramView } from './answer-art.js';
-import { kindLine, readerPage, answerConfidence, findingStatus, type FindingTrace, answerSubjects, evidenceOrigin, evidenceQuote, sourceSpread, sourceSpreadCaution, SOURCE_KINDS, type SourceKind, settleFolds, siteGists } from '@some-useful-agents/core';
+import { kindLine, readerPage, answerConfidence, findingStatus, type FindingTrace, answerSubjects, evidenceOrigin, evidenceQuote, sourceSpread, sourceSpreadCaution, SOURCE_KINDS, type SourceKind, settleFolds, siteGists, withSiteShape } from '@some-useful-agents/core';
 import { missingExperimentData, rankBy, rankOptions, isRange,
   notebookViewData, notebookLayoutOf, withTldrCardSlot, resolveNotebookLayout, splitNotebookHeader, resolvePointer, type NotebookLayout, type NotebookLayoutFlag, type NotebookLayoutValueKey, cleanData, fieldNumber, validateViewComponents, viewToMessages,
   type Notebook, type NotebookAffiliation, type NotebookEntry, type NotebookField, type NotebookViewHistory, type NotebookViewData,
@@ -220,7 +220,7 @@ export interface NotebookWidgetData extends NotebookViewData {
     /** What to weigh about where its sources come from (Agenda questions). */
     sourceCautions: Array<{ text: string }>;
     /** The parts the answer was asked for (AnswerSections), each step and row with links to what it rests on. */
-    answerSections: Array<{ key: string; title: string; kind: 'steps' | 'table' | 'text' | 'diagram' | 'copy'; /** Folded, with its point in a line (ADR-0110: settled by code, whatever lays the page out). */ fold?: boolean; gist?: string; place?: string; /** What it is for in a runbook (core runbookRole). */ role?: NotebookRunbookRole; /** A part to copy drawn inside a step of the method: AnswerSections leaves it out on its own. */ inStep?: boolean; label?: string; lang?: string; items?: Array<{ text: string; detail?: string; how?: string; see?: string; ifNot?: string; time?: string; advice?: boolean; /** Its phase ("Prep"): consecutive steps with one are grouped under it. */ phase?: string; /** The part to copy this step uses, drawn inside it. */ copyPart?: { key: string; title: string; kind: 'copy'; body?: string; label?: string; lang?: string }; refs: Array<{ label: string; href: string }> }>; columns?: string[]; rows?: Array<{ cells: string[]; refs: Array<{ label: string; href: string }> }>; note?: string; body?: string; diagram?: AnswerDiagramView; caption?: string; refs?: Array<{ label: string; href: string }> }>;
+    answerSections: Array<{ key: string; title: string; kind: 'steps' | 'table' | 'text' | 'diagram' | 'copy'; /** Folded, with its point in a line (ADR-0110: settled by code, whatever lays the page out). */ fold?: boolean; gist?: string; place?: string; /** What it is for in a runbook (core runbookRole). */ role?: NotebookRunbookRole; /** A part to copy drawn inside a step of the method: AnswerSections leaves it out on its own. */ inStep?: boolean; label?: string; lang?: string; items?: Array<{ text: string; detail?: string; how?: string; see?: string; ifNot?: string; time?: string; advice?: boolean; /** Its phase ("Prep"): consecutive steps with one are grouped under it. */ phase?: string; /** The part to copy this step uses, drawn inside it. */ copyPart?: { key: string; title: string; kind: 'copy'; body?: string; label?: string; lang?: string }; refs: Array<{ label: string; href: string }> }>; columns?: string[]; rows?: Array<{ cells: string[]; refs: Array<{ label: string; href: string }>; /** How the row stands, for a checks or chips table (ADR-0111). */ mark?: string }>; note?: string; /** How a page draws a table: compare, checks or chips (ADR-0111). */ shape?: string; body?: string; diagram?: AnswerDiagramView; caption?: string; refs?: Array<{ label: string; href: string }> }>;
     /** A plan's parts besides its days (AnswerSections), the same shapes as an answer's. */
     planSections: NotebookWidgetData['notebook']['answerSections'];
     /** Each written part by its key (`/notebook/section/<key>`), an answer's and a plan's, for a page composed around them. */
@@ -738,12 +738,12 @@ function sectionViews(sections: NonNullable<NonNullable<Notebook['answer']>['sec
     // Something to copy, as written; struck, it's gone.
     if (x.kind === 'copy') return struck.has(answerSectionLines(x)[0]) ? { key, title: x.title, kind: 'text', body: '' } : { key, title: x.title, kind: 'copy', body: x.body, ...(x.label ? { label: x.label } : {}), ...(x.lang ? { lang: x.lang } : {}) };
     if (x.kind === 'table') {
-      const rows = x.rows.filter((r) => !struck.has(r.cells.join(' · '))).map((r) => ({ cells: r.cells, refs: refs(r.from, r.cells.join(' · ')) }));
+      const rows = x.rows.filter((r) => !struck.has(r.cells.join(' · '))).map((r) => ({ cells: r.cells, refs: refs(r.from, r.cells.join(' · ')), ...(r.mark ? { mark: r.mark } : {}) }));
       const every = rows.length > 1 ? rows[0].refs.filter((f) => rows.every((r) => r.refs.some((g) => g.href === f.href))) : [];
       const shared = new Set(every.map((f) => f.href));
       return {
         key, title: x.title, kind: x.kind, columns: x.columns, rows: rows.map((r) => ({ ...r, refs: r.refs.filter((f) => !shared.has(f.href)) })),
-        ...(x.note ? { note: x.note } : {}), ...(every.length ? { refs: every } : {}),
+        ...(x.note ? { note: x.note } : {}), ...(every.length ? { refs: every } : {}), ...(x.shape ? { shape: x.shape } : {}),
       };
     }
     // Struck, a diagram is gone whole.
@@ -960,7 +960,7 @@ function answerViews(nb: Notebook, active: readonly NotebookViewOption[], summar
   const refs = answerRefs(nb, active, entries, all);
   const byId = new Map(entries.map((e) => [e.id, e]));
   // Folds settled across the answer's parts (ADR-0110): whatever lays the page out shows at most PAGE_OPEN_WORDS open.
-  const answerSections = runbookPlaced(a.sections ?? [], sectionViews(settleFolds(a.sections ?? [], nb.siteRead ? { gists: siteGists(nb.siteRead, a.siteReview) } : {}), a.struck, refs));
+  const answerSections = runbookPlaced(a.sections ?? [], sectionViews(settleFolds((a.sections ?? []).map(withSiteShape), nb.siteRead ? { gists: siteGists(nb.siteRead, a.siteReview) } : {}), a.struck, refs));
   const writeup = writesUp(nb);
   // How sure, capped by its evidence (ADR-0083), and why it isn't higher than the writer said.
   const sure = answerConfidence(nb, entries) ?? { said: a.confidence, shown: a.confidence, why: [] };
