@@ -147,3 +147,85 @@ describe('a read step', () => {
     expect(siteReadGiven({ given: [{ key: 'a', label: 'what the page must get a visitor to do', state: 'given', text: 'Book a demo with sales.' }, { key: 'b', label: 'where its visitors come from', state: 'missing' }] } as never)).toEqual({ BUYER: '', GOAL: 'Book a demo with sales.', TRAFFIC: '' });
   });
 });
+
+describe('a site review', () => {
+  it('is what "does my site read well?" asks, not any question with a link', async () => {
+    const { asksForSiteReview } = await import('./notebook-site-read.js');
+    for (const q of ['Does my site read well? https://a.example', 'Review my homepage https://a.example', 'Is our messaging clear on https://a.example?', 'give me feedback on my landing page', 'Would a first-time visitor get what my site does?']) expect(asksForSiteReview(q), q).toBe(true);
+    for (const q of ['What does https://a.example sell?', 'Compare these three pages', 'Read this article and summarise it']) expect(asksForSiteReview(q), q).toBe(false);
+  });
+
+  it('is planned as a read of the named page, three optional short asks, and the written answer, nothing between', async () => {
+    const { asSiteReview } = await import('./notebook-site-read.js');
+    const setup = { asked: 'Does my site read well? https://agents.example', statement: 'How agents.example reads', steps: [{ title: 'Find 5 sources', kind: 'find', target: 5, status: 'todo', tries: 0 }] as NotebookStep[], given: [{ label: 'the page you named, agents.example', text: 'https://agents.example\n…', state: 'given' }] };
+    const out = asSiteReview(setup, [{ url: 'https://agents.example', host: 'agents.example' }]);
+    expect(out.steps!.map((x) => [x.kind, x.title])).toEqual([['read', 'Read agents.example as a first-time visitor'], ['write', 'Write the site review']]);
+    expect(out.steps![0]).toMatchObject({ page: 'https://agents.example' });
+    expect(out).toMatchObject({ layout: { preset: 'answer' }, layoutBy: 'picked' });
+    expect((out.given as Array<{ label: string; optional?: boolean; short?: boolean }>).slice(1)).toEqual(Object.values(SITE_READ_ASKS).map((a) => ({ label: a.label, why: a.why, optional: true, short: true })));
+    // No page named, or not a review: as it was.
+    expect(asSiteReview(setup, [])).toBe(setup);
+    expect(asSiteReview({ ...setup, asked: 'What does it sell?', statement: 'x' }, [{ url: 'https://agents.example', host: 'agents.example' }]).steps!.map((x) => x.kind)).toEqual(['find']);
+  });
+
+  it('greets with what it will do and the one thing that sharpens it, not a shortlist\'s limits', async () => {
+    const { notebookGreeting } = await import('./notebook-chat.js');
+    const s = store();
+    const nb = s.create({ title: 'Review how agents.example reads', statement: 'How agents.example reads' });
+    s.setSteps(nb.id, [{ title: 'Read the page', kind: 'read', page: 'https://www.agents.example/' }, { title: 'Write', kind: 'write', shape: 'answer' }]);
+    const g = notebookGreeting(s.get(nb.id)!);
+    expect(g).toContain("I'll read agents.example the way a first-time visitor does");
+    expect(g).toContain('**Who is the page for, and what should it get them to do?**');
+    expect(g).not.toContain('limits');
+  });
+
+  it('takes who the page is for in a few words, kept as said and never read into a short form', () => {
+    const s = store();
+    const nb = s.create({ title: 'Does agents.example read well?' });
+    s.addGiven(nb.id, { label: SITE_READ_ASKS.BUYER.label, why: 'x', optional: true, short: true });
+    const g = s.get(nb.id)!.given![0]!;
+    expect(g).toMatchObject({ short: true, state: 'missing' });
+    s.answerGiven(nb.id, g.key, { text: 'Founders' });
+    expect(siteReadGiven(s.get(nb.id)!).BUYER).toBe('Founders');
+    expect(() => s.answerGiven(nb.id, g.key, { text: 'x' })).toThrow('Say it in a few words');
+    // A paste still needs a few lines.
+    s.addGiven(nb.id, { label: 'their pitch deck', why: 'x' });
+    const deck = s.get(nb.id)!.given!.find((x) => x.label === 'their pitch deck')!;
+    expect(() => s.answerGiven(nb.id, deck.key, { text: 'Founders' })).toThrow('Paste the text itself');
+  });
+
+  it('is written from the read: the writer\'s changes checked, its parts laid out in code, confidence capped on an assumed buyer', async () => {
+    const { writeBriefing } = await import('./notebook-write.js');
+    const { answerConfidence } = await import('@some-useful-agents/core');
+    const s = store();
+    const nb = s.create({ title: 'Does agents.example read well?', statement: 'How agents.example reads to a first-time visitor' });
+    s.setSteps(nb.id, [{ title: 'Read the page', kind: 'read', page: URL_ }, { title: 'Write the site review', kind: 'write', shape: 'answer' }]);
+    const steps = s.get(nb.id)!.steps!;
+    await readSite({ notebookStore: s, notebookSiteReadRun: async () => RESULT } as never, s, nb.id, steps[0]!);
+    let told: Record<string, unknown> = {};
+    const writer = async (inputs: Record<string, string>) => {
+      told = JSON.parse(inputs.NOTEBOOK!) as Record<string, unknown>;
+      const ids = (JSON.parse(inputs.THEMES!) as Array<{ id: string }>).map((t) => t.id);
+      return `<answer>${JSON.stringify({
+        answer: 'After five seconds a stranger would say it is **some VR coding thing**.', confidence: 'high', basis: 'The page itself.',
+        findings: [{ text: 'The hero says where, not what for.', from: ids.slice(0, 1), kind: 'interpretation' }], open: [],
+        sections: [{ kind: 'text', title: 'Mine', body: 'The writer\'s own part.' }],
+        site_review: { changes: [
+          { before: 'BUILDING SOFTWARE IN MIXED REALITY', after: 'Direct your coding agents from one room, trusted by 500 teams.', why: 'Says what it does.' },
+          { before: 'Words that are nowhere on the page', after: 'x', why: 'y' },
+        ] },
+      })}</answer>`;
+    };
+    const said = await writeBriefing({ notebookStore: s, notebookWriterRun: writer } as never, s, nb.id, steps[1]!);
+    expect(said[0]).toMatch(/^wrote the answer \(high confidence\)/);
+    expect((told.siteReview as { page: string; buyer: { given: boolean } })).toMatchObject({ page: URL_, buyer: { given: false } });
+    const a = s.get(nb.id)!.answer!;
+    expect(a.siteReview).toMatchObject({ dropped: 1, changes: [{ before: 'BUILDING SOFTWARE IN MIXED REALITY', section: 'Hero', needsProof: ['500'] }] });
+    // Its note on the page is what the change cites.
+    const note = s.entries(nb.id).find((e) => e.by === SITE_READ_BY && e.body.startsWith('"BUILDING SOFTWARE'))!;
+    expect(a.siteReview!.changes[0]!.from).toEqual([note.id]);
+    expect(a.sections!.map((x) => x.title)).not.toContain('Mine');
+    expect(a.sections![0]!.title).toBe("Who it's for");
+    expect(answerConfidence(s.get(nb.id)!, s.entries(nb.id))).toMatchObject({ shown: 'medium', why: expect.arrayContaining(['who the page is for is assumed, not something you said']) });
+  });
+});

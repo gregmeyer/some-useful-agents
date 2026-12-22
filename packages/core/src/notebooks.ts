@@ -555,12 +555,40 @@ export interface NotebookAnswer {
   glance?: NotebookRunbookGlance;
   /** A runbook as a lesson (ADR-0097): what you'll be able to do, what you'll need, how you know you're done, what to remember, what's next, and a self-check. */
   lesson?: NotebookRunbookLesson;
+  /** A site review's changes (ADR-0107): each "before" in the page's own words, checked in code; the verdict is the answer itself. */
+  siteReview?: NotebookSiteReview;
   at: string;
   by: string;
   /** The version a rewrite replaced (its point texts, one level back): what's new and what was dropped. */
   previous?: NotebookWrittenBefore;
   /** Findings (and section steps and rows) you said are wrong: the writer doesn't write them again. Newest last. */
   struck?: string[];
+}
+
+/**
+ * One change a site review recommends (ADR-0107): the page's words now
+ * (`before`, found among its read's checked quotes, so it is the page's
+ * own), what to say instead, and why. Code marks what the `after` adds that
+ * neither the page nor its owner said (`needsProof`), qualifiers it drops
+ * (`drops`), and whether it rests on a buyer the read assumed.
+ */
+export interface NotebookSiteChange {
+  before: string;
+  after: string;
+  why: string;
+  section?: string;
+  viewport?: 'desktop' | 'phone';
+  needsProof?: string[];
+  drops?: string[];
+  assumesBuyer?: boolean;
+  /** The evidence entry the before is (the read's note on that line). */
+  from?: string[];
+}
+
+/** A site review: its changes, most impact first (at most 3), and how many the writer gave that weren't the page's words. */
+export interface NotebookSiteReview {
+  changes: NotebookSiteChange[];
+  dropped?: number;
 }
 
 /** A runbook at a glance: "about 30 min", "first-timer", "a live page at a public URL". Each a short line. */
@@ -1395,6 +1423,8 @@ export interface NotebookGiven {
   why?: string;
   /** Wanted, not needed: its steps don't wait for it, and aren't told it's missing. */
   optional?: boolean;
+  /** An answer in a few words (who a page is for), not a paste: kept as said, never read into a short form. */
+  short?: boolean;
   /** The paste was longer than a notebook keeps: its end is missing. */
   cut?: boolean;
   /** What sua read from `text`: the short form steps receive in its place. */
@@ -1465,7 +1495,7 @@ export function cleanGiven(raw: unknown, now = new Date().toISOString()): Notebo
     const has = Boolean(text) && state === 'given';
     const cut = has && (x.cut === true || (x.text as string).trim().length > NOTEBOOK_GIVEN_MAX);
     const read = has ? cleanGivenRead(x.read, now) : undefined;
-    out.push({ key, label, ...(link ? { link } : {}), ...(has ? { text } : {}), state, ...(why ? { why } : {}), ...(x.optional === true ? { optional: true } : {}), ...(cut ? { cut: true } : {}), ...(read ? { read } : {}), at: typeof x.at === 'string' ? x.at : now });
+    out.push({ key, label, ...(link ? { link } : {}), ...(has ? { text } : {}), state, ...(why ? { why } : {}), ...(x.optional === true ? { optional: true } : {}), ...(x.short === true ? { short: true } : {}), ...(cut ? { cut: true } : {}), ...(read ? { read } : {}), at: typeof x.at === 'string' ? x.at : now });
     if (out.length >= NOTEBOOK_GIVEN_ITEMS_MAX) break;
   }
   return out;
@@ -3369,7 +3399,7 @@ export class NotebookStore {
    * added yourself: kept as given at once (one by that name takes the text).
    * `optional`: wanted, never waited for.
    */
-  addGiven(id: string, g: { label: string; text?: string; link?: string; why?: string; optional?: boolean }): Notebook {
+  addGiven(id: string, g: { label: string; text?: string; link?: string; why?: string; optional?: boolean; short?: boolean }): Notebook {
     const nb = this.mustGet(id);
     const have = nb.given ?? [];
     const { text, ...rest } = g;
@@ -3381,7 +3411,7 @@ export class NotebookStore {
       this.db.prepare('UPDATE notebooks SET given_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify([...have, made]), new Date().toISOString(), id);
       return this.mustGet(id);
     }
-    if (text.trim().length < 20) throw new Error('Paste the text itself (a few lines at least), or choose a file.');
+    if (text.trim().length < (g.short ? 2 : 20)) throw new Error(g.short ? 'Say it in a few words.' : 'Paste the text itself (a few lines at least), or choose a file.');
     if (!was) {
       if (have.length >= NOTEBOOK_GIVEN_ITEMS_MAX) throw new Error(`A notebook keeps up to ${String(NOTEBOOK_GIVEN_ITEMS_MAX)} things you gave it. Remove one under Edit first.`);
       // Something you added unasked is wanted, not needed: a template made from this notebook asks for it without waiting.
@@ -3411,7 +3441,7 @@ export class NotebookStore {
     } else {
       const whole = a.text.trim();
       const text = whole.slice(0, NOTEBOOK_GIVEN_MAX);
-      if (text.length < 20) throw new Error('Paste the text itself (a few lines at least), or choose Go on without it.');
+      if (text.length < (g.short ? 2 : 20)) throw new Error(g.short ? 'Say it in a few words, or choose Go on without it.' : 'Paste the text itself (a few lines at least), or choose Go on without it.');
       next = have.map((x) => { if (x.key !== key) return x; const { read: _old, cut: _cut, ...rest } = x; return { ...rest, text, state: 'given' as const, ...(whole.length > NOTEBOOK_GIVEN_MAX ? { cut: true } : {}), at: now }; });
     }
     this.db.prepare('UPDATE notebooks SET given_json = ?, updated_at = ? WHERE id = ?').run(next.length ? JSON.stringify(next) : null, now, id);

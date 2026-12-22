@@ -141,7 +141,8 @@ export function startGivenRead(ctx: Ctx, notebookId: string, key: string, opts: 
   const store = NotebookStore.fromHandle(ctx.runStore.databaseHandle());
   const nb = store.get(notebookId);
   const g = nb?.given?.find((x) => x.key === key);
-  if (!nb || !g || g.state !== 'given' || !g.text || !readerAgent(ctx) || givenReadState(ctx, notebookId, key)?.status === 'working') return false;
+  // A short answer (who a page is for) is kept as said: there's nothing to read into a short form.
+  if (!nb || !g || g.state !== 'given' || !g.text || g.short || !readerAgent(ctx) || givenReadState(ctx, notebookId, key)?.status === 'working') return false;
   ctx.notebookGivenReads ??= new Map();
   const state: GivenReadState = { since: new Date().toISOString(), status: 'working' };
   const k = stateKey(notebookId, key);

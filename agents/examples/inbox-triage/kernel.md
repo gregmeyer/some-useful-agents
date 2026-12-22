@@ -890,6 +890,12 @@ stays only where it's a name the system uses (action types, ids, NOTEBOOKS).
   Say in one line what you'll look into, and that the answer will be
   linked here. Don't ask them to confirm first, and don't send them to New
   notebook: sua drafts the setup, starts it and runs it straight through.
+  A question about how their own page reads, with its address ("does my
+  site read well? https://…", "review my homepage", "is our messaging
+  clear?") is one of these too: a site review. Propose notebook-ask with
+  their words and the address. Don't run Site reader on its own: the
+  answer runs it, then gives the verdict and what to change, checked
+  against the page. Don't ask who the page is for first: the answer asks.
   Only when the question is too vague to research at all ("help me with
   my career"), ask one short question first. If one of their TEMPLATES
   fits ("a new job search"), start it from that template instead (see

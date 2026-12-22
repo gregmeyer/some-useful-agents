@@ -14,7 +14,8 @@
 import { CARRIED_BY } from './notebook-carry.js';
 import { agentForCopy } from './experiment-copy-agent.js';
 import { notebookAffiliations, optionFacets } from './notebook-widgets.js';
-import { NotebookStore, BRIEFING_PARTS, asksForRunbook, answerSubjects, evidenceOrigin, subjectHost, optionLink, type BriefingRules, givenForStep, givenForSteps, openConflicts, cleanBriefing, cleanAnswer, notebookAmounts, cleanPlan, extractTaggedJson, notebookViewData, rankOptions, type Notebook, type NotebookEntry, type NotebookStep } from '@some-useful-agents/core';
+import { NotebookStore, BRIEFING_PARTS, asksForRunbook, answerSubjects, evidenceOrigin, subjectHost, optionLink, type BriefingRules, givenForStep, givenForSteps, openConflicts, cleanBriefing, cleanAnswer, notebookAmounts, cleanPlan, extractTaggedJson, notebookViewData, rankOptions, cleanSiteReview, siteReviewSections, siteNorm, SITE_READ_BY, type Notebook, type NotebookAnswer, type NotebookEntry, type NotebookStep } from '@some-useful-agents/core';
+import { siteReadGiven } from './notebook-site-read.js';
 import type { getContext } from '../context.js';
 import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
 import { NOTEBOOK_WRITER_ID } from './notebook-step-agents.js';
@@ -135,6 +136,8 @@ export function writerInputs(nb: Notebook, entries: readonly NotebookEntry[], st
       // A briefing on one named thing is written in parts.
       ...(nb.briefOn && step.shape === 'answer' ? { briefingOn: { name: nb.briefOn.name, kind: nb.briefOn.kind, ...(ownHost ? { ownSite: ownHost } : {}), parts: BRIEFING_PARTS.map((p) => ({ part: p.id, title: p.title, covers: p.covers })) } } : {}),
       ...(meeting && Object.keys(meeting).length ? { meeting } : {}),
+      // A site review (ADR-0107): how the page reads, from its read step; the answer is the verdict, with up to 3 changes.
+      ...(nb.siteRead && step.shape === 'answer' ? { siteReview: siteReviewInput(nb) } : {}),
       // A question in parts (ADR-0106): the answer covers each, then concludes across them.
       ...(nb.parts?.length && step.shape === 'answer' ? { parts: nb.parts.map((p) => ({ part: p.id, question: p.question })) } : {}),
       // A runbook's page: its answer is written as one (steps with how, what you'll see and if not; something to copy).
@@ -214,8 +217,10 @@ export async function writeBriefing(ctx: Ctx, store: NotebookStore, notebookId: 
       const block = extractTaggedJson(result, 'answer');
       let raw: unknown;
       try { raw = block ? JSON.parse(block) : undefined; } catch { raw = undefined; }
-      const answer = cleanAnswer(raw, ids, nb.statement || nb.title, NOTEBOOK_WRITER_ID, undefined, { criteria: nb.criteria.map((c) => c.text), amounts: notebookAmounts(nb), ...(nb.briefOn && step.shape === 'answer' ? { briefing: briefingRules(nb, entries) } : {}) });
-      if (!answer) return [`${NOTEBOOK_WRITER_ID}: no ${step.shape === 'writeup' ? 'write-up' : 'answer'} came back`];
+      const cleaned = cleanAnswer(raw, ids, nb.statement || nb.title, NOTEBOOK_WRITER_ID, undefined, { criteria: nb.criteria.map((c) => c.text), amounts: notebookAmounts(nb), ...(nb.briefOn && step.shape === 'answer' ? { briefing: briefingRules(nb, entries) } : {}) });
+      if (!cleaned) return [`${NOTEBOOK_WRITER_ID}: no ${step.shape === 'writeup' ? 'write-up' : 'answer'} came back`];
+      // A site review: its changes checked against the page, and its parts laid out in code from the read (ADR-0107).
+      const answer = nb.siteRead && step.shape === 'answer' ? withSiteReview(cleaned, raw, nb, entries) : cleaned;
       store.setAnswer(nb.id, answer);
       const parts = (answer.sections ?? []).map((x) => x.title.toLowerCase());
       return [`wrote the ${step.shape === 'writeup' ? 'write-up' : 'answer'} (${answer.confidence} confidence) with ${String(answer.findings.length)} finding${answer.findings.length === 1 ? '' : 's'}${parts.length ? `, and ${parts.join(', ')}` : ''}`];
@@ -286,3 +291,39 @@ export async function strikePoints(ctx: Ctx, store: NotebookStore, notebookId: s
     return [struck, `${NOTEBOOK_WRITER_ID}: ${err instanceof Error ? err.message.slice(0, 120) : 'it failed'}`];
   }
 }
+
+/** What the writer is told about the page a site review is of: the read, and the rules for its changes (ADR-0107). */
+export function siteReviewInput(nb: Notebook): Record<string, unknown> {
+  const r = nb.siteRead!;
+  const given = siteReadGiven(nb);
+  return {
+    page: r.url, readOn: r.at.slice(0, 10),
+    buyer: r.buyer ?? null, goal: r.goal ?? null, ...(given.TRAFFIC ? { traffic: given.TRAFFIC } : {}),
+    firstScreen: r.firstScreen, works: r.works, observations: r.observations, cta: r.cta ?? null,
+    proof: r.proof, objections: r.objections, jargon: r.jargon, has: r.has, couldntSee: r.couldntSee,
+  };
+}
+
+/**
+ * An answer as a site review: the writer's changes kept only where code
+ * stands behind them, and the review's parts, built from the read, in place
+ * of any sections the writer wrote. Pure.
+ */
+export function withSiteReview(answer: NotebookAnswer, raw: unknown, nb: Notebook, entries: readonly NotebookEntry[]): NotebookAnswer {
+  const read = nb.siteRead!;
+  const notes = new Map<string, string>();
+  for (const e of entries) {
+    if (e.by !== SITE_READ_BY) continue;
+    const q = /^"([^"]+)"/.exec(e.body)?.[1];
+    if (q && !notes.has(siteNorm(q))) notes.set(siteNorm(q), e.id);
+  }
+  const evidence = (q: string) => notes.get(siteNorm(q));
+  // What the page and its owner said: the page's text (read when the question named it), the read's quotes, what was given.
+  const corpus = (nb.given ?? []).filter((g) => g.state === 'given' && g.text).map((g) => g.text!).join('\n');
+  const v = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+  const review = cleanSiteReview(v.site_review ?? v.siteReview, read, corpus, evidence);
+  const { sections: _writers, siteReview: _was, ...rest } = answer;
+  const sections = siteReviewSections(read, review, evidence, siteReadGiven(nb).TRAFFIC || undefined);
+  return { ...rest, ...(review ? { siteReview: review } : {}), ...(sections.length ? { sections } : {}) };
+}
+

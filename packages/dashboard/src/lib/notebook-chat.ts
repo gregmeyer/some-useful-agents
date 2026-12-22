@@ -496,6 +496,16 @@ export function notebookThread(ctx: Ctx, nb: Notebook): string | undefined {
  * say first. Plain words, no tool or field names.
  */
 export function notebookGreeting(nb: Notebook, hasOptions = false): string {
+  // A site review (ADR-0107): what it will do with the page, and the one thing that sharpens it.
+  const read = nb.steps?.[0]?.kind === 'read' ? nb.steps[0] : undefined;
+  if (read) {
+    const host = (() => { try { return new URL(read.page ?? '').hostname.replace(/^www\./, ''); } catch { return 'the page'; } })();
+    return [
+      `I've started **${nb.title}**. I'll read ${host} the way a first-time visitor does, on a desktop and a phone, then write how it reads and the changes that would help most, each checked against the page's own words.`,
+      '',
+      "**Who is the page for, and what should it get them to do?** Tell me in a few words, here or at the top of the answer. I don't need it to start: without it, I'll work it out from the page and say that I did.",
+    ].join('\n');
+  }
   const tracked = nb.fields.filter((f) => f.role !== 'image' && f.type !== 'image').map((f) => f.label.toLowerCase());
   const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
   const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
