@@ -52,8 +52,8 @@ describe('Make a poster', () => {
     const nb = store.create({ title: 'Settle the hot dog' } as never);
     store.setAnswer(nb.id, { question: 'Is a hot dog a sandwich?', by: 'agent:notebook-writer', text: 'Yes, by the dictionary.', confidence: 'medium', basis: 'Dictionaries.', findings: [], open: [], at: new Date().toISOString() });
     const page = await get(app, `/notebooks/${nb.id}/tldr`);
-    expect(page).toContain('No page was named, so it shows what the answer is about: a free photo with its credit, or a drawing when no photo fits.');
-    expect(page).toContain('Make a poster</button>');
+    expect(page).toContain('marks up a free photo of what the answer is about, credited (or a drawing when none fits)');
+    expect(page).toContain('>Illustrated poster</button>');
     expect(asksForPoster('make an annotated tldr')).toBe(true);
     expect(asksForPoster('Make it a poster')).toBe(true);
     expect(asksForPoster('Make it suitable for sharing on LinkedIn')).toBe(false);
@@ -64,9 +64,10 @@ describe('Make a poster', () => {
       for (let i = 0; i < 100 && ctx.notebookPosters?.get(nb.id)?.status === 'working'; i++) await new Promise((r) => setTimeout(r, 20));
       expect(ran).toBe('');
     } finally { ctx.notebookPosterRun = undefined; }
-    // Not answered yet: the page says why, and so does a typed ask.
+    // Not answered yet: no poster pill, and a typed ask says why.
     const bare = store.create({ title: 'Nothing written yet' } as never);
-    expect(await get(app, `/notebooks/${bare.id}/tldr`)).toContain('There is no written answer to make a poster of yet.');
+    expect(await get(app, `/notebooks/${bare.id}/tldr`)).not.toContain('Illustrated poster');
+    expect(decodeURIComponent((await post(app, `/notebooks/${bare.id}/tldr/redraw`, { ask: 'Make it an illustrated poster' })).headers.location)).toContain('There is no written answer to make a poster of yet.');
   });
 
   it('from the TL;DR page: it works in the background, files the picture, and the poster becomes the whole card', async () => {
@@ -80,10 +81,12 @@ describe('Make a poster', () => {
     ctx.notebookPosterRun = async (inputs) => { seen.push(inputs); await gate; return { runId: 'run-poster-1', status: 'completed', result: JSON.stringify({ title: nb.title, graphic_path: file }) }; };
     try {
       const page = await get(app, `/notebooks/${nb.id}/tldr`);
-      expect(page).toContain('Make a poster');
+      // A pill among the other ways to draw it, which asks the redraw for the poster.
+      expect(page).toContain('value="Make it an illustrated poster"');
+      expect(page).toContain('<strong>rooms.example</strong>, the page you named');
+      expect(page).not.toContain('nbt__poster');
       const before = /tldr\.png\?v=([^"&]+)/.exec(page)![1];
-      expect(page).toContain(`action="/notebooks/${nb.id}/tldr/poster"`);
-      const res = await post(app, `/notebooks/${nb.id}/tldr/poster`);
+      const res = await post(app, `/notebooks/${nb.id}/tldr/redraw`, { ask: 'Make it an illustrated poster' });
       expect(res.headers.location).toBe(`/notebooks/${nb.id}/tldr`);
       expect((await request(app).get(`/notebooks/${nb.id}/tldr/state`).set('Host', `127.0.0.1:${PORT}`).set('Cookie', COOKIE)).body).toEqual({ status: 'working' });
       expect(await get(app, `/notebooks/${nb.id}/tldr`)).toContain('sua is drawing a poster');

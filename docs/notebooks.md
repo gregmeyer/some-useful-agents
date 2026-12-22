@@ -342,7 +342,7 @@ To have one **drawn** (pictures, not text in boxes), ask for an illustration, il
 5. **The drawing.** Fable draws it in the `annotated-page` form, with the screenshot in the drawing ([pictures from the same run](tools/picture-from-svg.md#pictures-from-the-same-run)), washed back so the point leads. A ring goes only where a phrase was found, and every note sits on a solid callout with its source. It looks at a draft once and fixes it.
 6. **Code checks the drawing.** Numbers on it must be the answer's, quotes must be the page's or the answer's, and the screenshot must be in it. One fix is tried when something's wrong; then it's kept, or there's no poster.
 
-It takes about the time and cost of an artboard: on the AgentVision answer, about four minutes and $1.64. You start it from an answer's TL;DR page, with **Make a poster** (see [The TL;DR picture](#the-tldr-picture)).
+It takes about the time and cost of an artboard: on the AgentVision answer, about four minutes and $1.64. You start it from an answer's TL;DR page, with **Illustrated poster** (see [The TL;DR picture](#the-tldr-picture)).
 
 **What it shows when no page was named.** A screenshot only when the question named a page. With none, it shows what the answer is about, with its parts ringed (for "is a hot dog a sandwich?", the split roll and the filling):
 
@@ -739,7 +739,7 @@ The picture is 2160 pixels wide (twice the card, so text stays sharp), in the li
 
 **An illustration drawn for the answer.** A picture added to the answer (an artboard an agent drew for it, under **Pictures** on its page; see [Pictures an agent made](#pictures-an-agent-made)) is one of the TL;DR picture's photos: the newest one. Between it and a picture chosen for the notebook ("use this photo"), whichever was put there last leads, so a new artboard takes over from an older photo, and choosing a photo after it puts the photo back in front. It's drawn whole on white, never cropped, and credited to what drew it ("Drawn by Artboard illustrator"); a cover with the headline over its picture puts the words under an illustration instead, so they don't cover its panels. The same goes for the card on the page, in the brief and in the PDF.
 
-**Make a poster.** For a written answer whose question named a page, the TL;DR picture's page (**Redraw…**) offers **Make a poster**: sua's [answer poster](#pictures-an-agent-made) draws the answer as one picture. Its point comes first and biggest, then the numbers behind it, then the page itself, marked where the answer speaks to it. It's set in the answer page's look: its fonts and colours, your brand theme's when you have one.
+**Illustrated poster.** For a written answer, the TL;DR picture's page (**Redraw…**) offers **Illustrated poster** first among its ways to draw it, or you can type "make it a poster". sua's [answer poster](#pictures-an-agent-made) draws the answer as one picture. Its point comes first and biggest, then the numbers or quoted lines behind it, then a picture marked where the answer speaks to it: the page you named, or a free photo (or a drawing) of what the answer is about. It's set in the answer page's look: its fonts and colours, your brand theme's when you have one.
 
 - **How it runs:** in the background, in about five minutes. Its cost counts toward the question's budget, and it doesn't start once that's spent.
 - **Where it goes:** it's filed under **Pictures**, and while it's the newest picture it is the whole TL;DR card, edge to edge, with one line under it saying what drew it and when.
