@@ -78,6 +78,14 @@ function define(name, tag, schema, styles, render, extra = {}) {
   return { ...api, tagName: tag };
 }
 
+// Printing (or saving as PDF) shows every fold open, inside every component too, then puts them back (ADR-0110).
+if (typeof window !== 'undefined' && !window.__suaPrintFolds) {
+  window.__suaPrintFolds = true;
+  const walk = (root, fn) => { root.querySelectorAll('details').forEach(fn); root.querySelectorAll('*').forEach((el) => { if (el.shadowRoot) walk(el.shadowRoot, fn); }); };
+  window.addEventListener('beforeprint', () => walk(document, (d) => { if (!d.open) { d.open = true; d.dataset.printOpened = '1'; } }));
+  window.addEventListener('afterprint', () => walk(document, (d) => { if (d.dataset.printOpened) { d.open = false; delete d.dataset.printOpened; } }));
+}
+
 const Metric = define('Metric', 'sua-a2ui-metric',
   Common.extend({ label: Str, value: Str, unit: Str.optional(), delta: Str.optional(), tone: Str.optional() }).strict(),
   css`
@@ -869,6 +877,30 @@ const said = (v) => {
   return '';
 };
 const boldOnly = (s) => esc(s).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+// An answer's lead past OPEN_PROSE_WORDS shows its first two sentences, the rest under "Read all" (ADR-0110); what's unsure is in `next`, always shown.
+const calloutLong = (t) => wordsOf(t).length > OPEN_PROSE_WORDS;
+/** Sentences, never split inside a quote or a **bold** run. */
+function sentencesOf(t) {
+  const out = []; let cur = ''; let quote = false; let bold = false;
+  const str = String(t);
+  for (let i = 0; i < str.length; i++) {
+    const c = str[i];
+    cur += c;
+    if (c === '*' && str[i + 1] === '*') { bold = !bold; cur += '*'; i++; continue; }
+    if (c === '"' ) quote = !quote; else if (c === '“') quote = true; else if (c === '”') quote = false;
+    if (!quote && !bold && /[.!?]/.test(c) && (i + 1 >= str.length || /\s/.test(str[i + 1]))) { out.push(cur.trim()); cur = ''; }
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function calloutShort(t) {
+  let two = sentencesOf(t).slice(0, 2).join(' ');
+  const w = wordsOf(two);
+  if (w.length > OPEN_PROSE_WORDS) two = `${w.slice(0, OPEN_PROSE_WORDS).join(' ')}…`;
+  // A bold run the cut left open is closed, so no stray asterisks show.
+  if ((two.match(/\*\*/g) ?? []).length % 2) two += '**';
+  return two;
+}
 const Callout = define('Callout', 'sua-a2ui-callout',
   Common.extend({ label: Str.optional(), text: Str, next: Str.optional(), nextLabel: Str.optional(), image: Str.optional() }).strict(),
   css`
@@ -882,9 +914,12 @@ const Callout = define('Callout', 'sua-a2ui-callout',
     .text { margin: 8px 0 0; font-size: var(--font-size-lg, 17px); line-height: 1.45; color: var(--color-text); }
     .text strong { font-weight: 600; }
     .next { margin: 8px 0 0; font-size: var(--font-size-sm); color: var(--color-text-muted); }
-    .next b { color: var(--color-text); }`,
-  function () { const img = this.controller?.props?.image; const photo = typeof img === 'string' && /^\/notebooks\/[^/]+\/entries\/[^/]+\/photo$/.test(img); return html`<div class="box">${typeof img === 'string' && (photo || /^data:image\/svg\+xml;base64,/.test(img)) ? html`<img class="art${photo ? ' photo' : ''}" src=${img} alt="">` : nothing}${said(this.controller?.props?.label) ? html`<div class="label">${said(this.controller.props.label)}</div>` : nothing}<p class="text"></p>${said(this.controller?.props?.next) ? html`<p class="next"><b>${said(this.controller.props.nextLabel) || 'Next:'}</b> ${said(this.controller.props.next)}</p>` : nothing}</div>`; },
-  { updated() { const el = this.renderRoot.querySelector('.text'); const v = said(this.controller?.props?.text); if (el && el.__v !== v) { el.innerHTML = boldOnly(v); el.__v = v; } } });
+    .next b { color: var(--color-text); }
+    .readall { margin-top: 6px; background: none; border: 0; padding: 0; color: var(--color-primary); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+    .text.print { display: none; }
+    @media print { .readall, .text.screen { display: none; } .text.print { display: block; } }`,
+  function () { const img = this.controller?.props?.image; const photo = typeof img === 'string' && /^\/notebooks\/[^/]+\/entries\/[^/]+\/photo$/.test(img); return html`<div class="box">${typeof img === 'string' && (photo || /^data:image\/svg\+xml;base64,/.test(img)) ? html`<img class="art${photo ? ' photo' : ''}" src=${img} alt="">` : nothing}${said(this.controller?.props?.label) ? html`<div class="label">${said(this.controller.props.label)}</div>` : nothing}<p class="text screen"></p><p class="text print"></p>${calloutLong(said(this.controller?.props?.text)) && !this._all ? html`<button type="button" class="readall" @click=${() => { this._all = true; this.requestUpdate(); }}>Read all</button>` : nothing}${said(this.controller?.props?.next) ? html`<p class="next"><b>${said(this.controller.props.nextLabel) || 'Next:'}</b> ${said(this.controller.props.next)}</p>` : nothing}</div>`; },
+  { updated() { const el = this.renderRoot.querySelector('.text.screen'); const pr = this.renderRoot.querySelector('.text.print'); const full = said(this.controller?.props?.text); const v = this._all || !calloutLong(full) ? full : calloutShort(full); if (el && el.__v !== v) { el.innerHTML = boldOnly(v); el.__v = v; } if (pr && pr.__v !== full) { pr.innerHTML = boldOnly(full); pr.__v = full; } } });
 
 const StatStrip = define('StatStrip', 'sua-a2ui-stat-strip',
   Common.extend({ items: CommonSchemas.DynamicValue }).strict(),
@@ -1267,7 +1302,7 @@ const TRACED = {
   unverified: ['Unverified', 'The quotes it cites weren\u2019t found on their pages, or the pages couldn\u2019t be read'],
 };
 const Agenda = define('Agenda', 'sua-a2ui-agenda',
-  Common.extend({ points: CommonSchemas.DynamicValue, questions: CommonSchemas.DynamicValue.optional(), maxQuestions: z.number().int().min(1).max(20).optional(), watch: CommonSchemas.DynamicValue.optional(), title: Str.optional(), check: z.boolean().optional(), copy: z.boolean().optional(), editHref: Str.optional(), replaceHref: Str.optional(), variant: z.enum(['list', 'numerals']).optional(), questionsLabel: Str.optional(), watchLabel: Str.optional(), empty: Str.optional() }).strict(),
+  Common.extend({ points: CommonSchemas.DynamicValue, questions: CommonSchemas.DynamicValue.optional(), maxQuestions: z.number().int().min(1).max(20).optional(), maxPoints: z.number().int().min(1).max(50).optional(), watch: CommonSchemas.DynamicValue.optional(), title: Str.optional(), check: z.boolean().optional(), copy: z.boolean().optional(), editHref: Str.optional(), replaceHref: Str.optional(), variant: z.enum(['list', 'numerals']).optional(), questionsLabel: Str.optional(), watchLabel: Str.optional(), empty: Str.optional() }).strict(),
   css`${sectionHead}
     .top { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
     .top .h { margin: 0; }
@@ -1307,6 +1342,8 @@ const Agenda = define('Agenda', 'sua-a2ui-agenda',
     .watch li::marker { color: var(--color-warn); }
     .more { all: unset; cursor: pointer; display: block; margin: -8px 0 16px; font-size: var(--font-size-xs); color: var(--color-primary); }
     .more:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+    li.extra { display: none; }
+    @media print { li.extra { display: list-item; } .more { display: none; } }
     /* numerals: large teal numbers, the points as headlines. */
     .numerals ol { gap: 16px; }
     .numerals ol li { grid-template-columns: 44px minmax(0, 1fr); }
@@ -1337,14 +1374,14 @@ const Agenda = define('Agenda', 'sua-a2ui-agenda',
     const replace = p.replaceHref && safeUrl(p.replaceHref) ? p.replaceHref : '';
     return html`<div class="${[p.variant === 'numerals' ? 'numerals' : '', replace ? 'swaps' : ''].filter(Boolean).join(' ')}">
       <div class="top"><h4 class="h">${p.title ?? 'Talking points'}</h4>${this._copied ? html`<span class="status" role="status">${this._copied}</span>` : nothing}<span class="acts">${p.editHref && safeUrl(p.editHref) ? html`<a class="copy" href=${p.editHref}>Edit</a>` : nothing}${p.copy === false ? nothing : html`<button type="button" class="copy" @click=${copy}>Copy as text</button>`}</span></div>
-      ${points.length ? html`<ol>${points.map((pt, i) => html`<li class="${checkable && done.has(pt.text) ? 'done' : ''}">
+      ${points.length ? html`<ol>${points.map((pt, i) => html`<li class="${[checkable && done.has(pt.text) ? 'done' : '', p.maxPoints && !this._allP && i >= p.maxPoints ? 'extra' : ''].filter(Boolean).join(' ')}">
         ${checkable
           ? html`<label class="pt"><input class="sr" type="checkbox" .checked=${done.has(pt.text)} @change=${(e) => tick(pt.text, e.target.checked)}><span class="num" title="Tick it off">${done.has(pt.text) ? '✓' : i + 1}</span><span class="t">${pt.text}</span></label>`
           : html`<div class="pt"><span class="num">${i + 1}</span><span class="t">${pt.text}</span></div>`}
         ${replace ? html`<form class="swap" method="POST" action=${replace}><input type="hidden" name="at" value=${String(i)}><input type="hidden" name="text" value=${pt.text}><button type="submit" class="copy" title="Strike this point; sua writes a new one in its place">Replace</button></form>` : nothing}
         ${pt.note ? html`<div class="note">${pt.note}</div>` : nothing}
         ${refs(pt).length || TRACED[pt.trace] ? html`<div class="refs">${TRACED[pt.trace] ? html`<details class="tr-d"><summary class="tr tr--${pt.trace}" title=${TRACED[pt.trace][1]}>${TRACED[pt.trace][0]}</summary><span class="card">${TRACED[pt.trace][1]}.</span></details>` : nothing}${refs(pt).map(refLink)}</div>` : nothing}
-      </li>`)}</ol>` : nothing}
+      </li>`)}</ol>${p.maxPoints && !this._allP && points.length > p.maxPoints ? html`<button type="button" class="more" @click=${() => { this._allP = true; this.requestUpdate(); }}>Show ${points.length - p.maxPoints} more</button>` : nothing}` : nothing}
       ${questions.length ? html`<h4 class="h">${p.questionsLabel ?? 'Questions to ask'}</h4><ul>${questions.slice(0, this._allQ ? questions.length : maxQ).map((q) => html`<li>${q.text}${q.href && safeUrl(q.href) && q.label ? html` <span class="refs">${outLink(q.href, q.label)}</span>` : nothing}</li>`)}</ul>
         ${!this._allQ && questions.length > maxQ ? html`<button type="button" class="more" @click=${() => { this._allQ = true; this.requestUpdate(); }}>Show ${questions.length - maxQ} more</button>` : nothing}` : nothing}
       ${watch.length ? html`<h4 class="h">${p.watchLabel ?? 'Watch out for'}</h4><ul class="watch">${watch.map((w) => html`<li>${w.text}</li>`)}</ul>` : nothing}
@@ -1510,6 +1547,31 @@ const boldParts = (s) => String(s ?? '').split(/\*\*([^*\n]+)\*\*/g).map((t, i) 
 // styles and drawing are shared by AnswerSections (several parts) and Figure
 // (one part, drawn large as a page's hero).
 const sectionStyles = css`${sectionHead}
+  /* ADR-0110: folds whose closed line is the part's point; clipped cells and prose; rows past five. */
+  details.fold { border-top: 1px solid var(--color-border); }
+  details.fold > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-3, 12px); padding: var(--space-2, 8px) 0; }
+  details.fold > summary::-webkit-details-marker, details.fold > summary::marker { display: none; content: ''; }
+  details.fold > summary .h { margin: 0; flex: 0 0 auto; font-size: 12px; }
+  details.fold > summary .h::before { content: '▸'; display: inline-block; width: 1.1em; color: var(--color-text-muted); transition: transform 150ms ease; }
+  details.fold[open] > summary .h::before { transform: rotate(90deg); }
+  details.fold > summary .gist { flex: 1 1 18rem; min-width: 0; color: var(--color-text-muted); font-size: var(--font-size-sm); }
+  details.fold[open] > summary .gist { display: none; }
+  details.fold > summary::before, details.clip > summary::before, details.readall > summary::before { content: none; }
+  details.fold.sec, .sec + details.fold.sec { margin-top: 0; padding-top: 0; }
+  details.fold + details.fold { border-top: 1px solid var(--color-border); }
+  details.fold > summary { margin: 0; text-transform: none; letter-spacing: normal; font-size: inherit; color: inherit; }
+  details.clip > summary, details.readall > summary { margin: 0; text-transform: none; letter-spacing: normal; font-size: inherit; }
+  details.clip > summary, details.readall > summary { list-style: none; cursor: pointer; }
+  details.clip > summary::-webkit-details-marker, details.readall > summary::-webkit-details-marker, details.clip > summary::marker, details.readall > summary::marker { display: none; content: ''; }
+  details.clip > summary, details.readall > summary { color: inherit; }
+  details.clip[open] > summary, details.readall[open] > summary { display: none; }
+  .more { color: var(--color-primary); font-size: var(--font-size-sm); white-space: nowrap; }
+  ul.list { margin: var(--space-2, 8px) 0 0; padding-left: 1.2em; }
+  ul.list li { margin: 2px 0; }
+  .rows:not(.all) .extra { display: none; }
+  .rows:not(.all) .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .showmore { margin-top: var(--space-2, 8px); background: none; border: 0; padding: 0; color: var(--color-primary); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+  @media print { .rows .clamp { display: inline !important; -webkit-line-clamp: unset !important; overflow: visible !important; } .rows .extra { display: revert !important; } .showmore { display: none; } details::details-content { content-visibility: visible; display: block; } details.clip > summary, details.readall > summary { display: none; } details.fold > summary .gist { display: none; } }
     .sec + .sec { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--color-border); }
     ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 12px; }
     ol.steps > li { counter-increment: step; display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: 2px 10px; }
@@ -1905,6 +1967,33 @@ function runbookFixes(x) {
     return html`<div class="r"><div class="sym">${boldParts(cells[0] ?? '')}</div><div class="fix">${boldParts(cells[f] ?? '')}</div>${cause.length ? html`<div class="cause">${cols.length > 2 ? html`${cols.find((_, i) => i !== 0 && i !== f) ?? ''}: ` : nothing}${cause.map((c, i) => html`${i ? ' · ' : ''}${boldParts(c)}`)}</div>` : nothing}${refs(r)}</div>`;
   })}</div>${x.note ? html`<p class="foot">${x.note}</p>` : nothing}${Array.isArray(x.refs) && x.refs.length ? html`<div class="foot every">Every row: ${refs(x)}</div>` : nothing}`;
 }
+// How much a written part shows open (ADR-0110; core notebook-density.ts): a table's first rows, a cell's first words,
+// prose's first words. The rest is one press away, and printed whole.
+const OPEN_ROWS = 5;
+const OPEN_CELL_WORDS = 14;
+const OPEN_PROSE_WORDS = 80;
+const wordsOf = (t) => String(t ?? '').split(/\s+/).filter(Boolean);
+/** A cell: its first words, the whole of it one press away. */
+function clipCell(text) {
+  return html`<span class="clamp">${boldParts(text ?? '')}</span>`;
+}
+/** Whether a table has more to show than its open view: rows past OPEN_ROWS, or a cell past OPEN_CELL_WORDS. */
+const tableHides = (rows) => rows.length > OPEN_ROWS || rows.some((r) => (r.cells ?? []).some((c) => wordsOf(c).length > OPEN_CELL_WORDS + 4));
+/** Prose: "- " lines as a list; past OPEN_PROSE_WORDS, the rest under "Read all". */
+function proseBody(body) {
+  const lines = String(body ?? '').split('\n');
+  const items = lines.filter((l) => /^\s*[-•]\s+/.test(l));
+  const lead = lines.filter((l) => !/^\s*[-•]\s+/.test(l)).join('\n').trim();
+  const list = items.length ? html`<ul class="list">${items.map((l) => html`<li>${boldParts(l.replace(/^\s*[-•]\s+/, ''))}</li>`)}</ul>` : nothing;
+  const w = wordsOf(lead);
+  const para = !lead ? nothing : w.length <= OPEN_PROSE_WORDS + 15 ? html`<p class="body">${boldParts(lead)}</p>`
+    : html`<details class="readall"><summary><p class="body">${boldParts(w.slice(0, OPEN_PROSE_WORDS).join(' '))}… <span class="more">Read all</span></p></summary><p class="body">${boldParts(lead)}</p></details>`;
+  return html`${para}${list}`;
+}
+/** Rows past OPEN_ROWS stay hidden until "Show N more" (print shows them). */
+const extraRow = (i) => (i >= OPEN_ROWS ? 'extra' : '');
+const showMore = (rows) => (tableHides(rows) ? html`<button type="button" class="showmore" @click=${(e) => { e.currentTarget.closest('.rows')?.classList.add('all'); e.currentTarget.remove(); }}>${rows.length > OPEN_ROWS ? `Show all ${rows.length} rows, in full` : 'Show in full'}</button>` : nothing);
+
 /** One written part: steps numbered, a table (as a grid, or as ruled decision rows when `rubric`: true, or "auto" and it reads as one), a diagram, a paragraph. `style: "runbook"`: steps as cards, a what-goes-wrong table as symptom → fix. */
 function drawPart(x, { rubric = false, host, style } = {}) {
   const refs = sectionRefs;
@@ -1921,17 +2010,17 @@ function drawPart(x, { rubric = false, host, style } = {}) {
     const every = Array.isArray(x.refs) && x.refs.length ? html`<div class="foot every">Every row: ${refs(x)}</div>` : nothing;
     // A rubric: each row reads "if… → then…", with why beneath; the first column is the condition.
     if ((rubric === true || (rubric === 'auto' && looksLikeRubric(cols))) && cols.length >= 2) {
-      return html`<div class="rubric">${(x.rows ?? []).map((r) => html`<div class="r"><div class="if">${boldParts(r.cells?.[0] ?? '')}</div><div class="then">${boldParts(r.cells?.[1] ?? '')}</div>${cols.length > 2 && (r.cells ?? []).slice(2).some(Boolean) ? html`<div class="why">${(r.cells ?? []).slice(2).filter(Boolean).map((c, i) => html`${i ? ' · ' : ''}${boldParts(c)}`)}</div>` : nothing}${refs(r)}</div>`)}</div>${x.note ? html`<p class="foot">${x.note}</p>` : nothing}${every}`;
+      return html`<div class="rows"><div class="rubric">${(x.rows ?? []).map((r, ri) => html`<div class="r ${extraRow(ri)}"><div class="if">${clipCell(r.cells?.[0] ?? '')}</div><div class="then">${clipCell(r.cells?.[1] ?? '')}</div>${cols.length > 2 && (r.cells ?? []).slice(2).some(Boolean) ? html`<div class="why">${(r.cells ?? []).slice(2).filter(Boolean).map((c, i) => html`${i ? ' · ' : ''}${clipCell(c)}`)}</div>` : nothing}${refs(r)}</div>`)}</div>${showMore(x.rows ?? [])}</div>${x.note ? html`<p class="foot">${x.note}</p>` : nothing}${every}`;
     }
-    return html`<div class="wrap"><table><thead><tr>${cols.map((c) => html`<th scope="col">${c}</th>`)}</tr></thead><tbody>${(x.rows ?? []).map((r) => html`<tr>${cols.map((_, i) => html`<td>${boldParts(r.cells?.[i] ?? '')}${i === cols.length - 1 ? refs(r) : nothing}</td>`)}</tr>`)}</tbody></table></div>${x.note ? html`<p class="foot">${x.note}</p>` : nothing}${every}`;
+    return html`<div class="rows"><div class="wrap"><table><thead><tr>${cols.map((c) => html`<th scope="col">${c}</th>`)}</tr></thead><tbody>${(x.rows ?? []).map((r, ri) => html`<tr class=${extraRow(ri)}>${cols.map((_, i) => html`<td>${clipCell(r.cells?.[i] ?? '')}${i === cols.length - 1 ? refs(r) : nothing}</td>`)}</tr>`)}</tbody></table></div>${showMore(x.rows ?? [])}</div>${x.note ? html`<p class="foot">${x.note}</p>` : nothing}${every}`;
   }
   if (x.kind === 'diagram') return html`${drawDiagram(x.diagram, host, x.key)}${x.caption ? html`<p class="cap">${x.caption}</p>` : nothing}`;
   // A paragraph of a subject briefing says which sources it rests on.
-  return html`<p class="body">${boldParts(x.body)}</p>${Array.isArray(x.refs) && x.refs.length ? html`<div class="foot">${refs(x)}</div>` : nothing}`;
+  return html`${proseBody(x.body)}${Array.isArray(x.refs) && x.refs.length ? html`<div class="foot">${refs(x)}</div>` : nothing}`;
 }
 
 const AnswerSections = define('AnswerSections', 'sua-a2ui-answer-sections',
-  Common.extend({ sections: CommonSchemas.DynamicValue, title: Str.optional(), empty: Str.optional(), only: z.array(Str).optional(), rest: z.boolean().optional(), skip: z.array(Str).optional(), rubric: z.union([z.boolean(), z.literal('auto')]).optional(), roles: z.array(Str).optional(), style: z.literal('runbook').optional(), skipRoles: z.array(Str).optional() }).strict(),
+  Common.extend({ sections: CommonSchemas.DynamicValue, title: Str.optional(), empty: Str.optional(), only: z.array(Str).optional(), open: z.array(Str).max(2).optional(), rest: z.boolean().optional(), skip: z.array(Str).optional(), rubric: z.union([z.boolean(), z.literal('auto')]).optional(), roles: z.array(Str).optional(), style: z.literal('runbook').optional(), skipRoles: z.array(Str).optional() }).strict(),
   sectionStyles,
   function (p) {
     const given = (Array.isArray(p.sections) ? p.sections : []).filter((x) => x && typeof x.title === 'string');
@@ -1949,7 +2038,15 @@ const AnswerSections = define('AnswerSections', 'sua-a2ui-answer-sections',
     if (!sections.length) return only || skip.length ? nothing : html`<p class="empty">${p.empty ?? 'Nothing more yet.'}</p>`;
     // One part by role ("The steps"): the panel's title says it, unless there are several.
     const bare = untitled || (!!roles && sections.length === 1);
-    return html`<div>${sections.map((x) => html`<section class="sec">${bare ? nothing : html`<h4 class="h">${x.title}</h4>`}${drawPart(x, { rubric: p.rubric === 'auto' ? 'auto' : !!p.rubric, host: this, style: p.style })}</section>`)}</div>`;
+    // A part code folded (ADR-0110) stays folded, its point in its closed line, unless the layout names it: placed alone ("only"), or in "open".
+    const opened = new Set([...(only ?? []), ...(Array.isArray(p.open) ? p.open.slice(0, 2) : [])]);
+    const draw = (x) => drawPart(x, { rubric: p.rubric === 'auto' ? 'auto' : !!p.rubric, host: this, style: p.style });
+    // The open parts first, then every fold as one list (whatever order the parts came in).
+    const shut = (x) => !!x.fold && !opened.has(x.key);
+    const ordered = [...sections.filter((x) => !shut(x)), ...sections.filter(shut)];
+    return html`<div>${ordered.map((x) => (x.fold && !opened.has(x.key)
+      ? html`<details class="sec fold"><summary><span class="h">${x.title}</span>${x.gist ? html`<span class="gist">${x.gist}</span>` : nothing}</summary>${draw(x)}</details>`
+      : html`<section class="sec">${bare ? nothing : html`<h4 class="h">${x.title}</h4>`}${draw(x)}</section>`))}</div>`;
   });
 
 // A runbook read as a lesson (ADR-0097): what you'll make and be able to do,

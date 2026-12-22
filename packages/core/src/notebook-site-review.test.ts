@@ -112,6 +112,21 @@ describe('a site review of a page with others one click away (ADR-0109)', () => 
   });
 });
 
+describe('a site review\'s parts on the page (ADR-0110)', () => {
+  it('shows the changes and folds the read, each folded part naming its worst thing in its closed line', () => {
+    const review = cleanSiteReview({ changes: [{ before: 'BUILDING SOFTWARE IN MIXED REALITY', after: 'Direct your coding agents from one room.', why: 'Says what it does.' }] }, READ, PAGE)!;
+    const s = siteReviewSections(READ, review);
+    const by = Object.fromEntries(s.map((x) => [x.key, x]));
+    expect(by['site-changes']).toMatchObject({ place: 'changes', gist: 'say "Direct your coding agents from one room."' });
+    expect(by['site-five-second']).toMatchObject({ place: 'read', gist: 'a stranger says "Some VR coding thing?", not what it means' });
+    expect(by['site-cta']!.gist).toBe('"Request beta access": nothing says what happens next');
+    expect(by['site-proof']!.gist).toBe('no pricing on the page; 1 claims unbacked');
+    expect(by['site-jargon']!.gist).toBe('"Context Orb" unexplained');
+    expect(by['site-unseen']).toMatchObject({ place: 'appendix', gist: 'The demo panel stayed blank' });
+    expect(by['site-objections']!.gist).toBe('each question answered');
+  });
+});
+
 describe('a site review\'s confidence', () => {
   const ev = (id: string, by: string, source: string): NotebookEntry => ({ id, notebookId: 'n', kind: 'evidence', title: id, body: '"x"', by, fingerprint: source, createdAt: '2026-12-22T00:00:00Z' });
   const nb = (given: boolean) => ({

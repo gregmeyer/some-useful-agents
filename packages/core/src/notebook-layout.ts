@@ -326,13 +326,13 @@ const ANSWER: ViewComponent[] = [
   { ...panel('findings_p', 'What it rests on', 'findings'), treatment: 'feature', when: 'answered' },
   {
     id: 'findings', component: 'Agenda', title: 'Key findings', points: { path: '/notebook/findings' }, questions: { path: '/notebook/openQuestions' },
-    questionsLabel: 'Still open', maxQuestions: 5, check: false, empty: 'No findings yet.',
+    questionsLabel: 'Still open', maxQuestions: 5, maxPoints: 3, check: false, empty: 'No findings yet.',
   },
   // Who its pages are from (ADR-0081): each publisher, whose own or from outside, linked to its pages.
   { ...panel('sources_p', 'Where its sources are from', 'sources', { path: '/notebook/sourcesNote' }), when: 'answered' },
   {
     id: 'sources', component: 'Agenda', title: SOURCES_TITLE, points: { path: '/notebook/sources' }, questions: { path: '/notebook/sourceCautions' },
-    questionsLabel: 'To weigh', maxQuestions: 3, check: false, empty: 'No pages yet.',
+    questionsLabel: 'To weigh', maxQuestions: 3, maxPoints: 3, check: false, empty: 'No pages yet.',
   },
   panel('steps_panel', 'Done when', 'steps'),
   { id: 'steps', component: 'Steps', steps: { path: '/notebook/steps' }, label: 'Progress' },
@@ -1013,6 +1013,54 @@ export function checkNotebookLayout(components: unknown): { ok: true; components
     },
     resolve: (cs) => resolveNotebookLayout(cs, SAMPLE_FLAGS, SAMPLE_VALUES),
   });
+}
+
+/**
+ * What makes a drawn page a wall of text, checked when an agent draws one
+ * (ADR-0110), never on load (a saved page keeps working): each rule says what
+ * to do instead, so the agent can draw it again. Sections fold and clip
+ * themselves wherever they're placed; these are what a layout could still
+ * do around them. Pure.
+ */
+export function lintNotebookDensity(components: readonly ViewComponent[]): string[] {
+  const errors: string[] = [];
+  const byId = new Map(components.filter((c) => c && typeof c.id === 'string').map((c) => [c.id as string, c]));
+  const parent = new Map<string, string>();
+  for (const c of components) {
+    const kids = [...(typeof c.child === 'string' ? [c.child] : []), ...(Array.isArray(c.children) ? c.children.filter((k): k is string => typeof k === 'string') : [])];
+    for (const k of kids) parent.set(k, c.id as string);
+  }
+  const ancestors = (id: string): ViewComponent[] => { const out: ViewComponent[] = []; let at = parent.get(id); const seen = new Set<string>(); while (at && !seen.has(at)) { seen.add(at); const c = byId.get(at); if (c) out.push(c); at = parent.get(at); } return out; };
+  const folded = (id: string) => ancestors(id).some((a) => a.component === 'Disclosure' && a.open !== true);
+  const heroes = components.filter((c) => c.hero === true);
+  if (heroes.length > 1) errors.push(`${heroes.map((h) => String(h.id)).join(', ')}: a page has one hero; make the others plain or feature Panels.`);
+  for (const c of components) {
+    const id = String(c.id);
+    // Every part at once (no "only", no "rest") is the wall; the leftovers ("rest") come folded to a line each, so they can sit anywhere.
+    if (c.component === 'AnswerSections' && !Array.isArray(c.only) && c.rest !== true && !ancestors(id).some((a) => (a.component === 'Panel' && a.treatment === 'feature') || a.component === 'Disclosure'))
+      errors.push(`${id}: the written parts all together (no "only" or "rest") go in a feature Panel or a Disclosure, low on the page; lead with one part by "only" instead.`);
+    if (c.component === 'Disclosure' && c.open === true && ancestors(id).some((a) => a.component === 'Disclosure' && a.open === true))
+      errors.push(`${id}: an open Disclosure inside another open one is a wall; leave the inner one closed.`);
+    if ((c.component === 'Table' && !(typeof c.maxRows === 'number' && c.maxRows <= 5)) && !folded(id))
+      errors.push(`${id}: a Table outside a closed Disclosure shows at most 5 rows: give it "maxRows": 5, or put it in a Disclosure.`);
+    if ((c.component === 'QuoteList' && !(typeof c.maxItems === 'number' && c.maxItems <= 5)) && !folded(id))
+      errors.push(`${id}: a QuoteList outside a closed Disclosure shows at most 5 quotes: give it "maxItems": 5, or put it in a Disclosure.`);
+    for (const k of ['text', 'title', 'label', 'note', 'body', 'subtitle', 'caption', 'empty'] as const) {
+      const v = c[k];
+      if (typeof v === 'string' && v.split(/\s+/).filter(Boolean).length > 40) errors.push(`${id}: its "${k}" is over 40 words; a page's own words are labels and lines, and what it says comes from the notebook (bind a path).`);
+    }
+  }
+  const openNow = components.filter((c) => c.component === 'Disclosure' && c.open === true);
+  if (openNow.length > 1) errors.push(`${openNow.map((d) => String(d.id)).join(', ')}: at most one Disclosure starts open.`);
+  const placed = new Map<string, string>();
+  for (const c of components) {
+    for (const k of Array.isArray(c.only) ? c.only : []) {
+      if (typeof k !== 'string') continue;
+      if (placed.has(k)) errors.push(`${String(c.id)}: the part "${k}" is already placed by ${placed.get(k)!}; place each part once.`);
+      else placed.set(k, String(c.id));
+    }
+  }
+  return errors;
 }
 
 /**

@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
-  NotebookStore, NOTEBOOK_LAYOUT_PRESETS, checkNotebookLayout, pageRhythm, cleanLayout, executeAgentDag, extractTaggedJson, notebookLayoutGuide, suaComponentDocs, sectionKey, writesUp,
+  NotebookStore, NOTEBOOK_LAYOUT_PRESETS, checkNotebookLayout, lintNotebookDensity, pageRhythm, cleanLayout, executeAgentDag, extractTaggedJson, notebookLayoutGuide, suaComponentDocs, sectionKey, writesUp,
   type Notebook, type NotebookLayout,
 } from '@some-useful-agents/core';
 import type { getContext } from '../context.js';
@@ -83,6 +83,9 @@ export function parsePageAnswer(raw: string | undefined): PageAnswer {
   }
   const check = checkNotebookLayout(v.components);
   if (!check.ok) return { error: check.errors.slice(0, 6).join('; ') };
+  // A drawn page that would be a wall of text goes back with what to do instead (ADR-0110); checked here, never on load.
+  const dense = lintNotebookDensity(check.components);
+  if (dense.length) return { error: dense.slice(0, 6).join('; ') };
   return { layout: { components: check.components, ...(about ? { about } : {}) } };
 }
 

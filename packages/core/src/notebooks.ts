@@ -638,7 +638,7 @@ export interface NotebookAnswerStep {
  * gives, word for word ("A simple rubric written"), which then ticks itself.
  * Every step and row cites what it rests on, by entry id, like a finding.
  */
-export type NotebookAnswerSection = { title: string; delivers?: string; /** A short name a page binds the part by (`/notebook/section/<key>`), from its title; stays across rewrites while the title does. */ key?: string; /** What it is for in a runbook (else `runbookRole` works it out). */ role?: NotebookRunbookRole } & (
+export type NotebookAnswerSection = { title: string; delivers?: string; /** What it's for on the page (ADR-0110): lead, changes and case start open; read and appendix fold. */ place?: 'lead' | 'changes' | 'case' | 'read' | 'appendix'; /** Folded (true) or open (false), as code set it; unset, `place` decides. */ fold?: boolean; /** Its point in a line, shown when it's folded (12 words at most). */ gist?: string; /** A short name a page binds the part by (`/notebook/section/<key>`), from its title; stays across rewrites while the title does. */ key?: string; /** What it is for in a runbook (else `runbookRole` works it out). */ role?: NotebookRunbookRole } & (
   | { kind: 'steps'; items: NotebookAnswerStep[] }
   /** Something to copy as it is (a runbook's prompt for Claude, a starter file, a command): shown with a copy button, printed in monospace. */
   | { kind: 'copy'; body: string; label?: string; lang?: 'prompt' | 'html' | 'css' | 'js' | 'shell' | 'text' }
@@ -5083,7 +5083,9 @@ function cleanAnswerSections(raw: unknown, ids: ReadonlySet<string>, criteria: r
       if (part.id === 'others' && briefing.outside && !cited.some((id) => briefing.outside!.has(id))) continue;
     }
     const role = !briefing && typeof o.role === 'string' && (RUNBOOK_ROLES as readonly string[]).includes(o.role) ? o.role as NotebookRunbookRole : undefined;
-    const head = { title: part ? part.title : title, ...(delivers ? { delivers } : {}), ...(role ? { role } : {}) };
+    // Its point in a line, for when it's folded (ADR-0110): the writer's, at most 12 words.
+    const gist = line(o.gist, 120).split(/\s+/).filter(Boolean).slice(0, 12).join(' ');
+    const head = { title: part ? part.title : title, ...(delivers ? { delivers } : {}), ...(role ? { role } : {}), ...(gist ? { gist } : {}) };
     if (o.kind === 'steps') {
       const items = (Array.isArray(o.items) ? o.items : []).map((i) => {
         const x = (typeof i === 'string' ? { text: i } : i ?? {}) as Record<string, unknown>;

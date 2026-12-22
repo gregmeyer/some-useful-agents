@@ -129,11 +129,21 @@ nodes:
           by that field (by: its key) or a Compare of the top two where
           the options are weighed. These draw from the options as they
           are now; never type a value in;
-        - place each other part where it reads best, each in its own
-          Panel with an AnswerSections "only": [key] ("rubric": true for
-          a table of decisions): steps beside the findings, a long table
-          (over 8 rows) low in a feature or folded in a Disclosure, a
-          text part as an aside;
+        - place at most two other parts on their own, each in a Panel
+          with an AnswerSections "only": [key] ("rubric": true for a
+          table of decisions); a part placed by key shows open. Leave the
+          rest to the "rest" AnswerSections: sua folds each part there
+          past the page's word budget, its point still shown in a line
+          ("gist"), so never place a part only to show it or its count.
+          A part sua folded can be opened where it leads with
+          "open": [key] (two at most);
+        - the page shows few words open: tables 5 rows (then "Show N
+          more"), long cells and prose clipped, findings and sources 3
+          ("maxPoints": 3). A Table or QuoteList outside a closed
+          Disclosure gives "maxRows" / "maxItems" 5 or fewer; at most one
+          Disclosure starts open; a part is placed once; text you type
+          into a part (a title, a label, a note) is 40 words at most. A
+          page that breaks these is sent back with what to change;
         - shape the page from the top as "hero + rail" (the hero full
           width, then a 2:1 row), "story + rail" (a feature column with
           asides beside it) or a "band" opener (a Lead or StatStrip row,

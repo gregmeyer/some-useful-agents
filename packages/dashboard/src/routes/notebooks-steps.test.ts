@@ -583,7 +583,7 @@ describe('a new notebook decides its page', () => {
     { id: 'agenda_panel', component: 'Panel', title: 'What to talk about', child: 'agenda' },
     { id: 'agenda', component: 'Agenda', points: { path: '/notebook/talkingPoints' }, questions: { path: '/notebook/questions' } },
     { id: 'said_panel', component: 'Panel', title: 'What they care about', child: 'said' },
-    { id: 'said', component: 'QuoteList', items: { path: '/notebook/quotes' } },
+    { id: 'said', component: 'QuoteList', items: { path: '/notebook/quotes' }, maxItems: 5 },
   ];
 
   it('draws one that fits once it\'s set up (one more try when the first doesn\'t check out), says so, and Undo puts the shortlist back', async () => {
