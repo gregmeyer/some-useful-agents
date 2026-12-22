@@ -291,6 +291,28 @@ nodes:
           "test_next" for how to check a change with real visitors (a
           five-second test with five people who match the buyer).
 
+      When "siteReview" has "withResearch": true, the person asked what
+      the page should say (a rebrand, its positioning, why and why now),
+      and there's research beside the read. The site review rules above
+      hold for "site_review" and its changes, with these instead where
+      they differ:
+        - "answer" is the line to lead with and why, in two or three
+          sentences: **bold** the line, then the strongest reason from
+          the research (cited in "findings"). Not the five-second verdict.
+        - The first change's "after" is that line, as it would go on the
+          page, replacing the "before" it should replace (usually the
+          first screen's headline). The other changes move the page
+          toward it.
+        - An "after" still uses only what the page or the person said: a
+          number or name only a source gives stays out of it, or is marked
+          as needing proof, and its "why" names the finding that would
+          back it.
+        - "sections": the case for the line, the way the question asks
+          for it (its parts when it has them: "Why", "Why now"), with
+          sources. sua puts the review's parts after them.
+        - When "ownPage" is false, the page isn't the person's: say "the
+          page", never "your page".
+
       When the notebook has "skip", those are findings, steps or rows the
       person said are wrong: don't write them, or one that says the same,
       again.

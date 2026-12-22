@@ -9,7 +9,7 @@ import { showsTldrCard } from './notebook-tldr.js';
 import type { NotebookMadeBy } from '../lib/notebook-made-by.js';
 import { countParts } from '../lib/notebook-card.js';
 import { shortDay, whatsNewLines, type WhatsNew } from '../lib/notebook-whats-new.js';
-import { answerTracePages, answerNewSources, answerSubjects, notebookTags, openConflicts, isMeetingNotebook, layoutPreset, NOTEBOOK_LAYOUT_PRESETS, nextFireTime, optionLink, optionPassesStep, optionSteps, criterionLink, type NotebookCriterion, notebookProgress, stepProgress, stepFacts, type NotebookStep, notebookViewData, isRange, rankOptions, type NotebookViewHistory, type NotebookViewOption, type CompiledSurface, type Notebook, type NotebookEntry, type NotebookField, type NotebookFieldValue, type NotebookGiven, type NotebookLayout, answerCitedIds } from '@some-useful-agents/core';
+import { answerTracePages, answerNewSources, answerSubjects, notebookTags, openConflicts, isMeetingNotebook, layoutPreset, NOTEBOOK_LAYOUT_PRESETS, nextFireTime, optionLink, optionPassesStep, optionSteps, criterionLink, type NotebookCriterion, notebookProgress, stepProgress, stepFacts, type NotebookStep, notebookViewData, isRange, rankOptions, type NotebookViewHistory, type NotebookViewOption, type CompiledSurface, type Notebook, type NotebookEntry, type NotebookField, type NotebookFieldValue, type NotebookGiven, type NotebookLayout, answerCitedIds, notebookClosedReason } from '@some-useful-agents/core';
 import { html, render, unsafeHtml, type SafeHtml } from './html.js';
 import { notebookSetupEditor, renderDraftsStrip } from './notebook-new.js';
 import { attachPick, givenFilePick } from './given-file.js';
@@ -22,6 +22,7 @@ import { working } from './working.js';
 import { pageHeader } from './page-header.js';
 import { renderSurfaceHost } from '../lib/a2ui-surface.js';
 import { isYourStep, topFor, updateSteps, yourStepButton } from '../lib/notebook-steps.js';
+import { stepsWithRead } from '../lib/notebook-site-read.js';
 import { editStarters } from '../lib/notebook-edit-starters.js';
 import { suaStepAgentName } from '../lib/notebook-step-agents.js';
 import { formatMoney, formatFieldValue } from '../lib/field-format.js';
@@ -561,9 +562,19 @@ export function liveBar(live: NotebookLive | undefined, nb?: Notebook): SafeHtml
 /** Update all: each done profile, read, find and write step again, in order (two or more of them); nothing while it's working. */
 function updateAllButton(nb: Notebook, running: boolean): SafeHtml {
   const again = updateSteps(nb);
-  return !running && nb.status === 'active' && again.length >= 2
+  return html`${!running && nb.status === 'active' && again.length >= 2
     ? html`<form method="POST" action="/notebooks/${encodeURIComponent(nb.id)}/update" class="nb-step__focus"><button type="submit" class="nb-step__focus-btn nb-step__update" title="${again.map((s) => s.title).join(', then ')}; then what's new since the last run">Update all →</button></form>`
-    : html``;
+    : html``}${readPageButton(nb, running)}`;
+}
+
+/** Read the page too (ADR-0108): an answer about a page it never read, one press from reading it and writing again with both halves. */
+function readPageButton(nb: Notebook, running: boolean): SafeHtml {
+  // Also when its write left no answer: the read gives it something to write from.
+  if (running || nb.status !== 'active' || notebookClosedReason(nb, 'read the page')) return html``;
+  const plan = stepsWithRead(nb);
+  if ('reason' in plan) return html``;
+  const host = (() => { try { return new URL(plan.page).hostname.replace(/^www\./, ''); } catch { return plan.page; } })();
+  return html`<form method="POST" action="/notebooks/${encodeURIComponent(nb.id)}/read-page" class="nb-step__focus"><button type="submit" class="nb-step__focus-btn" title="Read ${host} as a first-time visitor, then write the answer again with checked before/after changes beside the research (about $2)">Read ${host} too →</button></form>`;
 }
 
 /**

@@ -256,7 +256,9 @@ nodes:
                   w = why.split()
                   note = " ".join(w[:14]) + ("…" if len(w) > 14 else "")
               review_marks.append({"phrase": phrase, "note": note, "source": "", "change": i + 1, "lead": c is first})
-          pick = {**pick, "skip": "", "lead_label": "Say instead", "lead": str(first["after"]).strip(),
+          # An "after" of two lines ("first / second") leads with its first; the second goes under it.
+          lines_after = [x.strip() for x in str(first["after"]).split(" / ") if x.strip()]
+          pick = {**pick, "skip": "", "lead_label": "Say instead", "lead": lines_after[0], "lead_more": " ".join(lines_after[1:2]),
                   "before": {"text": str(first["before"]).strip().strip('"“”'), "where": ('under "' + str(first["section"]).strip() + '"') if str(first.get("section") or "").strip() else ""},
                   "needs_proof": [str(x) for x in (first.get("needsProof") or [])][:4], "dropped": None, "subject": None, "marks": review_marks}
           pick.pop("notes", None)
@@ -364,7 +366,8 @@ nodes:
         the poster (about 64px, the display face, the text colour), top
         left. A site review (it has a "before"): lead_label is "Say
         instead" and the lead is the line to put on the page, exactly as
-        given; under it, "Your page says" (small caps, muted) and the
+        given, with "lead_more" (its second line) under it, smaller, when
+        there is one; under that, "Your page says" (small caps, muted) and the
         before in curly quotes, muted (with its "where", small), never
         struck through; when "needs_proof" has words, one line in the
         accent: "Needs proof: " and those words. Its marks are the lines

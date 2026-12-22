@@ -4,6 +4,7 @@
  * criteria) with a `notebook-add` action, and suggests a pipeline with a
  * `notebook-pipeline` card you approve. Triage sees the notebook it's in.
  */
+import { readWithResearch } from './notebook-site-read.js';
 import { templateOfNotebook, draftTemplate } from './notebook-template-action.js';
 import { meetingWhenWords } from './notebook-edit.js';
 import {
@@ -500,8 +501,12 @@ export function notebookGreeting(nb: Notebook, hasOptions = false): string {
   const read = nb.steps?.[0]?.kind === 'read' ? nb.steps[0] : undefined;
   if (read) {
     const host = (() => { try { return new URL(read.page ?? '').hostname.replace(/^www\./, ''); } catch { return 'the page'; } })();
+    // With research beside the read (ADR-0108): the line to lead with and the case for it, then the changes toward it.
+    const doing = readWithResearch(nb)
+      ? `I'll read ${host} the way a first-time visitor does, then research the case, and write the line to lead with, why, and the changes that move the page toward it, each checked against the page's own words.`
+      : `I'll read ${host} the way a first-time visitor does, on a desktop and a phone, then write how it reads and the changes that would help most, each checked against the page's own words.`;
     return [
-      `I've started **${nb.title}**. I'll read ${host} the way a first-time visitor does, on a desktop and a phone, then write how it reads and the changes that would help most, each checked against the page's own words.`,
+      `I've started **${nb.title}**. ${doing}`,
       '',
       "**Who is the page for, and what should it get them to do?** Tell me in a few words, here or at the top of the answer. I don't need it to start: without it, I'll work it out from the page and say that I did.",
     ].join('\n');

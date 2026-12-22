@@ -26,7 +26,7 @@ import { keep, passNote, perItemInputs, pipelineInputs, readItemAnswer } from '.
 import { notebookThread } from './notebook-chat.js';
 import { reconcileStepCards } from './notebook-step-queue.js';
 import { learnAbout } from './notebook-profile.js';
-import { readSite } from './notebook-site-read.js';
+import { readSite, stepsWithRead, SITE_READ_ASKS } from './notebook-site-read.js';
 import { optionWords } from './notebook-card.js';
 import { startNotebookPictures } from './notebook-pictures.js';
 import { traceAnswerSources, traceOnItsOwn, traceWords, tracingNow } from './notebook-trace-step.js';
@@ -1222,8 +1222,8 @@ export async function pageAfterWritten(ctx: Ctx, store: NotebookStore, notebookI
   if (nb.briefOn && nb.layout?.preset === 'subject') return;
   // A runbook's ready-made page places each part by what it's for (ready, the steps, what goes wrong): composing it again would trade that for a hero.
   if (nb.layout?.preset === 'runbook') return;
-  // A site review on the answer page: its parts are in the order code laid them out (ADR-0107); a hero would reorder them.
-  if (nb.answer?.siteReview && nb.layout?.preset === 'answer') return;
+  // A site review: its parts are in the order code laid them out (ADR-0107, ADR-0108); a hero would reorder them.
+  if (nb.answer?.siteReview) return;
   // A shortlist's write-up: the ready-made shortlist page already shows it; a drawn page is composed around it but keeps its kind.
   const writeup = writesUp(nb);
   if (writeup && !nb.layout) return;
@@ -1457,3 +1457,29 @@ export function focusStepOnTop(ctx: Ctx, notebookId: string, stepId: string, top
   return startNotebookStep(ctx, nb.id, { stepId: step.id });
 }
 
+
+/**
+ * Read the page too (ADR-0108): an answer about a page it never read gets a
+ * read of it before its write, with the three things the read judges by to
+ * give (none needed), and goes on: the read, then the answer written again
+ * with both halves. Its research stays as it is.
+ */
+export function readPageToo(ctx: Ctx, notebookId: string): { started: boolean; message: string } {
+  const store = stores(ctx);
+  const nb = store.get(notebookId);
+  if (!nb) return { started: false, message: 'No such notebook.' };
+  const closed = notebookClosedReason(nb, 'read the page');
+  if (closed) return { started: false, message: closed };
+  if (ctx.notebookPipelines?.has(notebookId)) return { started: false, message: 'It’s already running. Read the page when it’s done.' };
+  const plan = stepsWithRead(nb);
+  if ('reason' in plan) return { started: false, message: plan.reason };
+  store.setSteps(notebookId, plan.steps);
+  for (const a of Object.values(SITE_READ_ASKS)) {
+    if ((nb.given ?? []).some((g) => g.label.toLowerCase() === a.label)) continue;
+    try { store.addGiven(notebookId, { label: a.label, why: a.why, optional: true, short: true }); } catch { /* one it can't keep */ }
+  }
+  const out = startNotebookStep(ctx, notebookId);
+  return out.started
+    ? { started: true, message: 'Reading the page as a first-time visitor, then writing the answer again with the read beside the research.' }
+    : { started: false, message: `It will read the page next. ${out.reason ?? ''}`.trim() };
+}

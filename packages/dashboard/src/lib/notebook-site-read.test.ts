@@ -229,3 +229,91 @@ describe('a site review', () => {
     expect(answerConfidence(s.get(nb.id)!, s.entries(nb.id))).toMatchObject({ shown: 'medium', why: expect.arrayContaining(['who the page is for is assumed, not something you said']) });
   });
 });
+
+describe('a question about what a page should say (ADR-0108)', () => {
+  const REBRAND = "What 'why' and 'why now' should lead a rebrand of https://agentvision.app/?";
+
+  it('is told from a review: research words want the read and the research; a review stays a review', async () => {
+    const { asksWhatPageShouldSay, asksForPageResearch, asksForSiteReview, asksAboutOwnPage } = await import('./notebook-site-read.js');
+    for (const q of [REBRAND, 'What should our homepage lead with? https://a.example', 'Rewrite this vendor\'s headline https://v.example', 'Our positioning on https://a.example']) expect(asksWhatPageShouldSay(q), q).toBe(true);
+    for (const q of ['Is this vendor any good? https://v.example', 'Does my site read well? https://a.example']) expect(asksWhatPageShouldSay(q), q).toBe(false);
+    // "Is my messaging clear?" is a review: no research words.
+    expect(asksForSiteReview('Is my messaging clear on https://a.example?')).toBe(true);
+    expect(asksForPageResearch('Is my messaging clear on https://a.example?')).toBe(false);
+    expect(asksAboutOwnPage(REBRAND)).toBe(false);
+    expect(asksAboutOwnPage('Rewrite our headline')).toBe(true);
+  });
+
+  it('reads the page first and keeps the drafter\'s research, with the three asks; a review is still read then write; anything else as it was', async () => {
+    const { withPageRead } = await import('./notebook-site-read.js');
+    const pages = [{ url: 'https://agentvision.app/', host: 'agentvision.app' }];
+    const drafted = [{ title: 'Find sources for the rebrand case', kind: 'find', status: 'todo', tries: 0 }, { title: 'Check claims', kind: 'check', status: 'todo', tries: 0 }, { title: 'Write the sourced answer', kind: 'write', shape: 'answer', status: 'todo', tries: 0 }] as NotebookStep[];
+    const out = withPageRead({ asked: REBRAND, statement: 'Why and why now for the rebrand', steps: drafted }, pages);
+    expect(out.steps!.map((x) => x.kind)).toEqual(['read', 'find', 'check', 'write']);
+    expect(out.steps![0]).toMatchObject({ page: 'https://agentvision.app/' });
+    expect(((out as { given?: unknown }).given as Array<{ label: string }>).map((g) => g.label)).toEqual(Object.values(SITE_READ_ASKS).map((a) => a.label));
+    expect(out).toMatchObject({ layout: { preset: 'answer' }, layoutBy: 'picked' });
+    // Six steps at most: the read and the write stay.
+    const many = Array.from({ length: 6 }, (_, i) => ({ title: `Find ${String(i)}`, kind: 'find', status: 'todo', tries: 0 })) as NotebookStep[];
+    const capped = withPageRead({ asked: REBRAND, statement: 'x', steps: [...many, drafted[2]!] }, pages);
+    expect(capped.steps!.map((x) => x.kind)).toEqual(['read', 'find', 'find', 'find', 'find', 'write']);
+    expect(withPageRead({ asked: 'Does my site read well? https://agentvision.app/', statement: 'x', steps: drafted }, pages).steps!.map((x) => x.kind)).toEqual(['read', 'write']);
+    const other = { asked: 'Is this vendor any good? https://agentvision.app/', statement: 'x', steps: drafted };
+    expect(withPageRead(other, pages)).toBe(other);
+  });
+
+  it('an answer already written about a page it never read: the read goes before its write, which is done again', async () => {
+    const { stepsWithRead } = await import('./notebook-site-read.js');
+    const s = store();
+    const nb = s.create({ title: 'Position the AgentVision rebrand', statement: REBRAND });
+    s.setSteps(nb.id, [{ title: 'Find', kind: 'find' }, { title: 'Check', kind: 'check' }, { title: 'Write', kind: 'write', shape: 'answer' }]);
+    for (const st of s.get(nb.id)!.steps!) s.updateStep(nb.id, st.id, { status: 'done' });
+    const plan = stepsWithRead(s.get(nb.id)!);
+    if ('reason' in plan) throw new Error(plan.reason);
+    expect(plan.page).toBe('https://agentvision.app/');
+    expect(plan.steps.map((x) => [x.kind, x.status])).toEqual([['find', 'done'], ['check', 'done'], ['read', 'todo'], ['write', 'todo']]);
+    s.setSteps(nb.id, plan.steps);
+    expect(stepsWithRead(s.get(nb.id)!)).toEqual({ reason: 'It already reads the page.' });
+    const none = s.create({ title: 'No page', statement: 'Why now for our rebrand?' });
+    s.setSteps(none.id, [{ title: 'Write', kind: 'write', shape: 'answer' }]);
+    expect(stepsWithRead(s.get(none.id)!)).toEqual({ reason: 'Its question names no page to read.' });
+  });
+
+  it('greets with the line, the case and the changes toward it', async () => {
+    const { notebookGreeting } = await import('./notebook-chat.js');
+    const s = store();
+    const nb = s.create({ title: 'Position the rebrand', statement: REBRAND });
+    s.setSteps(nb.id, [{ title: 'Read', kind: 'read', page: 'https://agentvision.app/' }, { title: 'Find', kind: 'find' }, { title: 'Write', kind: 'write', shape: 'answer' }]);
+    expect(notebookGreeting(s.get(nb.id)!)).toContain('then research the case, and write the line to lead with, why, and the changes that move the page toward it');
+  });
+
+  it('is written with both halves: the writer\'s case first, then the changes, then who it\'s for; the research keeps its source slots', async () => {
+    const { writeBriefing } = await import('./notebook-write.js');
+    const s = store();
+    const nb = s.create({ title: 'Position the rebrand', statement: REBRAND });
+    s.setSteps(nb.id, [{ title: 'Read the page', kind: 'read', page: URL_ }, { title: 'Find', kind: 'find' }, { title: 'Write', kind: 'write', shape: 'answer' }]);
+    const steps = s.get(nb.id)!.steps!;
+    await readSite({ notebookStore: s, notebookSiteReadRun: async () => RESULT } as never, s, nb.id, steps[0]!);
+    for (let i = 0; i < 9; i++) s.addEntry(nb.id, { kind: 'evidence', title: `Survey ${String(i)}`, body: `"Agents write ${String(40 + i)}% of code."`, by: 'agent:finder', source: `https://survey${String(i)}.example/report` });
+    let told: Record<string, unknown> = {};
+    let themes: Array<{ id: string; source?: string }> = [];
+    const writer = async (inputs: Record<string, string>) => {
+      told = JSON.parse(inputs.NOTEBOOK!) as Record<string, unknown>;
+      themes = JSON.parse(inputs.THEMES!) as typeof themes;
+      return `<answer>${JSON.stringify({
+        answer: 'Lead with **Direct your coding agents from one room.** Agents now write most code.', confidence: 'high', basis: 'Surveys and the page.',
+        findings: [{ text: 'Agents write 48% of code.', from: [themes[0]!.id], kind: 'fact' }], open: [],
+        sections: [{ kind: 'text', title: 'Why now', body: 'The share of code agents write rose.' }],
+        site_review: { changes: [{ before: 'BUILDING SOFTWARE IN MIXED REALITY', after: 'Direct your coding agents from one room.', why: 'Says what it does.' }] },
+      })}</answer>`;
+    };
+    await writeBriefing({ notebookStore: s, notebookWriterRun: writer } as never, s, nb.id, steps[2]!);
+    expect(told.siteReview).toMatchObject({ withResearch: true, ownPage: false });
+    // Eight research sources, then the read's notes in slots of their own.
+    const research = themes.filter((t) => t.source?.includes('survey'));
+    expect(research).toHaveLength(8);
+    expect(themes.some((t) => t.source === URL_)).toBe(true);
+    const a = s.get(nb.id)!.answer!;
+    expect(a.sections!.slice(0, 3).map((x) => x.title)).toEqual(['Why now', 'The top changes', "Who it's for"]);
+  });
+});

@@ -345,7 +345,7 @@ To have one **drawn** (pictures, not text in boxes), ask for an illustration, il
 
 **The site review.** Ask how a page reads and name it ("Does my site read well? https://…", "review my homepage", "is our messaging clear?"), and the answer is a site review ([ADR-0107](adr/0107-site-review.md)).
 
-- **How it's planned:** a read step first, then the drafter's other steps, then the written answer. The answer asks three optional questions, each a line to answer: *who the page is for*, *what the page must get a visitor to do* and *where its visitors come from*. Nothing waits for them. Answer one later, and its **Update** reads the page again and rewrites the review.
+- **How it's planned:** a read step first, then the written answer. The answer asks three optional questions, each a line to answer: *who the page is for*, *what the page must get a visitor to do* and *where its visitors come from*. Nothing waits for them. Answer one later, and its **Update** reads the page again and rewrites the review.
 - **What the answer says:** the verdict itself (what a stranger takes from the first five seconds against what the page means to say, and the biggest fix), with up to three changes, most impact first.
 - **What code checks in each change:**
   - its "before" must be one of the read's quotes, which were found on the page word for word, so it is shown as what your page says, with where it sits. A change quoting anything else is left out, and the review says how many were;
@@ -354,6 +354,15 @@ To have one **drawn** (pictures, not text in boxes), ask for an illustration, il
   - a change that only holds for an assumed buyer says so.
 - **Its parts, always in this order:** who it's for, the top changes, the first five seconds (desktop and phone), what works, the call to action, claims and their proof (and whether there's pricing and social proof), what a buyer would ask, words a stranger won't know, what the read couldn't see (in full, with when it was read and how many quotes were checked and dropped), then every other note. A part with nothing in it is left out. sua lays these out from the read, not the writer.
 - **Confidence:** capped at medium while who the page is for is assumed. The read's own notes on the page don't count as relying on one publisher.
+
+**Questions about what your page should say.** Ask what a page should say and name it ("What 'why' and 'why now' should lead a rebrand of https://…?", "what should our homepage lead with?"), and sua reads the page first and keeps its research ([ADR-0108](adr/0108-page-questions-read-the-page.md)). The answer has both halves:
+
+1. the line to lead with and why;
+2. the case for it, with sources;
+3. the changes that move the page toward it, checked as in a site review;
+4. who it's for, then the rest of the read.
+
+An answer written before it read its page shows **Read <host> too**. That adds the read, writes the answer again with both halves, and keeps the research without running it again.
 
 **The answer poster.** [Answer poster](../agents/examples/answer-poster.yaml) draws an answer's TL;DR as one picture to share: the answer's point first and biggest, the numbers or quoted lines behind it, and the page the question named, screenshotted and marked where the answer speaks to it ("Their page leads on parallel agents · 84% of Claude Code users peak at 1–2 at once (Jellyfish)"). It's drawn from the written answer only, with no new research:
 
@@ -377,7 +386,7 @@ The TL;DR page says which of these the poster will use.
 
 **A site review's poster.** For a site review ([ADR-0107](adr/0107-site-review.md)), code sets what the poster leads with, not the model:
 
-- **The lead** is "Say instead" and one of the review's changes, its "after" word for word: the first that needs no proof. When every change needs proof, it's the first, with a "Needs proof:" line under it.
+- **The lead** is "Say instead" and one of the review's changes, its "after" word for word: the first that needs no proof. An "after" of two lines leads with the first, and the second goes under it. When every change needs proof, it's the first, with a "Needs proof:" line under it.
 - **The line it replaces** sits under the lead, as "Your page says", in quotes.
 - **The marks** are the lines the review changes, each ringed on the screenshot and numbered 1–3. A line not on the first screen isn't ringed. When none of them shows there, there's no poster, and the reason is given.
 - **The notes** are the model's, one per change, else the first sentence of that change's why.
