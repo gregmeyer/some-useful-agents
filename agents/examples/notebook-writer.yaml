@@ -148,7 +148,14 @@ nodes:
               about…" or a comparison: {"kind": "table", "title": "…",
               "columns": 2 to 5 short headers (for a rubric, e.g. "If…",
               "Then…", "Why"), "rows": [{"cells": one per column, "from":
-              ["id"]}] (up to 12), "note": optional, one sentence};
+              ["id"]}] (up to 12), "note": optional, one sentence}. For
+              the case for a claim (what backs each part of it, what's
+              missing), give the table "shape": "checks" and each row a
+              "mark": "outside" (a source outside the subject backs it,
+              cited), "own" (only the subject's or page's own word), or
+              "none" (nothing backs it yet): the page draws it as ✓ ○ ✗
+              lines. For a rewrite (what it says now, what to say), "shape":
+              "compare", the first column now, the second instead;
             - "steps" for "how do I…", steps, an SOP, a playbook or a
               checklist: {"kind": "steps", "title": "…", "items": [{"text":
               what to do, one line, "detail": optional, one sentence (how,
@@ -322,7 +329,10 @@ nodes:
           back it.
         - "sections": the case for the line, the way the question asks
           for it (its parts when it has them: "Why", "Why now"), with
-          sources. sua puts the review's parts after them.
+          sources: one "checks" table (each row a part of the case, its
+          "mark" honest: "outside" only when it cites a source outside
+          the page) rather than several tables saying the same. sua puts
+          the review's parts after it.
         - When "ownPage" is false, the page isn't the person's: say "the
           page", never "your page".
 

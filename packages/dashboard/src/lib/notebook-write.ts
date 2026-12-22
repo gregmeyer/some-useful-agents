@@ -335,7 +335,10 @@ export function withSiteReview(answer: NotebookAnswer, raw: unknown, nb: Noteboo
   const { sections: writers, siteReview: _was, ...rest } = answer;
   const built = siteReviewSections(read, review, evidence, siteReadGiven(nb).TRAFFIC || undefined);
   // With research beside the read (ADR-0108): the writer's argument first, then the changes that move the page toward it, who it's for, then the read's parts.
-  const sections = readWithResearch(nb) ? argumentFirst(writers ?? [], built) : built;
+  // A writer's row marked as backed by an outside source that cites only the page's own read is the page's own word (ADR-0111).
+  const readIds = new Set(entries.filter((e) => e.by === SITE_READ_BY).map((e) => e.id));
+  const honest = (writers ?? []).map((x) => (x.kind === 'table' ? { ...x, rows: x.rows.map((r) => (r.mark === 'outside' && r.from.every((id) => readIds.has(id)) ? { ...r, mark: 'own' as const } : r)) } : x));
+  const sections = readWithResearch(nb) ? argumentFirst(honest, built) : built;
   return { ...rest, ...(review ? { siteReview: review } : {}), ...(sections.length ? { sections } : {}) };
 }
 

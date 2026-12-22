@@ -1569,6 +1569,38 @@ const sectionStyles = css`${sectionHead}
   ul.list { margin: var(--space-2, 8px) 0 0; padding-left: 1.2em; }
   ul.list li { margin: 2px 0; }
   .rows:not(.all) .extra { display: none; }
+  /* ADR-0111: a table drawn by its shape. */
+  ol.cmp { list-style: none; margin: 0; padding: 0; counter-reset: cmp; }
+  ol.cmp > li { counter-increment: cmp; display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) 1.25rem minmax(0, 1.2fr); gap: 4px var(--space-2, 8px); align-items: baseline; padding: var(--space-3, 12px) 0; border-top: 1px solid var(--color-border); }
+  ol.cmp > li:first-child { border-top: 0; padding-top: 0; }
+  ol.cmp > li::before { content: counter(cmp); font: 600 12px/1 var(--font-mono); color: var(--color-text-muted); }
+  ol.cmp .before { color: var(--color-text-muted); }
+  ol.cmp .arrow { color: var(--color-primary); text-align: center; }
+  ol.cmp .after { font-weight: 600; color: var(--color-text); }
+  ol.cmp details.why { margin-top: 2px; font-weight: 400; font-size: var(--font-size-sm); color: var(--color-text-muted); }
+  ol.cmp details.why > summary { cursor: pointer; color: var(--color-primary); font-size: var(--font-size-sm); text-transform: none; letter-spacing: normal; margin: 0; list-style: none; }
+  ol.cmp details.why > summary::before { content: none; }
+  ol.cmp details.why[open] > summary { margin-bottom: 0; }
+  ol.cmp > li { row-gap: 2px; }
+  ol.cmp .refs:empty { display: none; }
+  ol.cmp details.why p { margin: 4px 0 0; }
+  @media (max-width: 560px) { ol.cmp > li { grid-template-columns: 1.5rem minmax(0, 1fr); } ol.cmp .arrow { display: none; } ol.cmp .after { grid-column: 2; } }
+  ul.checks { list-style: none; margin: 0; padding: 0; }
+  ul.checks > li { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); gap: var(--space-2, 8px); padding: var(--space-2, 8px) 0; border-top: 1px solid var(--color-border); }
+  ul.checks > li:first-child { border-top: 0; padding-top: 0; }
+  ul.checks .mk { font-family: var(--font-mono); text-align: center; color: var(--color-text-muted); }
+  ul.checks .m-outside .mk { color: var(--color-primary); }
+  ul.checks .m-none .mk { color: var(--color-text); }
+  ul.checks .ln { display: flex; flex-wrap: wrap; gap: 2px var(--space-3, 12px); align-items: baseline; }
+  ul.checks .what { font-weight: 600; }
+  ul.checks .state { font-size: var(--font-size-sm); color: var(--color-text-muted); }
+  ul.checks .m-none .state { color: var(--color-text); }
+  ul.checks .det { font-size: var(--font-size-sm); color: var(--color-text-muted); margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; gap: 6px; align-items: baseline; padding: 3px 10px; border: 1px solid var(--color-border); border-radius: 999px; font-size: var(--font-size-sm); }
+  .chip.no { color: var(--color-text); border-color: var(--color-text-muted); }
+  .chip.yes { color: var(--color-text-muted); }
+  .chip .mk { font-family: var(--font-mono); font-size: 11px; }
   .rows:not(.all) .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .showmore { margin-top: var(--space-2, 8px); background: none; border: 0; padding: 0; color: var(--color-primary); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
   @media print { .rows .clamp { display: inline !important; -webkit-line-clamp: unset !important; overflow: visible !important; } .rows .extra { display: revert !important; } .showmore { display: none; } details::details-content { content-visibility: visible; display: block; } details.clip > summary, details.readall > summary { display: none; } details.fold > summary .gist { display: none; } }
@@ -1994,6 +2026,37 @@ function proseBody(body) {
 const extraRow = (i) => (i >= OPEN_ROWS ? 'extra' : '');
 const showMore = (rows) => (tableHides(rows) ? html`<button type="button" class="showmore" @click=${(e) => { e.currentTarget.closest('.rows')?.classList.add('all'); e.currentTarget.remove(); }}>${rows.length > OPEN_ROWS ? `Show all ${rows.length} rows, in full` : 'Show in full'}</button>` : nothing);
 
+// A table drawn by its shape (ADR-0111): its rows as they read best. Anything else (the brief, print, a text copy) reads it as a table.
+const MARK = { outside: '✓', own: '○', away: '○', none: '✗', yes: '✓', no: '✗' };
+/** What a mark says, for proof or for an answer to a question. */
+function markWords(mark, answers) {
+  if (mark === 'outside') return answers ? 'an outside source answers' : 'an outside source';
+  if (mark === 'own') return answers ? 'the page answers' : "the page's own word";
+  if (mark === 'away') return 'one click away';
+  if (mark === 'none') return answers ? 'not answered' : 'nothing backs it';
+  return '';
+}
+function drawShape(x) {
+  const refs = sectionRefs;
+  const rows = x.rows ?? [];
+  const foot = html`${x.note ? html`<p class="foot">${x.note}</p>` : nothing}${Array.isArray(x.refs) && x.refs.length ? html`<div class="foot every">Every row: ${refs(x)}</div>` : nothing}`;
+  if (x.shape === 'chips') {
+    // What a stranger won't know first; the ones explained after, muted.
+    const sorted = [...rows.filter((r) => r.mark === 'no'), ...rows.filter((r) => r.mark !== 'no')];
+    return html`<div class="chips">${sorted.map((r) => html`<span class="chip ${r.mark === 'no' ? 'no' : 'yes'}" title=${r.mark === 'no' ? 'Not explained where it first appears' : 'Explained where it first appears'}><span class="mk" aria-hidden="true">${r.mark === 'no' ? '✗' : '✓'}</span>${boldParts(String(r.cells?.[0] ?? '').replace(/^"|"$/g, ''))}</span>`)}</div>${foot}`;
+  }
+  if (x.shape === 'checks') {
+    const answers = /answer/i.test(String((x.columns ?? [])[1] ?? ''));
+    return html`<div class="rows"><ul class="checks">${rows.map((r, i) => {
+      const detail = String(r.cells?.[1] ?? '');
+      const said = detail && !/^(none|not answered|—|-)$/i.test(detail.trim());
+      return html`<li class="${extraRow(i)} m-${r.mark ?? 'none'}"><span class="mk" aria-hidden="true">${MARK[r.mark] ?? '·'}</span><div class="ck"><div class="ln"><span class="what">${boldParts(r.cells?.[0] ?? '')}</span>${r.mark ? html`<span class="state">${markWords(r.mark, answers)}</span>` : nothing}</div>${said ? html`<div class="det">${clipCell(detail)}</div>` : nothing}${(r.cells ?? []).slice(2).filter(Boolean).length ? html`<div class="det sub">${clipCell((r.cells ?? []).slice(2).filter(Boolean).join(' · '))}</div>` : nothing}${refs(r)}</div></li>`;
+    })}</ul>${showMore(rows)}</div>${foot}`;
+  }
+  // compare: what it says now → what to say, why one press away.
+  return html`<div class="rows"><ol class="cmp">${rows.map((r, i) => html`<li class=${extraRow(i)}><div class="before">${clipCell(r.cells?.[0] ?? '')}</div><div class="arrow" aria-hidden="true">→</div><div class="after"><div>${boldParts(r.cells?.[1] ?? '')}</div>${(r.cells ?? []).slice(2).some(Boolean) ? html`<details class="why"><summary>Why</summary>${(r.cells ?? []).slice(2).filter(Boolean).map((c) => html`<p>${boldParts(c)}</p>`)}</details>` : nothing}${refs(r)}</div></li>`)}</ol>${showMore(rows)}</div>${foot}`;
+}
+
 /** One written part: steps numbered, a table (as a grid, or as ruled decision rows when `rubric`: true, or "auto" and it reads as one), a diagram, a paragraph. `style: "runbook"`: steps as cards, a what-goes-wrong table as symptom → fix. */
 function drawPart(x, { rubric = false, host, style } = {}) {
   const refs = sectionRefs;
@@ -2005,6 +2068,7 @@ function drawPart(x, { rubric = false, host, style } = {}) {
     return html`<li><div class="t">${boldParts(it.text)}${it.time ? html`<span class="time">${it.time}</span>` : nothing}${it.advice ? html`<span class="advice" title="The writer's own advice, not something a source says">Advice</span>` : nothing}</div>${it.detail ? html`<div class="note">${boldParts(it.detail)}</div>` : nothing}${run.length ? html`<dl class="run">${run.map(([k, v, c]) => html`<dt>${k}</dt><dd class=${c}>${boldParts(v)}</dd>`)}</dl>` : nothing}${refs(it)}</li>`;
   })}</ol>`;
   if (x.kind === 'copy') return copyBlock(x);
+  if (x.kind === 'table' && (x.shape === 'compare' || x.shape === 'checks' || x.shape === 'chips') && (x.columns ?? []).length >= 2) return drawShape(x);
   if (x.kind === 'table') {
     const cols = Array.isArray(x.columns) ? x.columns : [];
     const every = Array.isArray(x.refs) && x.refs.length ? html`<div class="foot every">Every row: ${refs(x)}</div>` : nothing;
