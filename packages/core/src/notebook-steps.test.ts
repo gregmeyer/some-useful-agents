@@ -50,6 +50,12 @@ describe('notebook steps', () => {
     expect(cleanSteps(Array.from({ length: 9 }, (_, i) => ({ title: `Find ${String(i)}`, kind: 'find' })))).toHaveLength(6);
   });
 
+  it("a step given sua's site reader as its agent is a read step, so the reader gets the page's address", () => {
+    const [read] = cleanSteps([{ id: 's1', title: 'Read agentvision.app as a first-time visitor', kind: 'find', agentId: 'site-reader', target: 1, status: 'stuck', tries: 6, note: '0 of 1 publishers', stalled: true, why: 'Its last try failed.' }]);
+    expect(read).toEqual({ id: 's1', title: 'Read agentvision.app as a first-time visitor', kind: 'read', status: 'stuck', tries: 6, stalled: true, why: 'Its last try failed.' });
+    expect(cleanSteps([{ title: 'Find sources', kind: 'find', agentId: 'research-one' }])[0]).toMatchObject({ kind: 'find', agentId: 'research-one' });
+  });
+
   it("a source step's facts are kept as the notebook's field keys, by key or label; unknown ones are dropped", () => {
     const { s, id } = setup();
     const nb = s.setSteps(id, [
