@@ -113,6 +113,7 @@ This directory captures the **why** behind architectural choices in
 | [0104](0104-claude-aliases-pin-claude-only.md) | A pinned Claude short name applies on Claude only | Accepted |
 | [0105](0105-comparison-scores-in-code.md) | Comparison scores are worked out in code; unknown is null; templates come from skills | Accepted |
 | [0106](0106-answers-in-parts.md) | A question that needs different places to look is answered in parts | Accepted |
+| [0107](0107-site-review.md) | A site review is an answer drawn from a read of the page, its words checked in code | Accepted |
 
 ## Template
 

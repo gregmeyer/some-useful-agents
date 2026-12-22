@@ -178,6 +178,12 @@ describe('a profile step', () => {
     await pageAfterWritten(ctx, store, yours);
     expect(S.pageAsked).toHaveLength(0);
     expect(store.get(yours)).toMatchObject({ layoutBy: 'you', layout: { preset: 'answer' } });
+    // A site review: its parts stay in the order code laid them out (ADR-0107).
+    S.pageAsked.length = 0;
+    const review = written('Review how agents.example reads', 'picked');
+    store.setAnswer(review, { ...store.get(review)!.answer!, siteReview: { changes: [] } });
+    await pageAfterWritten(ctx, store, review);
+    expect(S.pageAsked).toHaveLength(0);
     S.pageReply = undefined;
   });
 

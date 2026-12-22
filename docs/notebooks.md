@@ -343,6 +343,18 @@ To have one **drawn** (pictures, not text in boxes), ask for an illustration, il
 - **Reading it again:** once it's done, its card has **Read again →**. **Update all** runs it again, and so does adding or changing what its owner said. A new read replaces the last one, and its evidence too, so a page never has two reads.
 - **Who does it:** sua's site reader (`site-reader`). It's about a page, not options, so it isn't part of the options funnel.
 
+**The site review.** Ask how a page reads and name it ("Does my site read well? https://…", "review my homepage", "is our messaging clear?"), and the answer is a site review ([ADR-0107](adr/0107-site-review.md)).
+
+- **How it's planned:** a read step first, then the drafter's other steps, then the written answer. The answer asks three optional questions, each a line to answer: *who the page is for*, *what the page must get a visitor to do* and *where its visitors come from*. Nothing waits for them. Answer one later, and its **Update** reads the page again and rewrites the review.
+- **What the answer says:** the verdict itself (what a stranger takes from the first five seconds against what the page means to say, and the biggest fix), with up to three changes, most impact first.
+- **What code checks in each change:**
+  - its "before" must be one of the read's quotes, which were found on the page word for word, so it is shown as what your page says, with where it sits. A change quoting anything else is left out, and the review says how many were;
+  - a number, name or promise in its "after" that the page and you never said is marked *Needs proof*;
+  - a qualifier the "before" had and the "after" dropped ("2.x", "beta", "in the works") is named;
+  - a change that only holds for an assumed buyer says so.
+- **Its parts, always in this order:** who it's for, the top changes, the first five seconds (desktop and phone), what works, the call to action, claims and their proof (and whether there's pricing and social proof), what a buyer would ask, words a stranger won't know, what the read couldn't see (in full, with when it was read and how many quotes were checked and dropped), then every other note. A part with nothing in it is left out. sua lays these out from the read, not the writer.
+- **Confidence:** capped at medium while who the page is for is assumed. The read's own notes on the page don't count as relying on one publisher.
+
 **The answer poster.** [Answer poster](../agents/examples/answer-poster.yaml) draws an answer's TL;DR as one picture to share: the answer's point first and biggest, the numbers or quoted lines behind it, and the page the question named, screenshotted and marked where the answer speaks to it ("Their page leads on parallel agents · 84% of Claude Code users peak at 1–2 at once (Jellyfish)"). It's drawn from the written answer only, with no new research:
 
 1. **A look at the page.** [web-screenshot](tools/web-screenshot.md) takes its first screen and the words that show on it, since a mark can only go where something is visible.

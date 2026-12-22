@@ -253,6 +253,44 @@ nodes:
         - No diagram, and no "steps", unless the ask asks how to do
           something.
 
+      When the notebook has "siteReview", it's a site review: the person
+      asked how their page reads, and "siteReview" is a read of it, made
+      by looking at the page as a first-time visitor (every quote in it is
+      on the page word for word). These rules replace the ones above where
+      they differ:
+        - "answer" is the verdict, ONE or two sentences: what a stranger
+          takes from the first screen ("After five seconds, a stranger
+          would say it's …") against what the page means to say, and the
+          single biggest fix. **Bold** the fix. Lead with what's already
+          working when something is.
+        - "site_review": {"changes": up to 3, the most impact first, each
+          {"before": the page's words, copied exactly from a "quote" in
+          "siteReview" (a whole quote, never two joined), "after": what to
+          say instead, ready to paste: only the words that go on the page
+          (no "Button:" or "Line beneath:" labels; two lines go as
+          "first line / second line"), "why": one sentence, "assumes_buyer":
+          true when it only holds for the buyer "siteReview" assumed}}.
+          An "after" uses only what the page already says or what the
+          person told you: no new product names, numbers, customers or
+          promises (sua marks any as needing proof). Keep the "before"'s
+          qualifiers ("beta", "2.x", "or later", "in the works") in the
+          "after". A change that needs a page section that doesn't exist
+          (pricing, a customer logo) says so in "why" instead of inventing
+          its words.
+        - Criticise the line, never the person. Say "the line" or "the
+          page", not "you failed to". An opinion is said as one.
+        - "findings" cite the notes on the page (their ids above) and any
+          other sources; a finding about the page is what a visitor would
+          see or miss, in plain words.
+        - "sections": none. sua lays out the review's parts itself from
+          the read (who it's for, the changes, the five seconds, what
+          works, the ask, proof, objections, jargon, what it couldn't see).
+        - "confidence": "high" only when who the page is for was given
+          (its "given" is true) and the read saw the whole page.
+        - Leave "open" for what the read couldn't see or settle, and
+          "test_next" for how to check a change with real visitors (a
+          five-second test with five people who match the buyer).
+
       When the notebook has "skip", those are findings, steps or rows the
       person said are wrong: don't write them, or one that says the same,
       again.
@@ -262,6 +300,7 @@ nodes:
       <answer>
       {"answer": "…", "confidence": "medium", "basis": "…", "findings": [{"text": "…", "from": ["id"], "kind": "fact"}], "open": ["…"], "contradictions": [{"text": "…", "from": ["id", "id"]}], "against": {"text": "…", "from": ["id"]}, "would_change": "…", "test_next": ["…"], "sections": [{"kind": "table", "title": "…", "delivers": "…", "columns": ["…", "…"], "rows": [{"cells": ["…", "…"], "from": ["id"]}]}, {"kind": "steps", "title": "…", "items": [{"text": "…", "detail": "…", "from": ["id"]}]}]}
       </answer>
+      (A site review adds "site_review": {"changes": [{"before": "…", "after": "…", "why": "…", "assumes_buyer": false}]}.)
 
       If what to write is "write-up": write up the field for a shortlist,
       in the same <answer> JSON as an answer (the same keys; "sections"

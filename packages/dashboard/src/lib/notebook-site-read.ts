@@ -6,7 +6,7 @@
  * here. It's the evidence a site review answers from (docs/notebooks.md
  * "Read step").
  */
-import { cleanSiteRead, type Notebook, type NotebookSiteRead, type NotebookStep, type NotebookStore } from '@some-useful-agents/core';
+import { cleanSiteRead, layoutPreset, SITE_READ_BY, type NotebookLayout, type Notebook, type NotebookSiteRead, type NotebookStep, type NotebookStore } from '@some-useful-agents/core';
 import type { DashboardContext } from '../context.js';
 import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
 import { NAMED_PAGE_LABEL } from './notebook-named-page.js';
@@ -72,7 +72,7 @@ export function siteReadEvidence(read: NotebookSiteRead): Array<{ title: string;
 }
 
 /** Who filed a read's evidence. */
-export const SITE_READ_BY = `agent:${SITE_READER_ID}`;
+export { SITE_READ_BY };
 
 /**
  * Read the page and keep how it reads. Returns notes for the step's log;
@@ -114,4 +114,37 @@ export async function readSite(ctx: Ctx, store: NotebookStore, notebookId: strin
     : `all ${String(read.quotes.checked)} quotes found on the page`);
   if (read.couldntSee.length) notes.push(`couldn't see ${String(read.couldntSee.length)} thing${read.couldntSee.length === 1 ? '' : 's'} on it`);
   return notes;
+}
+
+/**
+ * A question about how a page reads ("does my site read well?", "review my
+ * homepage", "is my messaging clear?"): the words a site review is asked
+ * with. Pure.
+ */
+export function asksForSiteReview(text: string): boolean {
+  const t = text.toLowerCase();
+  const page = /\b(site|website|web site|home ?page|landing page|page|messaging|copy|hero)\b/.test(t);
+  const review = /\b(read(s)? well|read(s)? ok|how (it|my \w+|our \w+) reads|review|critique|feedback on|tear ?down|roast|(is|are) (my|our|the|this) \w+( \w+)? clear|messaging clear|make sense|land(s)? with|convert(s)?|first[- ]time visitor|five[- ]second|why and why now)\b/.test(t);
+  return page && review;
+}
+
+/**
+ * A notebook set up from such a question, when it names a page: it reads
+ * that page (a read step), asks its owner the three things a read judges
+ * by (none needed: the read says what it assumed), and writes the answer,
+ * a site review (ADR-0107). Nothing in between: a drafted search or check
+ * of the page's sections only repeats what the read does, and checks its
+ * quotes, at more cost. Anything else, as it was.
+ */
+export function asSiteReview<T extends { asked?: string; statement: string; steps?: NotebookStep[]; given?: unknown; layout?: NotebookLayout; layoutBy?: string }>(setup: T, pages: ReadonlyArray<{ url: string; host: string }>): T {
+  if (!pages.length || !asksForSiteReview(`${setup.asked ?? ''} ${setup.statement}`)) return setup;
+  const page = pages[0]!;
+  const was = setup.steps ?? [];
+  const read = was.find((s) => s.kind === 'read') ?? ({ title: `Read ${page.host} as a first-time visitor`, kind: 'read', page: page.url, status: 'todo', tries: 0 } as unknown as NotebookStep);
+  const write = was.find((s) => s.kind === 'write' && s.shape === 'answer') ?? ({ title: 'Write the site review', kind: 'write', shape: 'answer', status: 'todo', tries: 0 } as unknown as NotebookStep);
+  const given = Array.isArray(setup.given) ? setup.given as Array<{ label?: string }> : [];
+  const asks = Object.values(SITE_READ_ASKS).filter((a) => !given.some((g) => g.label?.toLowerCase() === a.label)).map((a) => ({ label: a.label, why: a.why, optional: true, short: true }));
+  // Its page is the answer's: the verdict first, then the review's parts in order (no run spent deciding one).
+  const layout = setup.layout ?? layoutPreset('answer')?.layout;
+  return { ...setup, steps: [read, write], given: [...given, ...asks], ...(layout && !setup.layout ? { layout, layoutBy: 'picked' } : {}) };
 }

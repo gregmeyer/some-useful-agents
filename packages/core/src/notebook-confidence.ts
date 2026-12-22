@@ -11,6 +11,9 @@ import { answerSubjects, evidenceOrigin, sourceSpread } from './notebook-source-
 import { findingTrace } from './notebook-trace.js';
 import type { Notebook, NotebookAnswer, NotebookEntry } from './notebooks.js';
 
+/** Who files a read step's notes (the dashboard's site reader step; ADR-0107). */
+export const SITE_READ_BY = 'agent:site-reader';
+
 /** "A2UI, AG-UI or CopilotKit". */
 const orList = (xs: readonly string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}`);
 
@@ -72,19 +75,24 @@ export function findingStatus(nb: Pick<Notebook, 'title' | 'statement' | 'briefO
  * - everything it cites is from one publisher: low;
  * - it calls its own recommendation a hypothesis or untested: low.
  */
-export function answerConfidence(nb: Pick<Notebook, 'title' | 'statement' | 'briefOn' | 'steps' | 'answer'>, entries: readonly NotebookEntry[]): AnswerSureness | undefined {
+export function answerConfidence(nb: Pick<Notebook, 'title' | 'statement' | 'briefOn' | 'steps' | 'answer'> & Partial<Pick<Notebook, 'siteRead'>>, entries: readonly NotebookEntry[]): AnswerSureness | undefined {
   const a = nb.answer;
   if (!a?.text) return undefined;
   const byId = new Map(entries.map((e) => [e.id, e]));
   // What it rests on: its evidence, and options that are pages of their own (an answer's sources can be either).
-  const cited = answerCitedIds(a).map((id) => byId.get(id)).filter((e): e is NotebookEntry => !!e && (e.kind === 'evidence' || (e.kind === 'option' && /^https?:\/\//i.test(e.fingerprint ?? ''))));
+  // A site review's notes on the page it reviews (ADR-0107) are that page read, every quote checked against it in code:
+  // the page is what's being judged, not a source to corroborate, so they don't count toward who publishes what it rests on.
+  const cited = answerCitedIds(a).map((id) => byId.get(id)).filter((e): e is NotebookEntry => !!e && e.by !== SITE_READ_BY && (e.kind === 'evidence' || (e.kind === 'option' && /^https?:\/\//i.test(e.fingerprint ?? ''))));
   const caps: Array<{ to: AnswerConfidence; why: string }> = [];
+  // A site review whose buyer the read assumed: it can't be surer than that guess.
+  if (nb.siteRead && a.siteReview && !nb.siteRead.buyer?.given) caps.push({ to: 'medium', why: "who the page is for is assumed, not something you said" });
   // It calls its own recommendation a hypothesis or untested (in its answer or its parts): it can't be surer than it says.
   const own = [a.text, ...(a.sections ?? []).map((x) => `${x.title} ${JSON.stringify(x)}`)].join(' ');
   if (/\bhypothes[ie]s\b|\buntested\b/i.test(own)) caps.push({ to: 'low', why: 'the answer calls its own recommendation a hypothesis to test' });
   if (!cited.length) {
     const binding0 = caps.filter((c) => RANK[c.to] < RANK[a.confidence]);
-    return { said: a.confidence, shown: binding0.length ? 'low' : a.confidence, why: binding0.map((c) => c.why) };
+    const shown0 = binding0.reduce<AnswerConfidence>((m, c) => (RANK[c.to] < RANK[m] ? c.to : m), a.confidence);
+    return { said: a.confidence, shown: shown0, why: binding0.map((c) => c.why) };
   }
   const subjects = answerSubjects(nb);
   if (subjects.length) {

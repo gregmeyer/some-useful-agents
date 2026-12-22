@@ -1544,9 +1544,8 @@ export function givenCard(nb: Pick<Notebook, 'id' | 'given' | 'archivedAt'> & { 
   const fresh = !(nb.steps ?? []).some((s) => s.tries > 0);
   const box = (g: NotebookGiven, label: string) => html`
         <form method="POST" action="${act(g.key)}" class="nb-given__form">
-          <label class="nb-given__label" for="nb-given-${g.key}">${label}</label>
-          <textarea id="nb-given-${g.key}" name="text" rows="6" class="form-field nb-given__text" required minlength="20" placeholder="Paste the text here, or choose a file below."></textarea>
-          ${givenFilePick(`nb-given-${g.key}`)}
+          <label class="nb-given__label" for="nb-given-${g.key}">${g.short ? `Tell sua ${g.label}` : label}</label>
+          ${givenInput(g, `nb-given-${g.key}`)}
           <div class="nb-given__acts"><button type="submit" class="btn btn--primary btn--sm">Use this</button></div>
         </form>`;
   const reread = (g: NotebookGiven, label: string) => html`<form method="POST" action="${act(g.key)}" class="nb-given__again"><input type="hidden" name="reread" value="1"><button type="submit" class="btn btn--sm">${label}</button></form>`;
@@ -1554,6 +1553,9 @@ export function givenCard(nb: Pick<Notebook, 'id' | 'given' | 'archivedAt'> & { 
   const got = (g: NotebookGiven) => {
     if (reading[g.key] === 'working') return html`
       <div class="nb-given__item nb-given__item--reading" role="status"><span class="nb-given__mark">sua is reading ${g.label} into a short form.</span> Nothing searches until that's done, usually within a minute. This page updates by itself.</div>`;
+    // An answer in a few words is kept as you said it: nothing to read.
+    if (g.short) return html`
+      <div class="nb-given__item"><p class="nb-given__say"><span class="nb-given__mark">${cap(g.label)}:</span> ${g.text ?? ''}</p></div>`;
     if (!g.read) return html`
       <div class="nb-given__item nb-given__item--unread">
         <p class="nb-given__say">${reading[g.key] === 'failed' ? html`<span class="nb-given__mark">sua couldn't read ${g.label} into a short form.</span>` : html`<span class="nb-given__mark">sua hasn't read ${g.label} yet.</span>`} Steps are using the first part of the text as you pasted it.</p>
@@ -1622,14 +1624,15 @@ export function givenCard(nb: Pick<Notebook, 'id' | 'given' | 'archivedAt'> & { 
 export function givenAdds(nb: Notebook, reading: Record<string, 'working' | 'failed'> = {}): SafeHtml {
   const given = nb.archivedAt ? [] : nb.given ?? [];
   const fresh = !(nb.steps ?? []).some((x) => x.tries > 0);
-  const used = given.filter((g) => g.state === 'given' && g.read && !fresh && !reading[g.key]);
+  const used = given.filter((g) => g.state === 'given' && (g.read || g.short) && !fresh && !reading[g.key]);
   const wanted = given.filter((g) => g.state === 'missing' && g.optional);
   const add = givenAdd(nb, 'nb-given-new', undefined, true);
   const meeting = meetingLine(nb);
   if (!used.length && !wanted.length && !String(add).trim() && !String(meeting).trim()) return html``;
   const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
   const act = (key: string) => `/notebooks/${encodeURIComponent(nb.id)}/given/${encodeURIComponent(key)}`;
-  const facts = (g: NotebookGiven) => html`
+  const facts = (g: NotebookGiven) => g.short ? html`
+          <div class="nb-hero__addpart"><p class="nb-given__note"><span class="nb-given__mark">${cap(g.label)}:</span> ${g.text ?? ''}</p></div>` : html`
           <div class="nb-hero__addpart">
             <p class="nb-given__note"><span class="nb-given__mark">${cap(g.label)}, as sua read it:</span> ${g.read!.summary}</p>
             <dl class="nb-given__facts">${g.read!.facts.map((f) => html`<div><dt>${f.label}</dt><dd>${f.value}${f.byYou ? html` <span class="nb-given__yours">yours</span>` : html``}</dd></div>`) as unknown as SafeHtml[]}</dl>
@@ -1644,13 +1647,20 @@ export function givenAdds(nb: Notebook, reading: Record<string, 'working' | 'fai
     ${wanted.map((g) => html`<details class="nb-hero__add" data-nb-act data-nb-act-name="want-${g.key}"><summary>If you have ${g.label}</summary>
       <div class="nb-hero__addpanel"><p class="nb-given__note">${g.why ?? 'Its steps work from it when it\'s here.'} Nothing waits for it.</p>
         <form method="POST" action="${act(g.key)}" class="nb-given__form">
-          <label class="nb-given__label" for="nb-want-${g.key}">Paste ${g.label}</label>
-          <textarea id="nb-want-${g.key}" name="text" rows="6" class="form-field nb-given__text" required minlength="20" placeholder="Paste the text here, or choose a file below."></textarea>
-          ${givenFilePick(`nb-want-${g.key}`)}
+          <label class="nb-given__label" for="nb-want-${g.key}">${g.short ? `Tell sua ${g.label}` : `Paste ${g.label}`}</label>
+          ${givenInput(g, `nb-want-${g.key}`)}
           <div class="nb-given__acts"><button type="submit" class="btn btn--primary btn--sm">Use this</button></div>
         </form></div></details>`) as unknown as SafeHtml[]}
     ${add}
   </div>`;
+}
+
+/** Where you give it: a line for an answer in a few words, else a paste box with a file to choose. */
+function givenInput(g: Pick<NotebookGiven, 'short' | 'label'>, id: string): SafeHtml {
+  return g.short
+    ? html`<input id="${id}" name="text" type="text" class="form-field nb-given__text" required minlength="2" maxlength="300" autocomplete="off" placeholder="In a few words">`
+    : html`<textarea id="${id}" name="text" rows="6" class="form-field nb-given__text" required minlength="20" placeholder="Paste the text here, or choose a file below."></textarea>
+          ${givenFilePick(id)}`;
 }
 
 /** What you added that its steps haven't worked from, and the steps that would. */
