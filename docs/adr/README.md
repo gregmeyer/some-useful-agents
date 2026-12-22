@@ -119,6 +119,7 @@ This directory captures the **why** behind architectural choices in
 | [0110](0110-answer-page-density.md) | An answer page shows a few parts open; the rest fold with their point in a line, whoever lays it out | Accepted |
 | [0111](0111-answer-table-shapes.md) | A table can say how a page draws it: before → after rows, ✓ ○ ✗ checks, or chips | Accepted |
 | [0112](0112-answer-first-screen.md) | An answer's first screen: the poster, how sure, and the next step | Accepted |
+| [0113](0113-tldr-card-small-when-it-repeats.md) | An answer's TL;DR card that only repeats it is shown small, even at Always | Accepted |
 
 ## Template
 

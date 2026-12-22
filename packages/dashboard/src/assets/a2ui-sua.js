@@ -2272,7 +2272,11 @@ const Picture = define('Picture', 'sua-a2ui-picture',
     /* Never taller than about half a screen: a square or tall picture at the column's full width would push the page a screen down. A wide one still fills the width. */
     img { display: block; max-width: 100%; max-height: min(60vh, 520px); width: auto; height: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md, 8px); background: var(--color-surface); }
     a.pic:hover img, a.pic:focus-visible img { border-color: var(--color-primary); }
-    figcaption { margin-top: 6px; font-size: var(--font-size-xs); color: var(--color-text-muted); }`,
+    figcaption { margin-top: 6px; font-size: var(--font-size-xs); color: var(--color-text-muted); }
+    /* A card that only repeats the answer under it (ADR-0112): a small thumbnail with a line, not a second copy. */
+    figure.small { display: flex; gap: var(--space-3, 12px); align-items: center; }
+    figure.small img { max-width: 160px; max-height: 110px; }
+    figure.small figcaption { margin: 0; font-size: var(--font-size-sm); }`,
   (p) => {
     const pic = p.picture && typeof p.picture === 'object' ? p.picture : {};
     const src = safeUrl(pic.src);
@@ -2282,7 +2286,7 @@ const Picture = define('Picture', 'sua-a2ui-picture',
     const img = html`<img src=${src} alt=${typeof pic.alt === 'string' ? pic.alt : ''} loading="lazy" @error=${hide}>`;
     const cap = p.caption ?? pic.caption;
     const title = typeof pic.title === 'string' && pic.title ? pic.title : 'Redraw or download this picture';
-    return html`<figure>${href ? html`<a class="pic" href=${href} title=${title}>${img}</a>` : img}${cap ? html`<figcaption>${cap}</figcaption>` : nothing}</figure>`;
+    return html`<figure class=${pic.small ? 'small' : ''}>${href ? html`<a class="pic" href=${href} title=${title}>${img}</a>` : img}${cap ? html`<figcaption>${cap}${pic.small && href ? html` · <a href=${href}>open it</a>` : nothing}</figcaption>` : nothing}</figure>`;
   });
 
 /** A field's numeric value: a number, a numeric string ("4.4 %", "$5,000"), or a range's midpoint. */

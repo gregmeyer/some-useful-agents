@@ -5,7 +5,7 @@
  * and decisions, evidence), and the forms to add to it, edit it, and close it
  * with a decision.
  */
-import { showsTldrCard, ANSWER_POSTER_ID } from './notebook-tldr.js';
+import { showsTldrCard, tldrCardOnlyRepeats, ANSWER_POSTER_ID } from './notebook-tldr.js';
 import type { NotebookMadeBy } from '../lib/notebook-made-by.js';
 import { countParts } from '../lib/notebook-card.js';
 import { shortDay, whatsNewLines, type WhatsNew } from '../lib/notebook-whats-new.js';
@@ -890,7 +890,7 @@ function surfaceColumnBody(nb: Notebook, compiled: CompiledSurface, entries: Not
   // With fields, options are drawn as widgets (summary, stats, funnel, map,
   // shortlist); the cards stay for notes, evidence and notebooks without fields.
   // While a step runs, a part with nothing yet keeps its place as a skeleton.
-  const widgets = notebookWidgetMessages(nb, entries, history, { pending: running, tldrCard: showsTldrCard(nb, entries, history) });
+  const widgets = notebookWidgetMessages(nb, entries, history, { pending: running, tldrCard: showsTldrCard(nb, entries, history), tldrSmall: tldrCardOnlyRepeats(nb, entries, history) });
   if (widgets) {
     // The widgets tell the whole story (the timeline has the notes and decisions): no second list.
     const rest: typeof regions = [];

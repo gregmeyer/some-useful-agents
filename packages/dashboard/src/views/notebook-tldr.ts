@@ -12,7 +12,7 @@
  * browser (core htmlToPng). `tldrChart` is its bars alone, for the brief.
  */
 import { briefTheme, type BriefTheme } from '../lib/brief-theme.js';
-import { rankBy, rankOptions, subjectHost, TLDR_SIZES, type Notebook, type NotebookEntry, type NotebookField, type NotebookViewOption, type TldrLayout, type TldrPart, type TldrPicture, type TldrSpec, type ViewComponent } from '@some-useful-agents/core';
+import { rankBy, rankOptions, subjectHost, TLDR_SIZES, type Notebook, type NotebookEntry, type NotebookField, type NotebookViewOption, type TldrLayout, type TldrPart, type TldrPicture, type TldrSpec, type ViewComponent, writesUp } from '@some-useful-agents/core';
 import { html, render, unsafeHtml, type SafeHtml } from './html.js';
 import { drawnCoverSrc, formatFieldValue } from './notebooks.js';
 import { notebookWidgetData, type NotebookWidgetHistory } from '../lib/notebook-widgets.js';
@@ -210,6 +210,19 @@ export function showsTldrCard(nb: Notebook, entries: readonly NotebookEntry[], h
   const d = notebookWidgetData(nb, entries, history).notebook;
   const about = d.person?.image ?? d.company?.image;
   return tldrCardAdds(tldrData(nb, entries, history, (o) => o.image, about ? { src: about } : undefined));
+}
+
+/**
+ * Whether an answer's TL;DR card, shown because you set it to Always, only
+ * says its answer and findings again (no poster, photo, chart or who): its
+ * page then shows it small, beside the answer, not as a second copy of it
+ * (ADR-0112). Pure.
+ */
+export function tldrCardOnlyRepeats(nb: Notebook, entries: readonly NotebookEntry[], history?: NotebookWidgetHistory): boolean {
+  if (nb.tldrCard !== 'always' || !nb.answer?.text || writesUp(nb)) return false;
+  const d = notebookWidgetData(nb, entries, history).notebook;
+  const about = d.person?.image ?? d.company?.image;
+  return !tldrCardAdds(tldrData(nb, entries, history, (o) => o.image, about ? { src: about } : undefined));
 }
 
 function tldrDataOf(nb: Notebook, entries: readonly NotebookEntry[], history?: NotebookWidgetHistory, pictures?: BriefPicture, aboutPicture?: { src: string; logo?: boolean }): TldrData {
