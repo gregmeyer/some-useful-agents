@@ -46,6 +46,20 @@ describe('Make a poster', () => {
     expect(none.page).toBeUndefined();
   });
 
+  it('a site review: the poster gets its checked changes, and the page its read read', async () => {
+    const { posterInputs } = await import('../lib/notebook-poster.js');
+    const { nb: plain } = await answered();
+    const from = posterInputs(plain);
+    if ('reason' in from) throw new Error(from.reason);
+    expect(from.inputs.REVIEW).toBe('');
+    const review = { ...plain, given: [], siteRead: { url: 'https://agents.example/' } as never,
+      answer: { ...plain.answer!, siteReview: { changes: [{ before: 'Reclaim your attention.', after: 'See which agent needs you next.', why: 'Vague.', needsProof: ['next'], section: 'Hero', from: ['e-1'] }] } } };
+    const r = posterInputs(review);
+    if ('reason' in r) throw new Error(r.reason);
+    expect(r.page).toBe('https://agents.example/');
+    expect(JSON.parse(r.inputs.REVIEW)).toEqual({ changes: [{ before: 'Reclaim your attention.', after: 'See which agent needs you next.', why: 'Vague.', needsProof: ['next'], section: 'Hero' }] });
+  });
+
   it('no page named: the TL;DR page says it shows a photo or a drawing, and a typed "poster" ask makes one', async () => {
     const { asksForPoster } = await import('../lib/notebook-poster.js');
     const { app, store, ctx } = await answered(false);

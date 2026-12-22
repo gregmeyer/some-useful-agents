@@ -2,7 +2,8 @@
  * An answer's poster: its TL;DR as one picture to share, drawn by the
  * answer-poster agent from the written answer and a picture: the page its
  * question named, screenshotted, else a free photo (or a drawing) of what
- * the answer is about (agents/examples/answer-poster.yaml). Made on demand from the TL;DR
+ * the answer is about (agents/examples/answer-poster.yaml). A site review's
+ * poster leads with its rewrite and rings the lines it changes. Made on demand from the TL;DR
  * page ("Make a poster"), in the background, within the question's budget;
  * the run counts toward that budget. The picture is filed with the answer's
  * pictures, and the newest one leads the TL;DR as the whole card.
@@ -29,7 +30,20 @@ const STALE_MS = 15 * 60 * 1000;
 export function posterPage(nb: Notebook): { url: string; text: string } | undefined {
   const given = (nb.given ?? []).find((g) => g.state === 'given' && g.label.startsWith(NAMED_PAGE_LABEL) && g.text);
   const url = given?.text?.split('\n')[0]?.trim() ?? '';
-  return /^https?:\/\//i.test(url) ? { url, text: (given!.text ?? '').split('\n').slice(1).join('\n').trim() } : undefined;
+  if (/^https?:\/\//i.test(url)) return { url, text: (given!.text ?? '').split('\n').slice(1).join('\n').trim() };
+  // A site review's page is the one its read read, named or not.
+  return nb.siteRead?.url && /^https?:\/\//i.test(nb.siteRead.url) ? { url: nb.siteRead.url, text: '' } : undefined;
+}
+
+/**
+ * A site review's changes, as the poster gets them (ADR-0107): each one
+ * checked against the page when it was written, so code can lead the
+ * poster with an "after" word for word and ring each "before". Pure.
+ */
+export function posterReview(nb: Notebook): string {
+  const changes = nb.answer?.siteReview?.changes ?? [];
+  if (!changes.length) return '';
+  return JSON.stringify({ changes: changes.map((c) => ({ before: c.before, after: c.after, why: c.why, ...(c.needsProof?.length ? { needsProof: c.needsProof } : {}), ...(c.section ? { section: c.section } : {}) })) });
 }
 
 /** What a poster is drawn from: the answer, and the page its question named when there is one. Or why there can't be one. */
@@ -43,6 +57,7 @@ export function posterInputs(nb: Notebook, style?: string): { inputs: Record<str
       PAGE_URL: page?.url ?? '',
       PAGE_TEXT: (page?.text ?? '').slice(0, 6000),
       TITLE: nb.title,
+      REVIEW: posterReview(nb),
       ...(style ? { STYLE: style } : {}),
     },
     ...(page ? { page: page.url } : {}),
