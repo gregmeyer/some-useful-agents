@@ -89,3 +89,20 @@ body {
 
 .empty { color: var(--color-text-secondary, var(--sua-muted)); font-size: 13px; margin: 0; }
 .error { color: var(--color-text-danger, #b91c1c); font-size: 13px; margin: 0; }
+
+/* Suggested tags: one block per answer, each tag a toggle with its reason beside it. */
+.answer-tags { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
+.tag-line { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: baseline; }
+.chip {
+  all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; gap: 6px; align-items: baseline;
+  height: 28px; padding: 0 10px; border-radius: 6px; font-size: 13px; line-height: 28px;
+  border: 1px dashed var(--color-border-primary, var(--sua-border)); color: var(--color-text-secondary, var(--sua-muted));
+}
+.chip.on { border-style: solid; border-color: var(--sua-teal); color: var(--sua-teal); }
+.chip:focus-visible { outline: 2px solid var(--sua-teal); outline-offset: 2px; }
+.chip-tag { font-weight: 600; }
+.chip-tag::before { content: '+ '; }
+.chip:not(.on) .chip-tag { text-decoration: line-through; }
+.chip-use { font-size: 11px; color: var(--color-text-tertiary, var(--sua-subtle)); }
+.tag-why { font-size: 13px; color: var(--color-text-secondary, var(--sua-muted)); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.done-row { display: flex; flex-direction: column; padding: 6px 0; }
