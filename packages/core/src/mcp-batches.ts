@@ -80,6 +80,19 @@ export class McpBatchStore {
     return Number(r.changes) === 1;
   }
 
+  /** Run `fn` in one transaction on this database: all of it is saved, or none. */
+  transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = fn();
+      this.db.exec('COMMIT');
+      return out;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   /** Forget proposed batches that expired more than a day ago. */
   prune(now = Date.now()): number {
     const r = this.db.prepare("DELETE FROM mcp_batches WHERE status = 'proposed' AND expires_at IS NOT NULL AND expires_at < ?").run(now - 24 * 60 * 60 * 1000);

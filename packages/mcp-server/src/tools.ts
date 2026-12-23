@@ -29,6 +29,7 @@ import {
   BoardsStore,
   NotebookStore,
   InboxStore,
+  McpBatchStore,
   NOTEBOOK_READ_PARTS,
   EXPERIMENT_READ_PARTS,
   type BuiltinToolContext,
@@ -431,7 +432,9 @@ export function registerTools(server: McpServer, opts: RegisterToolsOptions): vo
   // sua's MCP App tools (ADR-0114): find and show answers and what's waiting on you, the same over HTTP and stdio.
   if (notebookStore && opts.runStore) {
     const inbox = (() => { try { return InboxStore.fromHandle(opts.runStore!.databaseHandle()); } catch { return undefined; } })();
-    registerAppTools(server, { notebooks: notebookStore, ...(inbox ? { inbox } : {}), ...(opts.dashboardUrl ? { dashboardUrl: opts.dashboardUrl } : {}) });
+    const batches = (() => { try { return McpBatchStore.fromHandle(opts.runStore!.databaseHandle()); } catch { return undefined; } })();
+    // No Apply over HTTP: a stateless server can't tell whether the client draws app pages (ADR-0114).
+    registerAppTools(server, { notebooks: notebookStore, ...(inbox ? { inbox } : {}), ...(batches ? { batches } : {}), ...(opts.dashboardUrl ? { dashboardUrl: opts.dashboardUrl } : {}) });
   }
   // A builtin, behind the same tool policy an agent's call goes through.
   const runBuiltinTool = async (toolId: 'board-read' | 'board-place' | 'notebook-read' | 'experiment-read', args: Record<string, unknown>, ctx: BuiltinToolContext) => {

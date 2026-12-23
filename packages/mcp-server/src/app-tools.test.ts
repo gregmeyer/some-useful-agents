@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server';
 import { Client } from '@modelcontextprotocol/client';
 import * as core from '@some-useful-agents/core';
-import { CARD_URI, DATA_FENCE, appPage, parseItemId, registerAppTools } from './app-tools.js';
+import { CARD_URI, DATA_FENCE, answerSourceCount, appPage, parseItemId, registerAppTools } from './app-tools.js';
 // @ts-expect-error: a plain .mjs build script, no types.
 import { PAGES, sourceHash } from '../scripts/build-app.mjs';
 import { stdioDataDirProblem } from './stdio.js';
@@ -94,6 +94,19 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
   it('refuses an ID it never gave, or one that is gone', async () => {
     expect((await call('sua-show', { id: 'pick-a-note' })).isError).toBe(true);
     expect((await call('sua-show', { id: 'nb:no-such-answer' })).content[0]!.text).toMatch(/^No answer nb:no-such-answer/);
+  });
+});
+
+describe('how many sources an answer rests on', () => {
+  const entry = (id: string, kind: core.NotebookEntry['kind'], fingerprint?: string) => ({ id, notebookId: 'n', kind, title: id, by: 'x', createdAt: '2026-12-22T00:00:00Z', ...(fingerprint ? { fingerprint } : {}) }) as core.NotebookEntry;
+  it('counts each page once: the pages its findings cite, options too (older answers), and its evidence', () => {
+    const answer = { question: 'q', text: 't', confidence: 'medium' as const, open: [], findings: [{ text: 'a', from: ['o1', 'o2'] }, { text: 'b', from: ['o1'] }] };
+    const entries = [
+      entry('o1', 'option', 'https://github.com/typst/typst'), entry('o2', 'option', 'https://typst.app/docs/#intro'),
+      entry('o3', 'option', 'https://uncited.example/'), entry('e1', 'evidence', 'https://typst.app/docs'), entry('n1', 'note'),
+    ];
+    expect(answerSourceCount({ answer } as never, entries)).toBe(2);
+    expect(answerSourceCount({} as never, entries)).toBe(1);
   });
 });
 

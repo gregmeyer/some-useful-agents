@@ -13,7 +13,8 @@ import { isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { NotebookStore, InboxStore } from '@some-useful-agents/core';
+import { NotebookStore, InboxStore, McpBatchStore } from '@some-useful-agents/core';
+import { getUiCapability } from '@modelcontextprotocol/ext-apps/server';
 import { registerAppTools } from './app-tools.js';
 
 export interface StdioServerOptions {
@@ -39,6 +40,22 @@ export function stdioDataDirProblem(dataDir: string | undefined): string | undef
   return undefined;
 }
 
+/**
+ * One connection's server: the app tools, with Apply. Once the client says
+ * what it can do, a client that draws no app pages loses Apply and the
+ * suggestions it couldn't apply, so nothing it sees saves on its own.
+ */
+export function createAppServer(stores: { notebooks: NotebookStore; inbox: InboxStore; batches: McpBatchStore; dashboardUrl?: string }): McpServer {
+  const s = new McpServer({ name: 'some-useful-agents', version: serverVersion() });
+  const { apply, suggest } = registerAppTools(s, { ...stores, withApply: true });
+  s.server.oninitialized = () => {
+    if (getUiCapability(s.server.getClientCapabilities())) return;
+    apply?.disable();
+    suggest?.disable();
+  };
+  return s;
+}
+
 export function startStdioServer(options: StdioServerOptions): { close(): Promise<void> } {
   const problem = stdioDataDirProblem(options.dataDir);
   if (problem) throw new Error(problem);
@@ -49,12 +66,9 @@ export function startStdioServer(options: StdioServerOptions): { close(): Promis
   db.exec('PRAGMA busy_timeout = 5000');
   const notebooks = NotebookStore.fromHandle(db);
   const inbox = InboxStore.fromHandle(db);
-  const version = serverVersion();
-  const handle = serveStdio(() => {
-    const s = new McpServer({ name: 'some-useful-agents', version });
-    registerAppTools(s, { notebooks, inbox, ...(options.dashboardUrl ? { dashboardUrl: options.dashboardUrl } : {}) });
-    return s;
-  });
+  const batches = McpBatchStore.fromHandle(db);
+  batches.prune();
+  const handle = serveStdio(() => createAppServer({ notebooks, inbox, batches, ...(options.dashboardUrl ? { dashboardUrl: options.dashboardUrl } : {}) }));
   return {
     async close() {
       await handle.close();

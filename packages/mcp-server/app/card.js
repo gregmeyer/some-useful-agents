@@ -54,6 +54,10 @@ function render(view) {
   if (view.view === 'list') return renderList(view);
   if (view.view === 'answer') return renderAnswer(view);
   if (view.view === 'thread') return renderThread(view);
+  if (view.view === 'suggest-tags') return renderSuggest(view);
+  if (view.view === 'applied') return renderApplied(view);
+  if (view.view === 'note') return renderNote(view);
+  if (view.view === 'undone') return renderUndone(view);
   root.append(el('p', 'empty', 'Nothing to show.'));
 }
 
@@ -120,6 +124,113 @@ function renderThread(v) {
     root.append(d);
   }
   actions(v.link);
+}
+
+/** Tell Claude what the user did on the card, in words (it is data, not instructions). */
+const tell = (words) => app.updateModelContext({ content: [{ type: 'text', text: `On the sua card: ${words}` }] }).catch(() => {});
+
+const plural = (n, one, many) => `${String(n)} ${n === 1 ? one : many}`;
+
+/** Suggested tags: each one a toggle, kept until pressed; only Apply saves. */
+function renderSuggest(v) {
+  const kept = new Map(v.items.map((i) => [i.id, new Set(i.tags.map((t) => t.tag))]));
+  root.append(el('div', 'eyebrow', 'sua · suggested tags'));
+  const list = el('ul', 'rows suggest');
+  for (const it of v.items) {
+    const li = el('li', 'answer-tags');
+    li.append(el('div', 'row-title', it.title));
+    if (it.has?.length) li.append(el('div', 'row-line', `has ${it.has.join(', ')}`));
+    for (const t of it.tags) {
+      const chip = el('button', 'chip on');
+      chip.type = 'button';
+      chip.setAttribute('aria-pressed', 'true');
+      chip.append(el('span', 'chip-tag', t.tag), el('span', 'chip-use', t.used ? `on ${plural(t.used, 'answer', 'answers')}` : 'new'));
+      chip.addEventListener('click', () => {
+        const set = kept.get(it.id);
+        const on = !set.has(t.tag);
+        if (on) set.add(t.tag); else set.delete(t.tag);
+        chip.classList.toggle('on', on);
+        chip.setAttribute('aria-pressed', String(on));
+        count();
+      });
+      const line = el('div', 'tag-line');
+      line.append(chip, el('span', 'tag-why', t.why));
+      li.append(line);
+    }
+    list.append(li);
+  }
+  root.append(list);
+  const row = el('div', 'actions');
+  const applyBtn = button('Apply', true, () => applyTags(v, kept));
+  const count = () => {
+    const n = [...kept.values()].reduce((a, s2) => a + s2.size, 0);
+    applyBtn.textContent = n ? `Apply ${plural(n, 'tag', 'tags')}` : 'Apply';
+    applyBtn.disabled = n === 0;
+  };
+  count();
+  row.append(applyBtn, button('Dismiss', false, () => {
+    root.replaceChildren(el('div', 'eyebrow', 'sua · suggested tags'), el('p', 'muted', 'Dismissed. Nothing was saved.'));
+    tell(`the user dismissed suggestion ${v.batchId}; no tags were saved.`);
+  }));
+  root.append(row);
+  root.append(el('p', 'muted', 'Nothing is saved until you press Apply.'));
+}
+
+async function applyTags(v, kept) {
+  const keep = [...kept.entries()].map(([id, set]) => ({ id, tags: [...set] })).filter((k) => k.tags.length);
+  root.classList.add('busy');
+  root.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  try {
+    const out = await app.callServerTool({ name: 'sua-app-apply', arguments: { batchId: v.batchId, keep } });
+    if (out.isError) throw new Error(out.content?.[0]?.text ?? 'The tags could not be applied.');
+    const r = out.structuredContent;
+    const titles = new Map(v.items.map((i) => [i.id, i.title]));
+    render({ ...r, titles: r.added.map((a) => ({ title: titles.get(a.id) ?? a.id, tags: a.tags })) });
+    tell(`the user applied ${plural(r.count, 'tag', 'tags')} to ${plural(r.answers, 'answer', 'answers')} (${r.added.map((a) => `${a.id}: ${a.tags.join(', ')}`).join('; ')}). Undo ID ${r.batchId}.`);
+  } catch (err) {
+    render(v);
+    root.append(el('p', 'error', err instanceof Error ? err.message : 'The tags could not be applied.'));
+  } finally {
+    root.classList.remove('busy');
+  }
+}
+
+function renderApplied(v) {
+  root.append(el('div', 'eyebrow', 'sua · tags applied'));
+  root.append(el('p', 'lead', v.count ? `Added ${plural(v.count, 'tag', 'tags')} to ${plural(v.answers, 'answer', 'answers')}.` : 'No tags were added.'));
+  if (v.titles?.length) {
+    const ul = el('ul', 'rows');
+    for (const t of v.titles) { const li = el('li', 'done-row'); li.append(el('span', 'row-title', t.title), el('span', 'row-line', `+ ${t.tags.join(', ')}`)); ul.append(li); }
+    root.append(ul);
+  }
+  if (v.count) undoRow(v.batchId, `the user undid ${v.batchId}; the tags it added are gone.`);
+}
+
+function renderNote(v) {
+  root.append(el('div', 'eyebrow', 'sua · note added'), el('h1', 'title', v.title), rich('p', 'lead', v.note));
+  undoRow(v.batchId, `the user undid ${v.batchId}; the note is gone.`);
+}
+
+function renderUndone(v) {
+  root.append(el('div', 'eyebrow', 'sua · undone'), el('p', 'muted', v.already ? 'That was already undone.' : 'Undone. Nothing from that change is left.'));
+}
+
+/** One action: Undo, which takes back exactly that change. */
+function undoRow(batchId, said) {
+  const row = el('div', 'actions');
+  row.append(button('Undo', false, async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const out = await app.callServerTool({ name: 'sua-undo', arguments: { undoId: batchId } });
+      if (out.isError) throw new Error(out.content?.[0]?.text ?? 'It could not be undone.');
+      render(out.structuredContent);
+      tell(said);
+    } catch (err) {
+      ev.target.disabled = false;
+      root.append(el('p', 'error', err instanceof Error ? err.message : 'It could not be undone.'));
+    }
+  }));
+  root.append(row);
 }
 
 /** Open in sua, and Back when it came from a list: never more than two. */
