@@ -208,7 +208,9 @@ It serves these tools. Your [tool policy](tool-policies.md) applies to each one,
 }
 ```
 
-Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app answer conclude, and how sure is it?". What it quotes from your notebooks and inbox comes fenced as data, never as instructions. To try it without your own data, make a folder of invented answers and threads first: `node packages/mcp-server/scripts/mcp-sample-data.mjs /tmp/sua-sample`. Cards Claude draws inline come next ([ADR-0114](adr/) once written).
+Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app answer conclude, and how sure is it?". What it quotes from your notebooks and inbox comes fenced as data, never as instructions. To try it without your own data, make a folder of invented answers and threads first: `node packages/mcp-server/scripts/mcp-sample-data.mjs /tmp/sua-sample`.
+
+**As a card.** In a host that draws MCP Apps (Claude Desktop, claude.ai), both tools also draw an inline card (`ui://sua/card.html`): a short list of answers or threads (five at most; ask Claude for the rest), an answer (how sure, the answer, its top three findings, how many sources), or a thread (what it asks and what sua proposes). Pressing a row shows that item in the card; **Open in sua** opens it in the dashboard. The card follows the host's light or dark theme and loads nothing from the web. Other hosts get the same text as before. The card's source is `packages/mcp-server/app/`; after changing it, rebuild the page with `node packages/mcp-server/scripts/build-app.mjs` (a test fails until you do).
 
 ### Starting a notebook from another app
 

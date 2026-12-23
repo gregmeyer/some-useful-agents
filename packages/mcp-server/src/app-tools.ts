@@ -8,7 +8,9 @@
  * answer, `in:<thread id>` for an inbox thread. Every tool that takes an item
  * takes one of these.
  */
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
+import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
   answerConfidence,
@@ -58,39 +60,63 @@ function sureness(nb: Notebook, notebooks: NotebookStore): { word: string; why: 
   return s ? { word: SURE[s.shown] ?? s.shown, why: s.why } : { word: SURE[nb.answer.confidence] ?? nb.answer.confidence, why: [] };
 }
 
-interface FoundItem { id: string; title: string; line: string; tags?: string[]; status: string }
+/** One row of a list: what the card draws and the text says. */
+interface FoundItem { id: string; title: string; line: string; tags?: string[]; sure?: string; priority?: string }
 
-function findAnswers(notebooks: NotebookStore, q: string | undefined, tag: string | undefined): FoundItem[] {
+/** Words clipped for the card: whole, or cut at a word with "…". The card never draws more. */
+const clip = (s: string, n: number) => {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length <= n ? t : `${t.slice(0, n).replace(/\s+\S*$/, '')}…`;
+};
+
+/** A day as people say it, in local time ("Dec 22"). */
+const day = (ms: number) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** The answers that match, newest first (cheap: no sureness yet). */
+function matchAnswers(notebooks: NotebookStore, q: string | undefined, tag: string | undefined): Notebook[] {
   const words = (q ?? '').toLowerCase().split(/[^\p{L}\p{N}.]+/u).filter((w) => w.length > 1);
   const t = tag?.trim().toLowerCase();
   return notebooks.list()
     .filter(isAnswer)
     .filter((nb) => !t || notebookTags(nb).includes(t))
-    .filter((nb) => !words.length || words.every((w) => `${nb.title} ${nb.statement} ${nb.asked ?? ''} ${nb.answer?.text ?? ''}`.toLowerCase().includes(w)))
-    .map((nb) => {
-      const sure = sureness(nb, notebooks);
-      const tags = notebookTags(nb);
-      return {
-        id: itemId('answer', nb.id), title: nb.title, status: sure ? `answered, ${sure.word}` : 'not answered yet',
-        line: sure ? `answered, ${sure.word}` : 'not answered yet', ...(tags.length ? { tags } : {}),
-      };
-    });
+    .filter((nb) => !words.length || words.every((w) => `${nb.title} ${nb.statement} ${nb.asked ?? ''} ${nb.answer?.text ?? ''}`.toLowerCase().includes(w)));
 }
 
-function inboxLine(m: InboxMessage): string {
-  return `${m.status === 'awaiting_user' ? 'waiting on you' : m.status.replace(/_/g, ' ')} · ${m.priority} · ${new Date(m.createdAt).toISOString().slice(0, 10)}`;
+/** One answer as a row; its sureness is worked out here, for the page shown only. */
+function answerRow(nb: Notebook, notebooks: NotebookStore): FoundItem {
+  const sure = sureness(nb, notebooks);
+  const tags = notebookTags(nb);
+  return { id: itemId('answer', nb.id), title: clip(nb.title, 160), line: sure ? sure.word : 'not answered yet', ...(sure ? { sure: sure.word } : {}), ...(tags.length ? { tags } : {}) };
+}
+
+function inboxLine(m: InboxMessage, waitingOnly = false): string {
+  return [waitingOnly ? '' : m.status === 'awaiting_user' ? 'waiting on you' : m.status.replace(/_/g, ' '), m.priority, day(m.createdAt)].filter(Boolean).join(' · ');
 }
 
 function findInbox(inbox: InboxStore, q: string | undefined, needsMe: boolean | undefined, offset: number): { items: FoundItem[]; more: boolean } {
   const page = inbox.listPage({ ...(needsMe ? { status: 'awaiting_user' as const } : {}), ...(q?.trim() ? { q: q.trim() } : {}), limit: PAGE, offset });
-  return { items: page.rows.map((m) => ({ id: itemId('inbox', m.id), title: m.title, status: m.status, line: inboxLine(m) })), more: page.hasMore };
+  return { items: page.rows.map((m) => ({ id: itemId('inbox', m.id), title: clip(m.title, 160), line: inboxLine(m, needsMe), priority: m.priority })), more: page.hasMore };
 }
 
-/** Register sua-find and sua-show on a server. */
+/** The inline card a host draws for find and show (packages/mcp-server/assets, built by scripts/build-app.mjs). */
+export const CARD_URI = 'ui://sua/card.html';
+
+/** A page's HTML, from the package's assets (read once). */
+const pages = new Map<string, string>();
+export function appPage(name: 'card'): string {
+  let html = pages.get(name);
+  if (!html) { html = readFileSync(new URL(`../assets/${name}.html`, import.meta.url), 'utf-8'); pages.set(name, html); }
+  return html;
+}
+
+/** Register sua-find and sua-show, and the card they draw in, on a server. */
 export function registerAppTools(server: McpServer, opts: AppToolsOptions): void {
   const base = (opts.dashboardUrl ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
 
-  server.registerTool(
+  registerAppResource(server, 'sua card', CARD_URI, { description: 'An answer, an inbox thread, or a short list of them, as a card.' },
+    async () => ({ contents: [{ uri: CARD_URI, mimeType: RESOURCE_MIME_TYPE, text: appPage('card') }] }));
+
+  registerAppTool(server,
     'sua-find',
     {
       title: 'Find answers or inbox threads',
@@ -105,6 +131,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): void
         needsMe: z.boolean().optional().describe('Inbox only: just the threads waiting on you.'),
         cursor: z.string().max(20).optional().describe('The cursor a previous sua-find returned, for the next page.'),
       },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      _meta: { ui: { resourceUri: CARD_URI } },
     },
     async ({ kind, q, tag, needsMe, cursor }) => {
       const offset = Math.max(0, Number.parseInt(cursor ?? '0', 10) || 0);
@@ -114,8 +142,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): void
         if (!opts.inbox) return fail('The inbox is not available on this server.');
         ({ items, more } = findInbox(opts.inbox, q, needsMe, offset));
       } else {
-        const all = findAnswers(opts.notebooks, q, tag);
-        items = all.slice(offset, offset + PAGE);
+        const all = matchAnswers(opts.notebooks, q, tag);
+        items = all.slice(offset, offset + PAGE).map((nb) => answerRow(nb, opts.notebooks));
         more = all.length > offset + PAGE;
       }
       const next = more ? String(offset + PAGE) : undefined;
@@ -124,15 +152,15 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): void
       const head = items.length
         ? `${String(items.length)} ${what}${offset ? ` (from ${String(offset + 1)})` : ''}${next ? `; more with cursor "${next}"` : ''}. Pass an ID to sua-show to read one.`
         : `No ${kind === 'inbox' ? `inbox threads${needsMe ? ' waiting on you' : ''}` : 'answers'}${q ? ` matching "${q}"` : ''}${tag ? ` tagged "${tag}"` : ''}.`;
-      const lines = items.map((i) => `${i.id} — ${i.line}${i.tags ? ` · tags: ${i.tags.join(', ')}` : ''}\n${quote(i.title, 160)}`);
+      const lines = items.map((i) => `${i.id} — ${i.sure ? `answered, ${i.sure}` : i.line}${i.tags ? ` · tags: ${i.tags.join(', ')}` : ''}\n${quote(i.title, 160)}`);
       return {
         content: [text([head, ...(items.length ? ['', DATA_FENCE, ...lines] : [])].join('\n'))],
-        structuredContent: { view: 'list', kind, items, ...(next ? { cursor: next } : {}) },
+        structuredContent: { view: 'list', kind, ...(needsMe ? { needsMe: true } : {}), items: items.map(({ tags: _t, ...row }) => row), ...(next ? { cursor: next } : {}) },
       };
     },
   );
 
-  server.registerTool(
+  registerAppTool(server,
     'sua-show',
     {
       title: 'Show one answer or inbox thread',
@@ -142,6 +170,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): void
         'For a thread: what it asks of you and the actions sua proposes (shown only; nothing is run). ' +
         'Use it to answer "what did that answer conclude?" or "what does this thread want?". Don\'t use it to search: use sua-find.',
       inputSchema: { id: z.string().max(200).describe('An ID from sua-find: nb:<id> or in:<id>.') },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      _meta: { ui: { resourceUri: CARD_URI } },
     },
     async ({ id }) => {
       const ref = parseItemId(id);
@@ -169,10 +199,10 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): void
         ];
         return {
           content: [text([head, '', DATA_FENCE, ...body].join('\n'))],
+          // What the card draws, clipped; the whole is in sua (Open in sua) and in the text above.
           structuredContent: {
-            view: 'answer', id, title: nb.title, link, ...(nb.asked ? { asked: nb.asked } : {}),
-            ...(nb.answer?.text ? { answer: nb.answer.text, sure: sure!.word, why: sure!.why, findings, findingCount: r.answer!.findings.length, open: r.answer?.open.slice(0, 3) ?? [] } : {}),
-            sources, tags,
+            view: 'answer', id, title: clip(nb.title, 160), link,
+            ...(nb.answer?.text ? { answer: clip(nb.answer.text, 400), sure: sure!.word, why: sure!.why.map((w) => clip(w, 120)), findings: findings.map((f) => clip(f, 160)), findingCount: r.answer!.findings.length, sources } : {}),
           },
         };
       }
@@ -198,7 +228,10 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): void
       ];
       return {
         content: [text([head, '', DATA_FENCE, ...body].join('\n'))],
-        structuredContent: { view: 'thread', id, title: m.title, status: m.status, priority: m.priority, link, body: m.body, latest: said, proposed },
+        structuredContent: {
+          view: 'thread', id, title: clip(m.title, 160), waiting: m.status === 'awaiting_user', priority: m.priority, link,
+          says: clip(m.body.trim() || said[said.length - 1] || '', 400), proposed: proposed.slice(0, 2).map((p) => ({ label: clip(p.label, 40), why: clip(p.why, 200) })),
+        },
       };
     },
   );

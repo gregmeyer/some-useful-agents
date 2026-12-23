@@ -6,7 +6,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server';
 import { Client } from '@modelcontextprotocol/client';
 import * as core from '@some-useful-agents/core';
-import { DATA_FENCE, parseItemId, registerAppTools } from './app-tools.js';
+import { CARD_URI, DATA_FENCE, appPage, parseItemId, registerAppTools } from './app-tools.js';
+// @ts-expect-error: a plain .mjs build script, no types.
+import { PAGES, sourceHash } from '../scripts/build-app.mjs';
 import { stdioDataDirProblem } from './stdio.js';
 // @ts-expect-error: a plain .mjs fixture script, no types.
 import { writeSample } from '../scripts/mcp-sample-data.mjs';
@@ -35,7 +37,21 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
   it('lists only the find and show tools, each saying when to use it and when not to', async () => {
     const tools = (await client.listTools()).tools;
     expect(tools.map((t) => t.name)).toEqual(['sua-find', 'sua-show']);
-    for (const t of tools) expect(t.description).toMatch(/Don't use it/);
+    for (const t of tools) {
+      expect(t.description).toMatch(/Don't use it/);
+      expect(t.annotations).toMatchObject({ readOnlyHint: true });
+    }
+  });
+
+  it('both draw in the inline card, served as an MCP App page that loads nothing', async () => {
+    const tools = (await client.listTools()).tools;
+    for (const t of tools) expect((t._meta as { ui?: { resourceUri?: string } }).ui?.resourceUri).toBe(CARD_URI);
+    const read = await client.readResource({ uri: CARD_URI });
+    const page = read.contents[0] as { mimeType: string; text: string };
+    expect(page.mimeType).toBe('text/html;profile=mcp-app');
+    expect(page.text).toMatch(/^<!doctype html>/);
+    // Self-contained: no script, style or image from anywhere else.
+    expect(page.text).not.toMatch(/<script[^>]+src=|<link[^>]+href=|<img[^>]+src="?https?:/i);
   });
 
   it("answers \"what's waiting on me?\" with stable IDs, the threads' words fenced as data", async () => {
@@ -51,7 +67,7 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
   it('finds answers by their words or tag, and says when nothing matches', async () => {
     const one = await call('sua-find', { kind: 'answers', q: 'harbor bakery' });
     expect(one.content[0]!.text).toMatch(/^1 answer\./);
-    expect((one.structuredContent!.items as Array<{ id: string; status: string }>)[0]).toMatchObject({ id: 'nb:is-the-harbor-street-bakery-open-on-mondays', status: 'answered, sure' });
+    expect((one.structuredContent!.items as Array<{ id: string; status: string }>)[0]).toMatchObject({ id: 'nb:is-the-harbor-street-bakery-open-on-mondays', sure: 'sure', line: 'sure' });
     expect((await call('sua-find', { kind: 'answers', tag: 'nothing-tagged' })).content[0]!.text).toBe('No answers tagged "nothing-tagged".');
     // A question asked but not answered yet is still one of your answers.
     expect((await call('sua-find', { kind: 'answers', q: 'campground' })).content[0]!.text).toContain('not answered yet');
@@ -63,6 +79,8 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
     expect(text).toMatch(/^Answer nb:pick-a-note-taking-app-for-a-five-person-team: fairly sure\. Rests on 3 sources\. 3 findings, top 3 below\. Open it: http:\/\/sua\.test\/notebooks\/pick-a-note-taking-app/);
     expect(text).toContain('> Use **Quillpad**');
     expect(out.structuredContent).toMatchObject({ view: 'answer', sure: 'fairly sure', sources: 3, findingCount: 3 });
+    // The card gets only what it draws, clipped: never the question, what's open, or the tags.
+    expect(Object.keys(out.structuredContent!).sort()).toEqual(['answer', 'findingCount', 'findings', 'id', 'link', 'sources', 'sure', 'title', 'view', 'why']);
   });
 
   it("shows a thread's ask and what sua proposes, without running anything", async () => {
@@ -76,6 +94,12 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
   it('refuses an ID it never gave, or one that is gone', async () => {
     expect((await call('sua-show', { id: 'pick-a-note' })).isError).toBe(true);
     expect((await call('sua-show', { id: 'nb:no-such-answer' })).content[0]!.text).toMatch(/^No answer nb:no-such-answer/);
+  });
+});
+
+describe("sua's MCP App pages", () => {
+  it('were built from their current sources (run packages/mcp-server/scripts/build-app.mjs after changing app/)', () => {
+    for (const page of PAGES as string[]) expect(appPage(page as 'card')).toContain(`source ${String(sourceHash(page))}.`);
   });
 });
 
