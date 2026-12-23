@@ -1,0 +1,91 @@
+/* sua's inline card (ADR-0114). The host's colours and fonts first (an MCP
+   App sits inside Claude's page), sua's tokens (DESIGN.md) as the fallback;
+   teal is sua's one accent. No web fonts: the page loads nothing. */
+:root {
+  --sua-bg: #ffffff;
+  --sua-fg: #1c1917;
+  --sua-muted: #78716c;
+  --sua-subtle: #a8a29e;
+  --sua-border: #e7e5e4;
+  --sua-raised: #f5f4f2;
+  --sua-teal: #0f766e;
+  --sua-warn: #b45309;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --sua-bg: #242220;
+  --sua-fg: #e7e5e4;
+  --sua-muted: #a8a29e;
+  --sua-subtle: #78716c;
+  --sua-border: #3d3a37;
+  --sua-raised: #2e2c2a;
+  --sua-teal: #2dd4bf;
+  --sua-warn: #fbbf24;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --sua-bg: #242220; --sua-fg: #e7e5e4; --sua-muted: #a8a29e; --sua-subtle: #78716c;
+    --sua-border: #3d3a37; --sua-raised: #2e2c2a; --sua-teal: #2dd4bf; --sua-warn: #fbbf24;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--color-background-primary, var(--sua-bg));
+  color: var(--color-text-primary, var(--sua-fg));
+  font: 14px/1.5 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+}
+
+.card { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.eyebrow {
+  font: 600 11px/1.4 var(--font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--color-text-secondary, var(--sua-muted));
+}
+.eyebrow .sure { color: var(--sua-teal); }
+.sure { color: var(--sua-teal); }
+.unsure, .high { color: var(--sua-warn); }
+.title { font: 700 17px/1.35 var(--font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace); margin: 0; text-wrap: balance; }
+.lead { margin: 0; font-size: 14px; white-space: pre-line; }
+.why { margin: 0; font-size: 13px; }
+.why:not(.unsure) { color: var(--color-text-secondary, var(--sua-muted)); }
+.link { overflow-wrap: anywhere; user-select: all; }
+.muted { color: var(--color-text-secondary, var(--sua-muted)); font-size: 13px; }
+
+/* The list: ruled rows, one line each, never a box per row. */
+.rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-border-primary, var(--sua-border)); }
+.rows li { border-bottom: 1px solid var(--color-border-primary, var(--sua-border)); }
+.row {
+  all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px;
+  width: 100%; padding: 8px 0;
+}
+.row:hover .row-title, .row:focus-visible .row-title { color: var(--sua-teal); }
+.row:focus-visible { outline: 2px solid var(--sua-teal); outline-offset: 2px; }
+.row-title { font-size: 14px; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.row-line { grid-column: 1; font-size: 13px; color: var(--color-text-secondary, var(--sua-muted)); }
+.row-go { grid-row: 1 / span 2; grid-column: 2; align-self: center; color: var(--sua-subtle); font-size: 13px; }
+
+/* Findings: numbered, at most three; the rest are a press away in sua. */
+.findings { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; counter-reset: f; }
+.findings li { display: grid; grid-template-columns: 20px 1fr; font-size: 13px; counter-increment: f; }
+.findings li::before { content: counter(f); font: 600 13px/1.5 var(--font-mono, ui-monospace, monospace); color: var(--sua-teal); }
+
+.proposed { border-left: 2px solid var(--color-border-primary, var(--sua-border)); padding-left: 8px; font-size: 13px; }
+
+/* At most two actions, at the bottom. */
+.actions { display: flex; gap: 8px; align-items: center; padding-top: 4px; }
+.btn {
+  font: 500 13px/1 var(--font-sans, system-ui, sans-serif); height: 32px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--color-border-primary, var(--sua-border)); background: transparent; color: var(--color-text-primary, var(--sua-fg));
+}
+.btn.primary { border-color: var(--sua-teal); color: var(--sua-teal); }
+.btn:hover { background: var(--color-background-secondary, var(--sua-raised)); }
+.btn:focus-visible { outline: 2px solid var(--sua-teal); outline-offset: 2px; }
+.btn[disabled], .row[disabled] { opacity: 0.6; cursor: default; }
+.busy { cursor: progress; }
+
+.empty { color: var(--color-text-secondary, var(--sua-muted)); font-size: 13px; margin: 0; }
+.error { color: var(--color-text-danger, #b91c1c); font-size: 13px; margin: 0; }
