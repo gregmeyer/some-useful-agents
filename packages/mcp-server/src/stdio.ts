@@ -1,8 +1,9 @@
 /**
  * sua's MCP App over stdio (ADR-0114): the app tools only, on an existing
  * sua data folder, for a client that starts the server itself (Claude
- * Desktop, a .mcpb). No run provider, so nothing here starts an agent; no
- * token, because only the client that spawned it can talk to it.
+ * Desktop, a .mcpb). No run provider, so nothing here runs an agent itself:
+ * sua-ask only queues an answer for the dashboard to make and research
+ * (ADR-0115). No token, because only the client that spawned it can talk to it.
  *
  * stdout carries the protocol and nothing else: anything logged goes to
  * stderr. The data folder must be given as an absolute path and must already
@@ -13,7 +14,7 @@ import { isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { NotebookStore, InboxStore, McpBatchStore } from '@some-useful-agents/core';
+import { NotebookStore, InboxStore, McpBatchStore, NotebookRequestStore } from '@some-useful-agents/core';
 import { getUiCapability } from '@modelcontextprotocol/ext-apps/server';
 import { registerAppTools } from './app-tools.js';
 
@@ -45,7 +46,7 @@ export function stdioDataDirProblem(dataDir: string | undefined): string | undef
  * what it can do, a client that draws no app pages loses Apply and the
  * suggestions it couldn't apply, so nothing it sees saves on its own.
  */
-export function createAppServer(stores: { notebooks: NotebookStore; inbox: InboxStore; batches: McpBatchStore; dashboardUrl?: string }): McpServer {
+export function createAppServer(stores: { notebooks: NotebookStore; inbox: InboxStore; batches: McpBatchStore; requests?: NotebookRequestStore; dashboardUrl?: string }): McpServer {
   const s = new McpServer({ name: 'some-useful-agents', version: serverVersion() });
   const { apply, suggest } = registerAppTools(s, { ...stores, withApply: true });
   s.server.oninitialized = () => {
@@ -67,8 +68,9 @@ export function startStdioServer(options: StdioServerOptions): { close(): Promis
   const notebooks = NotebookStore.fromHandle(db);
   const inbox = InboxStore.fromHandle(db);
   const batches = McpBatchStore.fromHandle(db);
+  const requests = new NotebookRequestStore(db);
   batches.prune();
-  const handle = serveStdio(() => createAppServer({ notebooks, inbox, batches, ...(options.dashboardUrl ? { dashboardUrl: options.dashboardUrl } : {}) }));
+  const handle = serveStdio(() => createAppServer({ notebooks, inbox, batches, requests, ...(options.dashboardUrl ? { dashboardUrl: options.dashboardUrl } : {}) }));
   return {
     async close() {
       await handle.close();

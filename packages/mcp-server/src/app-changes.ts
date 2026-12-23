@@ -9,7 +9,8 @@
  *   press Apply, with the tags you kept. It adds them in one transaction and
  *   records exactly which ones it added. Served only to a client that draws
  *   app pages, so no other client sees a tool that saves on its own.
- * - sua-undo: takes back one batch: the tags it added, or the note.
+ * - sua-undo: takes back one batch: the tags it added, the note, or an
+ *   answer asked for from Claude (sua-ask; app-ask.ts).
  * - sua-add-note: adds your note to an answer, as one batch.
  */
 import { z } from 'zod';
@@ -20,13 +21,17 @@ import {
   cleanTag,
   notebookTags,
   type McpBatchStore,
+  type NotebookRequestStore,
   type NotebookStore,
 } from '@some-useful-agents/core';
 import { CARD_URI, DATA_FENCE, itemId, parseItemId } from './app-ids.js';
+import { undoAsk } from './app-ask.js';
 
 export interface AppChangeOptions {
   notebooks: NotebookStore;
   batches: McpBatchStore;
+  /** Asked-for answers (sua-ask), so undo can take one back. */
+  requests?: NotebookRequestStore;
   /** Register sua-app-apply (a client that draws app pages calls it from the card). */
   withApply?: boolean;
 }
@@ -169,7 +174,7 @@ export function registerAppChangeTools(server: McpServer, opts: AppChangeOptions
     {
       title: 'Undo a change',
       description:
-        'Undo one change made from Claude by its undo ID (b_…): the tags an Apply added, or a note sua-add-note added. Only that change is taken back. ' +
+        'Undo one change made from Claude by its undo ID (b_…): the tags an Apply added, a note sua-add-note added, or an answer sua-ask started (its research is stopped and it\'s removed, unless it\'s answered or the user has added to it since). Only that change is taken back. ' +
         'Use it when the user asks to undo. Don\'t use it to remove tags or notes the user added in sua itself.',
       inputSchema: { undoId: z.string().max(40).describe('The undo ID a change returned (b_…).') },
       annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -180,6 +185,18 @@ export function registerAppChangeTools(server: McpServer, opts: AppChangeOptions
       if (!b) return fail(`No change ${undoId}.`);
       if (b.status === 'undone') return { content: [text(`${undoId} was already undone.`)], structuredContent: { view: 'undone', batchId: undoId, already: true } };
       if (b.status !== 'applied') return fail(`${undoId} was never applied, so there's nothing to undo.`);
+      if (b.kind === 'ask') {
+        if (!opts.requests) return fail('Asked-for answers are not available on this server.');
+        const requests = opts.requests;
+        const out = batches.transaction(() => {
+          const r = undoAsk(b, { notebooks, requests });
+          if (r.ok && !batches.transition(undoId, 'applied', 'undone')) throw new Error(`${undoId} was already undone.`);
+          return r;
+        });
+        return out.ok
+          ? { content: [text(out.said)], structuredContent: { view: 'undone', batchId: undoId, kind: b.kind } }
+          : fail(out.said);
+      }
       let said = '';
       batches.transaction(() => {
         if (b.kind === 'tags') {

@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 export type McpBatchStatus = 'proposed' | 'applied' | 'undone' | 'expired';
-export type McpBatchKind = 'tags' | 'note';
+export type McpBatchKind = 'tags' | 'note' | 'ask';
 
 export interface McpBatch {
   id: string;
@@ -78,6 +78,12 @@ export class McpBatchStore {
       WHERE id = ? AND status = ? AND (? != 'proposed' OR expires_at IS NULL OR expires_at > ?)`)
       .run(to, payload ? JSON.stringify(payload) : null, id, from, from, now);
     return Number(r.changes) === 1;
+  }
+
+  /** The undo batch of an answer asked for from Claude (sua-ask), by its request. */
+  forRequest(requestId: string): McpBatch | undefined {
+    const r = this.db.prepare("SELECT id FROM mcp_batches WHERE kind = 'ask' AND json_extract(payload_json, '$.requestId') = ? ORDER BY created_at DESC LIMIT 1").get(requestId) as { id: string } | undefined;
+    return r ? this.get(r.id) : undefined;
   }
 
   /** Run `fn` in one transaction on this database: all of it is saved, or none. */

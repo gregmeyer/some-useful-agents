@@ -23,6 +23,8 @@ import { publishInboxChanged } from '../routes/inbox-shared.js';
 type Ctx = ReturnType<typeof getContext>;
 
 export interface NewNotebookSetup {
+  /** A conversation already open for it (an answer asked for from Claude): its greeting and updates go there. */
+  conversationId?: string;
   title: string;
   statement: string;
   params: string[];
@@ -71,6 +73,7 @@ export function createNotebookFrom(ctx: Ctx, input: NewNotebookSetup): Notebook 
     ...(input.briefOn ? { briefOn: input.briefOn } : {}),
     ...(input.parts ? { parts: input.parts } : {}),
   });
+  if (input.conversationId) store.setConversation(nb.id, input.conversationId);
   // Pages the conversation it came from cited: sources not checked yet, which its check step traces like any other.
   for (const c of input.carried ?? []) {
     try { store.addEntry(nb.id, { kind: 'evidence', title: c.title, body: `From the conversation, not checked yet: ${c.claim}`, by: CARRIED_BY, source: c.url }); } catch { /* a page it can't keep */ }

@@ -15,7 +15,7 @@ describe("sua's MCP Bundle for Claude Desktop (ADR-0114)", () => {
   it('lists exactly the tools Claude sees, never the one only the card calls', async () => {
     const db = new DatabaseSync(':memory:');
     const [a, b] = InMemoryTransport.createLinkedPair();
-    await createAppServer({ notebooks: core.NotebookStore.fromHandle(db), inbox: core.InboxStore.fromHandle(db), batches: core.McpBatchStore.fromHandle(db) }).connect(a);
+    await createAppServer({ notebooks: core.NotebookStore.fromHandle(db), inbox: core.InboxStore.fromHandle(db), batches: core.McpBatchStore.fromHandle(db), requests: new core.NotebookRequestStore(db) }).connect(a);
     const c = new Client({ name: 't', version: '0' }, { capabilities: UI });
     await c.connect(b);
     const forClaude = (await c.listTools()).tools
@@ -51,7 +51,7 @@ describe("sua's MCP Bundle for Claude Desktop (ADR-0114)", () => {
   it("the bundle's slim core gives the app every value it imports from core", () => {
     const lite = src('../mcpb/core-lite.mjs');
     const exported = new Set([...lite.matchAll(/export \{([^}]*)\}/g)].flatMap((m) => m[1]!.split(',').map((x) => x.trim()).filter(Boolean)));
-    for (const f of ['./app-tools.ts', './app-changes.ts', './stdio.ts']) {
+    for (const f of ['./app-tools.ts', './app-changes.ts', './app-ask.ts', './stdio.ts']) {
       for (const m of src(f).matchAll(/import \{([^}]*)\} from '@some-useful-agents\/core'/g)) {
         for (const name of m[1]!.split(',').map((x) => x.trim()).filter((x) => x && !x.startsWith('type '))) expect(exported, `${name} (imported in ${f})`).toContain(name);
       }

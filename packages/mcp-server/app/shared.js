@@ -33,6 +33,18 @@ export const button = (label, primary, onClick) => {
   return b;
 };
 
+/** An unwritten answer, in words: where it is (asked, being drafted, researching, stuck) or, for an older one, just not answered. */
+const NOT_YET = {
+  queued: 'Asked. Waiting for sua to start it.',
+  drafting: 'sua is working out how to answer it.',
+  'not started': 'Not started yet.',
+  researching: 'sua is researching it.',
+  failed: 'Its research got stuck. Open it in sua to see why.',
+  undone: 'Undone.',
+  gone: 'It has been removed in sua.',
+};
+export const notYet = (v) => v.statusLine || NOT_YET[v.status] || 'Not answered yet.';
+
 export const plural = (n, one, many) => `${String(n)} ${n === 1 ? one : many}`;
 
 /** Sure in teal; unsure in the warning colour, so a bold line never looks surer than it is. */

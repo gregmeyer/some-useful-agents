@@ -121,6 +121,7 @@ This directory captures the **why** behind architectural choices in
 | [0112](0112-answer-first-screen.md) | An answer's first screen: the poster, how sure, and the next step | Accepted |
 | [0113](0113-tldr-card-small-when-it-repeats.md) | An answer's TL;DR card that only repeats it is shown small, even at Always | Accepted |
 | [0114](0114-mcp-app.md) | sua's MCP App: cards in Claude, changes in batches with one undo each, Apply over stdio only | Accepted |
+| [0115](0115-mcp-ask.md) | Claude may start a new answer: queued for the dashboard, one undo, never twice | Accepted |
 
 ## Template
 

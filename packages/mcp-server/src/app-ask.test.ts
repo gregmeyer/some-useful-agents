@@ -1,0 +1,163 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { Client } from '@modelcontextprotocol/client';
+import * as core from '@some-useful-agents/core';
+import { createAppServer } from './stdio.js';
+import { DATA_FENCE } from './app-ids.js';
+// @ts-expect-error: a plain .mjs fixture script, no types.
+import { writeSample } from '../scripts/mcp-sample-data.mjs';
+
+type Out = { content: Array<{ type: string; text: string }>; structuredContent?: Record<string, any>; isError?: boolean };
+const UI = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
+const Q = 'What do people who switched from Notion to Obsidian say about sync?';
+
+describe('sua-ask: a new answer from Claude (ADR-0115)', () => {
+  let dir: string;
+  let db: DatabaseSync;
+  let notebooks: core.NotebookStore;
+  let requests: core.NotebookRequestStore;
+  let client: Client;
+  const call = async (name: string, args: Record<string, unknown>) => (await client.callTool({ name, arguments: args })) as unknown as Out;
+  const rqOf = (out: Out) => String(out.structuredContent?.id).slice(3);
+  /** What the dashboard does when it makes the answer: the notebook, its first step running, and how it was when made. */
+  const make = (requestId: string, opts: { running?: boolean } = {}) => {
+    requests.claim(requestId);
+    const nb = notebooks.create({ title: 'Notion to Obsidian sync', statement: Q, asked: Q });
+    notebooks.setSteps(nb.id, [{ id: 'find', title: 'Find what people say', kind: 'find' }]);
+    if (opts.running !== false) notebooks.updateStep(nb.id, 'find', { status: 'running' });
+    requests.update(requestId, { phase: 'ready', detail: 'Made it.', notebookId: nb.id });
+    requests.setMade(requestId, core.askMadeOf(notebooks.get(nb.id)!));
+    return nb.id;
+  };
+
+  beforeEach(async () => {
+    dir = join(mkdtempSync(join(tmpdir(), 'sua-ask-')), 'data');
+    await writeSample(dir, core);
+    db = new DatabaseSync(join(dir, 'runs.db'));
+    notebooks = core.NotebookStore.fromHandle(db);
+    requests = new core.NotebookRequestStore(db);
+    const server = createAppServer({ notebooks, inbox: core.InboxStore.fromHandle(db), batches: core.McpBatchStore.fromHandle(db), requests });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    client = new Client({ name: 't', version: '0' }, { capabilities: UI });
+    await client.connect(b);
+  });
+  afterEach(async () => { await client.close(); db.close(); rmSync(join(dir, '..'), { recursive: true, force: true }); });
+
+  it('queues the question for sua to draft and research, with its tags, and returns at once with an rq: ID and an undo ID', async () => {
+    requests.beat();
+    const out = await call('sua-ask', { question: `  ${Q}  `, tags: ['Note apps', 'note apps', 'sync'] });
+    expect(out.isError).toBeFalsy();
+    expect(out.content[0]!.text).toMatch(/^Started a new answer: rq:\S+ \(undo b_\w+\)\. sua will draft it and start researching within a minute/);
+    expect(out.content[0]!.text).toContain(`${DATA_FENCE}\nAsked:\n> ${Q}`);
+    expect(out.structuredContent).toMatchObject({ view: 'answer', status: 'queued', batchId: expect.stringMatching(/^b_/) });
+    const req = requests.get(rqOf(out))!;
+    expect(req).toMatchObject({ phase: 'queued', input: { ask: Q, start: true, origin: 'mcp', tags: ['note apps', 'sync'], key: core.askKey(Q) } });
+  });
+
+  it('says plainly when sua is not running: it is saved and starts when sua opens', async () => {
+    const out = await call('sua-ask', { question: Q });
+    expect(out.content[0]!.text).toContain("Saved, but sua isn't running: it starts when sua opens");
+  });
+
+  it('refuses a missing, too short or overlong question, and a bad tag, saving nothing', async () => {
+    for (const [question, said] of [['', 'No question to research'], ['  ?  ', 'No question to research'], ['x'.repeat(1001), 'the most is 1000']] as const) {
+      const out = await call('sua-ask', { question });
+      expect(out.isError).toBe(true);
+      expect(out.content[0]!.text).toContain(said);
+      expect(out.content[0]!.text).toContain('Nothing was saved.');
+    }
+    expect((await call('sua-ask', { question: Q, tags: ['this is far too many words for a tag'] })).content[0]!.text).toContain("isn't a tag");
+    expect(requests.queued()).toHaveLength(0);
+  });
+
+  it('a question an answer already covers starts nothing and names it; anyway: true starts it', async () => {
+    const held = await call('sua-ask', { question: 'Is the Harbor Street bakery open on Mondays?' });
+    expect(held.isError).toBeFalsy();
+    expect(held.content[0]!.text).toMatch(/^Nothing started: an answer already covers this question/);
+    expect(held.content[0]!.text).toContain('nb:is-the-harbor-street-bakery-open-on-mondays — answered');
+    expect(held.structuredContent).toMatchObject({ view: 'list', kind: 'answers' });
+    expect(requests.queued()).toHaveLength(0);
+    const anyway = await call('sua-ask', { question: 'Is the Harbor Street bakery open on Mondays?', anyway: true });
+    expect(anyway.content[0]!.text).toMatch(/^Started a new answer/);
+    expect(requests.queued()).toHaveLength(1);
+  });
+
+  it('asking the same again (a retry) returns the first request, never a second answer', async () => {
+    const first = await call('sua-ask', { question: Q });
+    const again = await call('sua-ask', { question: Q.toUpperCase().replace('?', ' ??') });
+    expect(again.content[0]!.text).toMatch(new RegExp(`^Already asked: rq:${rqOf(first)} \\(queued\\)`));
+    expect(again.content[0]!.text).toContain(`Undo ID: ${String(first.structuredContent?.batchId)}`);
+    expect(requests.queued()).toHaveLength(1);
+    // Made a while ago: still the same one (not a second answer from a slow retry).
+    make(rqOf(first));
+    expect((await call('sua-ask', { question: Q })).content[0]!.text).toMatch(/^Already asked: .*\(researching\)/);
+  });
+
+  it('sua-find lists an asked-for answer while sua makes it; sua-show follows it to researching, then to its own answer', async () => {
+    const asked = await call('sua-ask', { question: Q });
+    const rq = String(asked.structuredContent?.id);
+    const listed = await call('sua-find', { kind: 'answers' });
+    expect(listed.structuredContent?.items[0]).toMatchObject({ id: rq, line: 'queued' });
+    expect((await call('sua-show', { id: rq })).content[0]!.text).toMatch(new RegExp(`^Asked ${rq}: queued\\.`));
+    const nbId = make(rqOf(asked));
+    const shown = await call('sua-show', { id: rq });
+    expect(shown.content[0]!.text).toContain(`Asked ${rq}: researching. Made as nb:${nbId}: researching. Read it with sua-show nb:${nbId}.`);
+    expect(shown.structuredContent).toMatchObject({ view: 'answer', status: 'researching', link: expect.stringContaining(`/notebooks/${nbId}`) });
+    // Made: it's an answer now, listed by its own ID with where it is.
+    const found = await call('sua-find', { kind: 'answers', q: 'obsidian' });
+    expect(found.structuredContent?.items).toEqual([expect.objectContaining({ id: `nb:${nbId}`, line: 'researching' })]);
+    expect((await call('sua-show', { id: `nb:${nbId}` })).content[0]!.text).toMatch(new RegExp(`^Answer nb:${nbId} isn't written yet: researching\\.`));
+  });
+
+  it('research that never starts says so, and that nothing was saved', async () => {
+    const asked = await call('sua-ask', { question: Q });
+    requests.claim(rqOf(asked));
+    requests.update(rqOf(asked), { phase: 'failed', detail: 'The answer wasn’t made.', error: 'sua couldn’t draft it.' });
+    const shown = await call('sua-show', { id: String(asked.structuredContent?.id) });
+    expect(shown.content[0]!.text).toMatch(/: failed\. sua couldn’t draft it\. Nothing was saved\./);
+    expect(core.answerStatus({ steps: [{ id: 's', title: 's', kind: 'find', status: 'stuck', tries: 1 }] } as never)).toBe('failed');
+    expect(core.answerStatus({ steps: [{ id: 's', title: 's', kind: 'find', status: 'todo', tries: 0 }] } as never)).toBe('not started');
+  });
+
+  it('undo while queued cancels it there and then: nothing is made', async () => {
+    const asked = await call('sua-ask', { question: Q });
+    const undone = await call('sua-undo', { undoId: asked.structuredContent?.batchId });
+    expect(undone.content[0]!.text).toMatch(/cancelled before sua started it\. Nothing was made\./);
+    expect(requests.get(rqOf(asked))).toMatchObject({ phase: 'cancelled' });
+    expect(requests.queued()).toHaveLength(0);
+    expect((await call('sua-undo', { undoId: asked.structuredContent?.batchId })).content[0]!.text).toContain('already undone');
+  });
+
+  it('undo during research asks sua to stop it and remove it; sua-show says how it went', async () => {
+    requests.beat();
+    const asked = await call('sua-ask', { question: Q });
+    make(rqOf(asked));
+    const undone = await call('sua-undo', { undoId: asked.structuredContent?.batchId });
+    expect(undone.isError).toBeFalsy();
+    expect(undone.content[0]!.text).toContain('sua is stopping its research and removing it');
+    expect(requests.cancelsToHandle().map((r) => r.id)).toEqual([rqOf(asked)]);
+    // The dashboard carries it out.
+    requests.finishCancel(rqOf(asked), 'removed', 'Undone: stopped its research and removed it.');
+    expect((await call('sua-show', { id: String(asked.structuredContent?.id) })).content[0]!.text).toMatch(/: undone\. Undone: stopped its research/);
+  });
+
+  it('undo after the user added a note to it is refused, and says why; so is undo of an answered one', async () => {
+    const asked = await call('sua-ask', { question: Q });
+    const nbId = make(rqOf(asked));
+    await call('sua-add-note', { id: `nb:${nbId}`, note: 'Ask about the mobile app too.' });
+    const refused = await call('sua-undo', { undoId: asked.structuredContent?.batchId });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toContain("You've added a note or a decision to it since it was made");
+    expect(requests.get(rqOf(asked))!.cancel).toBeUndefined();
+    expect(notebooks.get(nbId)).toBeDefined();
+
+    const nb = notebooks.get(nbId)!;
+    expect(core.askUndoBlocked({ ...nb, answer: { text: 'Done.' } } as never, [], undefined)).toContain('already answered');
+    expect(core.askUndoBlocked({ ...nb, title: 'Renamed' }, [], core.askMadeOf(nb))).toContain('its title');
+  });
+});

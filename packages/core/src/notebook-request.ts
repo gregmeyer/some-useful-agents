@@ -5,12 +5,12 @@
  * same queue-and-claim shape as board builds (board-build.ts).
  */
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { openStoreDb } from './sqlite-open.js';
-import { TEMPLATE_SUBJECT, type NotebookStore, type NotebookTemplate } from './notebooks.js';
+import { TEMPLATE_SUBJECT, type Notebook, type NotebookEntry, type NotebookStore, type NotebookTemplate } from './notebooks.js';
 import { layoutPreset } from './notebook-layout.js';
 
-export type NotebookRequestPhase = 'queued' | 'drafting' | 'creating' | 'ready' | 'failed';
+export type NotebookRequestPhase = 'queued' | 'drafting' | 'creating' | 'ready' | 'failed' | 'cancelled';
 
 /** What was asked for: a template (by id) and who or what it's about, or an ask sua drafts a notebook from. */
 export interface NotebookRequestInput {
@@ -21,6 +21,26 @@ export interface NotebookRequestInput {
   /** Start its first step once it's made. */
   start?: boolean;
   origin?: string;
+  /** Tags of the person's to put on it once it's made (sua-ask). */
+  tags?: string[];
+  /** The asked question's key (askKey), so asking the same again finds this request instead of making a second answer. */
+  key?: string;
+}
+
+/** What a made answer was like when it was made, so undo can tell whether the person has touched it since. */
+export interface AskMade {
+  title: string;
+  statement: string;
+  tags: string[];
+  given: string[];
+}
+
+/** An undo asked for (sua-undo on a sua-ask): when, and once the dashboard has done it, how it went. */
+export interface AskCancel {
+  at: number;
+  /** Set once handled: removed, or why it was kept. */
+  outcome?: 'removed' | 'kept';
+  note?: string;
 }
 
 export interface NotebookRequest {
@@ -30,11 +50,70 @@ export interface NotebookRequest {
   error?: string;
   notebookId?: string;
   input: NotebookRequestInput;
+  /** What it was like when made (set when ready). */
+  made?: AskMade;
+  cancel?: AskCancel;
   createdAt: number;
   updatedAt: number;
 }
 
 const ACTIVE = "('drafting','creating')";
+
+/** How long a queued ask waits for the dashboard before it's given up (sua wasn't running). */
+export const ASK_QUEUE_TTL_MS = 24 * 60 * 60 * 1000;
+/** How long after it's made asking the same again returns this one instead of a new answer. */
+export const ASK_REPEAT_MS = 10 * 60 * 1000;
+/** The dashboard counts as running when it looked for requests this recently. */
+export const DASHBOARD_BEAT_MS = 30 * 1000;
+
+/** A question's key: its words, lower case, without punctuation or spacing differences. Pure. */
+export function askKey(question: string): string {
+  const words = (question.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' ');
+  return createHash('sha256').update(words).digest('hex').slice(0, 24);
+}
+
+/** What a made answer is like now, to compare with what it was when made. Pure. */
+export function askMadeOf(nb: Notebook): AskMade {
+  return {
+    title: nb.title,
+    statement: nb.statement,
+    tags: [...(nb.tags?.added ?? [])].sort(),
+    given: (nb.given ?? []).map((g) => `${g.key}:${g.state}`).sort(),
+  };
+}
+
+/**
+ * Why a made answer can't be taken back from Claude, or undefined when it
+ * can: it's answered (archive it in sua instead), or the person has touched
+ * it since it was made (a note of theirs, a tag, an input given, a new title
+ * or statement). sua's own work on it doesn't count. Pure.
+ */
+export function askUndoBlocked(nb: Notebook, entries: readonly NotebookEntry[], made: AskMade | undefined): string | undefined {
+  if (nb.answer?.text) return 'It\'s already answered, so undo won\'t delete it. Archive it in sua if you don\'t want it.';
+  if (entries.some((e) => /^you\b/i.test(e.by))) return 'You\'ve added a note or a decision to it since it was made, so undo won\'t delete it. Archive it in sua instead.';
+  if (made) {
+    const now = askMadeOf(nb);
+    const changed = [
+      now.title !== made.title ? 'its title' : '',
+      now.statement !== made.statement ? 'what it\'s for' : '',
+      now.tags.join(',') !== made.tags.join(',') ? 'its tags' : '',
+      now.given.join(',') !== made.given.join(',') ? 'what you gave it' : '',
+    ].filter(Boolean);
+    if (changed.length) return `You've changed ${changed.join(' and ')} since it was made, so undo won't delete it. Archive it in sua instead.`;
+  }
+  return undefined;
+}
+
+/** Where an answer is: not started, researching, answered, or failed (a step stuck with nothing written). Pure. */
+export type AnswerStatus = 'not started' | 'researching' | 'answered' | 'failed';
+export function answerStatus(nb: Pick<Notebook, 'answer' | 'steps'>): AnswerStatus {
+  if (nb.answer?.text) return 'answered';
+  const steps = nb.steps ?? [];
+  if (steps.some((s) => s.status === 'running')) return 'researching';
+  if (steps.some((s) => s.status === 'stuck')) return 'failed';
+  if (steps.some((s) => s.status === 'done' || s.status === 'met' || s.tries > 0)) return 'researching';
+  return 'not started';
+}
 
 export class NotebookRequestStore {
   private db: DatabaseSync;
@@ -53,15 +132,85 @@ export class NotebookRequestStore {
         updated_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS notebook_requests_phase ON notebook_requests (phase, created_at);
+      CREATE TABLE IF NOT EXISTS notebook_request_watch (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL);
     `);
+    const cols = new Set((this.db.prepare('PRAGMA table_info(notebook_requests)').all() as Array<{ name: string }>).map((c) => c.name));
+    if (!cols.has('ask_key')) this.db.exec('ALTER TABLE notebook_requests ADD COLUMN ask_key TEXT');
+    if (!cols.has('made_json')) this.db.exec('ALTER TABLE notebook_requests ADD COLUMN made_json TEXT');
+    if (!cols.has('cancel_json')) this.db.exec('ALTER TABLE notebook_requests ADD COLUMN cancel_json TEXT');
+    this.db.exec('CREATE INDEX IF NOT EXISTS notebook_requests_key ON notebook_requests (ask_key, created_at)');
+  }
+
+  /** The dashboard says it's watching for requests (every few seconds while it runs). */
+  beat(now = Date.now()): void {
+    this.db.prepare('INSERT INTO notebook_request_watch (id, at) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at').run(now);
+  }
+
+  /** Whether the dashboard is watching for requests now (it looked within DASHBOARD_BEAT_MS). */
+  watched(now = Date.now()): boolean {
+    const r = this.db.prepare('SELECT at FROM notebook_request_watch WHERE id = 1').get() as { at: number } | undefined;
+    return !!r && now - Number(r.at) <= DASHBOARD_BEAT_MS;
+  }
+
+  /** The request this question already made or is making: not finished, or made within ASK_REPEAT_MS. */
+  forKey(key: string, now = Date.now()): NotebookRequest | undefined {
+    const r = this.db.prepare(`SELECT * FROM notebook_requests WHERE ask_key = ? AND cancel_json IS NULL
+      AND (phase IN ('queued','drafting','creating') OR (phase = 'ready' AND updated_at >= ?)) ORDER BY created_at DESC LIMIT 1`).get(key, now - ASK_REPEAT_MS) as Record<string, unknown> | undefined;
+    return r ? this.row(r) : undefined;
+  }
+
+  /** Requests asked from Claude (sua-ask) that aren't made yet, newest first. */
+  pendingAsks(): NotebookRequest[] {
+    return (this.db.prepare("SELECT * FROM notebook_requests WHERE ask_key IS NOT NULL AND cancel_json IS NULL AND phase IN ('queued','drafting','creating') ORDER BY created_at DESC LIMIT 20").all() as Array<Record<string, unknown>>).map((r) => this.row(r));
+  }
+
+  /** Cancel a request nobody has claimed yet; false once the dashboard has it. */
+  cancelQueued(id: string, now = Date.now()): boolean {
+    const r = this.db.prepare("UPDATE notebook_requests SET phase = 'cancelled', detail = 'Undone before it started: nothing was made.', cancel_json = ?, updated_at = ? WHERE id = ? AND phase = 'queued'")
+      .run(JSON.stringify({ at: now, outcome: 'removed' } satisfies AskCancel), now, id);
+    return Number(r.changes) === 1;
+  }
+
+  /** Ask the dashboard to undo a claimed or made request (stop its research, remove it if untouched). False if already asked. */
+  requestCancel(id: string, now = Date.now()): boolean {
+    const r = this.db.prepare('UPDATE notebook_requests SET cancel_json = ?, updated_at = ? WHERE id = ? AND cancel_json IS NULL')
+      .run(JSON.stringify({ at: now } satisfies AskCancel), now, id);
+    return Number(r.changes) === 1;
+  }
+
+  /** Made requests with an undo asked for and not handled yet. */
+  cancelsToHandle(): NotebookRequest[] {
+    return (this.db.prepare("SELECT * FROM notebook_requests WHERE cancel_json IS NOT NULL AND phase = 'ready'").all() as Array<Record<string, unknown>>)
+      .map((r) => this.row(r)).filter((r) => !r.cancel?.outcome);
+  }
+
+  /** Record how an undo went: removed (the request reads as cancelled), or kept and why. */
+  finishCancel(id: string, outcome: 'removed' | 'kept', note: string, now = Date.now()): void {
+    const cur = this.get(id);
+    if (!cur?.cancel) return;
+    const cancel: AskCancel = { ...cur.cancel, outcome, note };
+    this.db.prepare('UPDATE notebook_requests SET cancel_json = ?, phase = ?, detail = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(cancel), outcome === 'removed' ? 'cancelled' : cur.phase, outcome === 'removed' ? note : cur.detail, now, id);
+  }
+
+  /** What a made answer was like when made, for undo to compare against. */
+  setMade(id: string, made: AskMade): void {
+    this.db.prepare('UPDATE notebook_requests SET made_json = ? WHERE id = ?').run(JSON.stringify(made), id);
+  }
+
+  /** Give up on queued requests older than ASK_QUEUE_TTL_MS (sua wasn't running to make them). */
+  expireQueued(now = Date.now()): number {
+    const r = this.db.prepare("UPDATE notebook_requests SET phase = 'failed', detail = 'It never started: sua wasn’t running to make it.', error = 'Waited more than a day for sua to start. Ask again.', updated_at = ? WHERE phase = 'queued' AND created_at < ?")
+      .run(now, now - ASK_QUEUE_TTL_MS);
+    return Number(r.changes);
   }
 
   /** Queue a request for the dashboard to make. */
   create(input: NotebookRequestInput): NotebookRequest {
     const now = Date.now();
     const id = randomUUID();
-    this.db.prepare('INSERT INTO notebook_requests (id, phase, detail, input_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, 'queued', 'Waiting for the dashboard to make it…', JSON.stringify(input), now, now);
+    this.db.prepare('INSERT INTO notebook_requests (id, phase, detail, input_json, created_at, updated_at, ask_key) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, 'queued', 'Waiting for the dashboard to make it…', JSON.stringify(input), now, now, input.key ?? null);
     return this.get(id)!;
   }
 
@@ -94,13 +243,16 @@ export class NotebookRequestStore {
   }
 
   private row(r: Record<string, unknown>): NotebookRequest {
-    let input: NotebookRequestInput = {};
-    try { input = JSON.parse(String(r.input_json ?? '{}')) as NotebookRequestInput; } catch { input = {}; }
+    const json = <T>(v: unknown): T | undefined => { if (typeof v !== 'string' || !v) return undefined; try { return JSON.parse(v) as T; } catch { return undefined; } };
+    const input = json<NotebookRequestInput>(r.input_json) ?? {};
+    const made = json<AskMade>(r.made_json);
+    const cancel = json<AskCancel>(r.cancel_json);
     return {
       id: String(r.id), phase: r.phase as NotebookRequestPhase, detail: String(r.detail ?? ''),
       ...(r.error ? { error: String(r.error) } : {}),
       ...(r.notebook_id ? { notebookId: String(r.notebook_id) } : {}),
-      input, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
+      input, ...(made ? { made } : {}), ...(cancel ? { cancel } : {}),
+      createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
     };
   }
 

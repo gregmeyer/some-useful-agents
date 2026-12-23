@@ -1118,6 +1118,91 @@ describe('notebooks asked for over MCP (notebook-create)', () => {
     await Promise.all(startQueuedNotebookRequests(ctx));
     expect(requests.get(gone.id)).toMatchObject({ phase: 'failed', error: expect.stringContaining('no template') });
   });
+
+  it('an answer asked from Claude (sua-ask): made with its tags; undo stops and removes it, keeps it once touched; stale asks expire; the watch says sua is running', async () => {
+    const app = await makeApp();
+    const { NotebookStore, NotebookRequestStore, askKey, ASK_QUEUE_TTL_MS } = await import('@some-useful-agents/core');
+    const { getContext } = await import('../context.js');
+    const { startQueuedNotebookRequests, handleAskCancel, watchQueuedNotebookRequests } = await import('../lib/notebook-request.js');
+    const ctx = getContext(app.locals);
+    const s = NotebookStore.fromHandle(S.runStore.databaseHandle());
+    const requests = new NotebookRequestStore(S.runStore.databaseHandle());
+    const was = ctx.notebookDrafterRun;
+    ctx.notebookDrafterRun = async () => `<draft>${JSON.stringify({
+      title: 'Sync after leaving Notion', statement: 'What people say about sync.', params: [], criteria: ['An answer written'],
+      fields: [], checks: [], stages: [], pipeline: [], cadence: '',
+      steps: [{ title: 'Find what people say', kind: 'find', target: 3 }, { title: 'Write the answer', kind: 'write', shape: 'answer' }],
+    })}</draft>`;
+    try {
+      const ask = (q: string) => requests.create({ ask: q, start: true, origin: 'mcp', tags: ['note apps', 'Sync!!'], key: askKey(q) });
+      // Made with its tags, and how it was when made kept for undo.
+      const a = ask('What do people say about sync after leaving Notion?');
+      await Promise.all(startQueuedNotebookRequests(ctx));
+      await waitFor(() => requests.get(a.id)!.phase === 'ready');
+      const made = requests.get(a.id)!;
+      expect(s.get(made.notebookId!)!.tags?.added).toEqual(['note apps', 'sync']);
+      expect(made.made).toMatchObject({ title: 'Sync after leaving Notion', tags: ['note apps', 'sync'] });
+      // Its conversation, as an ask in sua's bar has: your question, sua's turn, then the answer's greeting and updates there.
+      const thread = s.get(made.notebookId!)!.conversationId!;
+      expect(thread).toBeTruthy();
+      expect(s.get(made.notebookId!)!.askedIn).toBe(thread);
+      expect(ctx.inboxStore!.get(thread)!.title).toBe('Answer: Sync after leaving Notion');
+      const turns = () => ctx.inboxStore!.listResponses(thread);
+      expect(turns()[0]).toMatchObject({ role: 'user', body: 'What do people say about sync after leaving Notion?' });
+      expect(turns()[1]).toMatchObject({ role: 'triage', body: expect.stringContaining('You asked this from Claude') });
+      await waitFor(() => turns().filter((r) => r.role === 'triage').length >= 2);
+      expect(turns().filter((r) => r.role === 'triage').length).toBeGreaterThanOrEqual(2);
+      // Not a second thread saying it was started.
+      expect(ctx.inboxStore!.list({}).some((m) => m.title === 'An answer was started for you: Sync after leaving Notion')).toBe(false);
+
+      // Undo while it was being made: it never starts, and it's removed.
+      const b = ask('How do teams share notes in Obsidian?');
+      expect(requests.claim(b.id)).toBe(true);
+      requests.requestCancel(b.id);
+      const { runNotebookRequest } = await import('../lib/notebook-request.js');
+      await runNotebookRequest(ctx, b.id);
+      expect(requests.get(b.id)).toMatchObject({ phase: 'cancelled', cancel: { outcome: 'removed' } });
+      expect(s.get(requests.get(b.id)!.notebookId!)).toBeUndefined();
+
+      // Undo during research: removed. Undo of one you've added a note to: kept, with why.
+      requests.requestCancel(a.id);
+      handleAskCancel(ctx, a.id);
+      expect(requests.get(a.id)).toMatchObject({ phase: 'cancelled', cancel: { outcome: 'removed', note: expect.stringContaining('removed') } });
+      expect(s.get(made.notebookId!)).toBeUndefined();
+      expect(turns().at(-1)).toMatchObject({ role: 'triage', body: expect.stringContaining('You undid this from Claude') });
+      const c = ask('Which note apps work offline on a plane?');
+      await Promise.all(startQueuedNotebookRequests(ctx));
+      await waitFor(() => requests.get(c.id)!.phase === 'ready');
+      const cId = requests.get(c.id)!.notebookId!;
+      s.addEntry(cId, { kind: 'note', title: 'Check the iPad app too.', by: 'you' });
+      requests.requestCancel(c.id);
+      handleAskCancel(ctx, c.id);
+      expect(requests.get(c.id)).toMatchObject({ phase: 'ready', cancel: { outcome: 'kept', note: expect.stringContaining('added a note') } });
+      expect(ctx.inboxStore!.listResponses(s.get(cId)!.conversationId!).at(-1)!.body).toContain('You asked Claude to undo this, and I kept it');
+
+      // An ask sua couldn't draft: its conversation says so, and that nothing was saved.
+      const failing = ctx.notebookDrafterRun;
+      ctx.notebookDrafterRun = async () => 'no draft here';
+      const f = ask('A question sua cannot draft?');
+      await Promise.all(startQueuedNotebookRequests(ctx));
+      await waitFor(() => requests.get(f.id)!.phase === 'failed');
+      const fThread = ctx.inboxStore!.list({}).find((m) => m.title === 'Answer: A question sua cannot draft')!;
+      expect(ctx.inboxStore!.listResponses(fThread.id).at(-1)!.body).toMatch(/^I couldn’t set that up: .* Nothing was saved\./);
+      ctx.notebookDrafterRun = failing;
+      expect(s.get(cId)).toBeDefined();
+
+      // An ask sua never got to (it wasn't running for a day) is given up, with why; the watch says sua is running.
+      const old = ask('An old question nobody picked up?');
+      S.runStore.databaseHandle().prepare('UPDATE notebook_requests SET created_at = ? WHERE id = ?').run(Date.now() - ASK_QUEUE_TTL_MS - 1000, old.id);
+      expect(requests.watched()).toBe(false);
+      const stop = watchQueuedNotebookRequests(ctx, 60_000);
+      stop();
+      expect(requests.watched()).toBe(true);
+      expect(requests.get(old.id)).toMatchObject({ phase: 'failed', detail: expect.stringContaining('sua wasn’t running') });
+    } finally {
+      ctx.notebookDrafterRun = was;
+    }
+  });
 });
 
 describe('a notebook\'s steps fold to chips while nothing runs', () => {

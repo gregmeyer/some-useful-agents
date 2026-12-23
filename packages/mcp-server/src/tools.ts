@@ -434,7 +434,12 @@ export function registerTools(server: McpServer, opts: RegisterToolsOptions): vo
     const inbox = (() => { try { return InboxStore.fromHandle(opts.runStore!.databaseHandle()); } catch { return undefined; } })();
     const batches = (() => { try { return McpBatchStore.fromHandle(opts.runStore!.databaseHandle()); } catch { return undefined; } })();
     // No Apply over HTTP: a stateless server can't tell whether the client draws app pages (ADR-0114).
-    registerAppTools(server, { notebooks: notebookStore, ...(inbox ? { inbox } : {}), ...(batches ? { batches } : {}), ...(opts.dashboardUrl ? { dashboardUrl: opts.dashboardUrl } : {}) });
+    const requests = (() => { try { return new NotebookRequestStore(opts.runStore!.databaseHandle()); } catch { return undefined; } })();
+    registerAppTools(server, {
+      notebooks: notebookStore, ...(inbox ? { inbox } : {}), ...(batches ? { batches } : {}), ...(requests ? { requests } : {}), ...(opts.dashboardUrl ? { dashboardUrl: opts.dashboardUrl } : {}),
+      // Starting an answer goes through the same tool policy as notebook-create (called later, once policyAllows exists).
+      allowAsk: () => policyAllows('notebook-create'),
+    });
   }
   // A builtin, behind the same tool policy an agent's call goes through.
   const runBuiltinTool = async (toolId: 'board-read' | 'board-place' | 'notebook-read' | 'experiment-read', args: Record<string, unknown>, ctx: BuiltinToolContext) => {
