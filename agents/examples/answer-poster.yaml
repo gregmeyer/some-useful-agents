@@ -128,12 +128,25 @@ nodes:
       is never a reason to skip: draw it honestly instead (see "unsure"
       and the "findings" block).
 
+      Choose for the question as it was asked. A broad one ("Tell me
+      about X", a company briefing) gets the big picture: what it is,
+      who uses it, who it competes with, what's still unknown. Not a
+      detail one source raised (a benchmark, a migration's fine print)
+      unless the question asks about that. Nothing says the same thing
+      twice: a mark's note never repeats a block's line. What isn't
+      checked goes in "unsure" only, never in a mark's note: marks say
+      what the answer found.
+
       Otherwise:
       - "lead_label": what the lead is, 1-3 words ("Recommended lead",
         "The answer", "Our pick", "First step").
       - "lead": the answer's point in at most 14 words, copied word for
         word from the answer: its recommended line when it gives one (a
         quoted lead, a rewrite), else a phrase from its first sentence.
+        Say it plainly: drop a hedge in it ("is described as", "is said
+        to be", "appears to be", "reportedly") so it reads "X is …"; the
+        "Not sure yet" band and the confidence carry the doubt. Nothing
+        else may change.
         Never reworded: a poster that says something else than the
         answer misleads.
       - "dropped": only when the answer replaces an earlier idea:
@@ -149,9 +162,11 @@ nodes:
         "items": [{"label": 1-3 words, "value": as the answer writes it,
         "%" and all}], "caption": at most 8 words, "source": the
         publisher's name}. When the answer has no numbers and quotes no
-        lines, use "findings": 1-3 of its findings, each item "label" the
-        finding's kind ("Fact", "Reading") and "value" its words copied
-        exactly, at most 20 words (cut at a word, ending "…").
+        lines, use "findings": 1-3 lines that answer the question at its
+        level, each copied exactly from its findings, text or sections,
+        at most 20 words (cut at a word, ending "…"), "label" 1-3 words
+        saying what it is ("What it is", "Who uses it", "Competes with",
+        or a finding's kind, "Fact" or "Reading").
       - "unsure": when its confidence is low or it isn't sure, one line of
         at most 16 words copied exactly from its "basis" or "open", saying
         what isn't checked yet (cut at a word, ending "…"); else "".
@@ -216,6 +231,15 @@ nodes:
       except ValueError:
           said = flat(answer)
       said = said.replace("“", '"').replace("”", '"').replace("’", "'").replace("**", "")
+      # A lead may drop a hedge ("is described as" -> "is"): the "Not sure yet" band and the confidence carry the doubt.
+      HEDGES = [(r"\bis (?:described|reported|said|thought|believed|understood|considered|positioned|presented) (?:as|to be)\b", "is"),
+                (r"\bare (?:described|reported|said|thought|believed|understood|considered|positioned|presented) (?:as|to be)\b", "are"),
+                (r"\b(is|are) (?:apparently|reportedly|seemingly) ", r"\1 "), (r"\b(?:appears|seems) to be\b", "is"), (r"\b(?:appear|seem) to be\b", "are"),
+                (r"\b(?:reportedly|apparently|seemingly),? ", "")]
+      def plain(x):
+          for pat, to in HEDGES:
+              x = re.sub(pat, to, x)
+          return x
       # What shows on the first screen: a mark can only be on these words (one piece per line).
       try:
           look = json.loads(os.environ.get("UPSTREAM_LOOK_OUTPUTS") or "{}")
@@ -277,7 +301,7 @@ nodes:
       lead = flat(pick.get("lead", "")).replace("“", '"').replace("”", '"').replace("’", "'").strip(' "')
       if not lead:
           problems.append("It has no point to lead with.")
-      elif not changes and lead.rstrip(".") not in said:
+      elif not changes and lead.rstrip(".") not in said and plain(lead.rstrip(".")) not in plain(said):
           problems.append("Its lead isn't the answer's own words: \"" + str(pick.get("lead"))[:80] + "\".")
       page = bool(os.environ.get("PAGE_URL", "").strip())
       subject = pick.get("subject") if isinstance(pick.get("subject"), dict) else {}
@@ -404,13 +428,14 @@ nodes:
         pull quotes stacked (each line in curly quotes, its source's name
         under it, small caps; when the answer sides with one, that one in
         the accent); a "findings" as 1-3 short notes stacked, each in
-        its own words with a small drawn mark beside it (a tick for a
-        "Fact", an eye for a "Reading") and its label small caps above:
-        light and illustrated, not a table; each with its caption
+        its own words with a small drawn icon beside it in a colour of
+        its own (one that fits its label: a tick for a "Fact", an eye for
+        a "Reading", people for "Who uses it"), its label small caps
+        above: light and illustrated, not a table; each with its caption
         and source.
       - An unsure answer (it has an "unsure" line): right under the lead,
-        a band in a tint of the accent: "Not sure yet" (small caps, the
-        accent) and the unsure line after it, word for word. Shown
+        a band in the main accent's soft tint (never grey): "Not sure
+        yet" (small caps, the main accent) and the unsure line after it, word for word. Shown
         plainly, never tucked into the footer.
       - Right, about 40%, a page: the screenshot in a plain browser frame (its
         address, {{inputs.PAGE_URL}} without https://, written as text in
