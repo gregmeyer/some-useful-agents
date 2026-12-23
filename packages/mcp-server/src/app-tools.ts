@@ -48,6 +48,8 @@ export interface AppToolsOptions {
 }
 
 const PAGE = 10;
+/** Key facts people look for first, by label: what it is, when and where it started, how big, how funded. */
+const FIRST_FACTS = ['what they do', 'what it is', 'role', 'founded', 'headquarters', 'location', 'size', 'stage', 'website'];
 const SURE: Record<string, string> = { high: 'sure', medium: 'fairly sure', low: 'unsure' };
 
 const text = (t: string) => ({ type: 'text' as const, text: t });
@@ -174,6 +176,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       description:
         'Find sua answers (questions sua researched into a checked answer) or inbox threads (what sua is waiting on you for), and get their IDs. ' +
         'Use it first, to answer "what\'s waiting on me?" (kind inbox, needsMe true) or to find the answer someone means by its words or tag (kind answers). ' +
+        'For a broad request ("tell me about my answers"), call it once, then ask the user which one they want, naming them, with "all of them" as a choice (sua-open); don\'t go on to show each. ' +
         'Don\'t use it to read one item in full: pass its ID to sua-show. It returns at most 10 at a time; pass the returned cursor for more.',
       inputSchema: {
         kind: z.enum(['answers', 'inbox']).describe('answers or inbox.'),
@@ -235,7 +238,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         'Show one sua answer or inbox thread by the ID sua-find gave (nb:… or in:…). ' +
         'For an answer: what it concluded, how sure it is and why, its top findings and how many sources it rests on. ' +
         'For a thread: what it asks of you and the actions sua proposes (shown only; nothing is run). ' +
-        'Use it to answer "what did that answer conclude?" or "what does this thread want?". Don\'t use it to search: use sua-find.',
+        'Use it to answer "what did that answer conclude?" or "what does this thread want?", for the one item the user picked or clearly meant. ' +
+        'Don\'t call it for every item in a list: ask the user which one, or open them all with sua-open. Don\'t use it to search: use sua-find.',
       inputSchema: {
         id: z.string().max(200).describe('An ID from sua-find: nb:<id> or in:<id>.'),
         full: z.boolean().optional().describe('The whole of it, for the sua panel: every finding, what is still open, the question as asked, the latest from the thread. Default: the short version.'),
@@ -259,6 +263,14 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const sure = sureness(nb, opts.notebooks);
         const sources = answerSourceCount(nb, entries);
         const findings = r.answer?.findings.slice(0, 3) ?? [];
+        // Its key facts: what it found about who or what it's on (a company's site, size, founding…), and who it competes with.
+        const about = notebookReadoutJson(nb, entries, 'about').about;
+        const ones = [about?.company, about?.person].filter((x): x is NonNullable<typeof x> => !!x);
+        // The ones people look for first lead (the card has room for six); the rest follow as found.
+        const facts = ones.flatMap((o) => o.facts.map((f) => ({ label: f.label, value: f.value })))
+          .map((f, i) => ({ f, rank: FIRST_FACTS.indexOf(f.label.toLowerCase()) >= 0 ? FIRST_FACTS.indexOf(f.label.toLowerCase()) : FIRST_FACTS.length + i }))
+          .sort((a, b) => a.rank - b.rank).map((x) => x.f);
+        const rivals = ones.flatMap((o) => o.competitors.map((c) => c.name));
         const link = `${base}/notebooks/${encodeURIComponent(nb.id)}`;
         const tags = notebookTags(nb);
         const head = nb.answer?.text
@@ -268,6 +280,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           `Title:`, quote(nb.title, 200),
           ...(nb.asked ? ['Asked:', quote(nb.asked, 400)] : []),
           ...(nb.answer?.text ? ['Answer:', quote(nb.answer.text, 900)] : []),
+          ...(facts.length ? ['Key facts:', ...facts.slice(0, 10).map((f) => quote(`${f.label}: ${f.value}`, 240))] : []),
+          ...(rivals.length ? ['Competes with:', quote(rivals.slice(0, 8).join(', '), 240)] : []),
           ...(findings.length ? ['Top findings:', ...findings.map((f) => quote(f, 300))] : []),
           ...(r.answer?.open.length ? ['Still open:', ...r.answer.open.slice(0, 3).map((o) => quote(o, 240))] : []),
           ...(tags.length ? [`Tags: ${tags.join(', ')}`] : []),
@@ -278,9 +292,11 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           // `full` (the panel): every finding, what's open, the question, the tags; still clipped, never unbounded.
           structuredContent: full ? {
             view: 'answer', full: true, id, title: clip(nb.title, 200), link, ...(nb.answer?.text ? {} : { status: answerStatus(nb) }), ...(nb.asked ? { asked: clip(nb.asked, 600) } : {}), tags: tags.slice(0, 16),
+            ...(facts.length ? { facts: facts.slice(0, 16).map((f) => ({ label: clip(f.label, 40), value: clip(f.value, 300) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 12).map((x) => clip(x, 60)) } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 2000), sure: sure!.word, why: sure!.why.slice(0, 5).map((w) => clip(w, 200)), findings: r.answer!.findings.slice(0, 20).map((f) => clip(f, 400)), findingCount: r.answer!.findings.length, open: r.answer!.open.slice(0, 10).map((o) => clip(o, 300)), sources } : {}),
           } : {
             view: 'answer', id, title: clip(nb.title, 160), link, ...(nb.answer?.text ? {} : { status: answerStatus(nb) }),
+            ...(facts.length ? { facts: facts.slice(0, 6).map((f) => ({ label: clip(f.label, 30), value: clip(f.value, 120) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 5).map((x) => clip(x, 40)) } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 400), sure: sure!.word, why: sure!.why.map((w) => clip(w, 120)), findings: findings.map((f) => clip(f, 160)), findingCount: r.answer!.findings.length, sources } : {}),
           },
         };

@@ -11,12 +11,14 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { NotebookStore, InboxStore, McpBatchStore, NotebookRequestStore } from '@some-useful-agents/core';
 import { getUiCapability } from '@modelcontextprotocol/ext-apps/server';
 import { registerAppTools } from './app-tools.js';
+import { APP_INSTRUCTIONS } from './app-ids.js';
 
 export interface StdioServerOptions {
   /** sua's data folder (the one holding runs.db), as an absolute path. */
@@ -33,6 +35,16 @@ export function serverVersion(): string {
   } catch { return '0.0.0'; }
 }
 
+/**
+ * The data folder as given, with a leading ~ for the home folder (Claude
+ * Desktop passes a typed "~/…" through as it is, and nothing expands it).
+ */
+export function resolveDataDir(dataDir: string | undefined): string | undefined {
+  const d = dataDir?.trim();
+  if (!d) return undefined;
+  return d === '~' ? homedir() : d.startsWith('~/') ? join(homedir(), d.slice(2)) : d;
+}
+
 /** Why a data folder can't be served; undefined when it can. */
 export function stdioDataDirProblem(dataDir: string | undefined): string | undefined {
   if (!dataDir?.trim()) return 'Give sua\'s data folder: --data-dir <absolute path> (or SUA_DATA_DIR).';
@@ -47,7 +59,7 @@ export function stdioDataDirProblem(dataDir: string | undefined): string | undef
  * suggestions it couldn't apply, so nothing it sees saves on its own.
  */
 export function createAppServer(stores: { notebooks: NotebookStore; inbox: InboxStore; batches: McpBatchStore; requests?: NotebookRequestStore; dashboardUrl?: string }): McpServer {
-  const s = new McpServer({ name: 'some-useful-agents', version: serverVersion() });
+  const s = new McpServer({ name: 'some-useful-agents', version: serverVersion() }, { instructions: APP_INSTRUCTIONS });
   const { apply, suggest } = registerAppTools(s, { ...stores, withApply: true });
   s.server.oninitialized = () => {
     if (getUiCapability(s.server.getClientCapabilities())) return;

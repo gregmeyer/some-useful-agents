@@ -48,6 +48,11 @@ describe('sua-ask: a new answer from Claude (ADR-0115)', () => {
   });
   afterEach(async () => { await client.close(); db.close(); rmSync(join(dir, '..'), { recursive: true, force: true }); });
 
+  it('tells Claude how to treat a broad request: list once, ask which one, offer all', () => {
+    expect(client.getInstructions()).toContain('call sua-find once, then ask which one they want to hear about');
+    expect(client.getInstructions()).toContain('offer "all of them"');
+  });
+
   it('queues the question for sua to draft and research, with its tags, and returns at once with an rq: ID and an undo ID', async () => {
     requests.beat();
     const out = await call('sua-ask', { question: `  ${Q}  `, tags: ['Note apps', 'note apps', 'sync'] });

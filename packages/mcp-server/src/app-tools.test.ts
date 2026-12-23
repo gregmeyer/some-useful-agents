@@ -9,7 +9,8 @@ import * as core from '@some-useful-agents/core';
 import { CARD_URI, DATA_FENCE, FULL_URI, answerSourceCount, appPage, parseItemId, registerAppTools } from './app-tools.js';
 // @ts-expect-error: a plain .mjs build script, no types.
 import { PAGES, sourceHash } from '../scripts/build-app.mjs';
-import { stdioDataDirProblem } from './stdio.js';
+import { resolveDataDir, stdioDataDirProblem } from './stdio.js';
+import { homedir } from 'node:os';
 // @ts-expect-error: a plain .mjs fixture script, no types.
 import { writeSample } from '../scripts/mcp-sample-data.mjs';
 
@@ -41,6 +42,9 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
       expect(t.description).toMatch(/Don't use it/);
       expect(t.annotations).toMatchObject({ readOnlyHint: true });
     }
+    // A broad "tell me about my answers": one list, then ask which one (or all), not every answer shown.
+    expect(tools.find((t) => t.name === 'sua-find')!.description).toContain('ask the user which one they want, naming them, with "all of them" as a choice (sua-open)');
+    expect(tools.find((t) => t.name === 'sua-show')!.description).toContain("Don't call it for every item in a list");
   });
 
   it('both draw in the inline card, served as an MCP App page that loads nothing', async () => {
@@ -103,6 +107,26 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
     expect((out.structuredContent!.items as unknown[]).length).toBe(4);
   });
 
+  it('shows an answer\'s key facts in the card, not only a link: a spec sheet of what it found, and who it competes with', async () => {
+    const notebooks = core.NotebookStore.fromHandle(db);
+    const id = 'why-and-why-now-for-the-brightline-rebrand';
+    notebooks.setAbout(id, 'company', {
+      name: 'Brightline',
+      facts: [
+        { key: 'what_they_do', label: 'What they do', value: 'Delivery tracking for small shops.', source: 'https://brightline.example/' },
+        { key: 'founded', label: 'Founded', value: '2019', source: 'https://brightline.example/about' },
+      ],
+      competitors: [{ name: 'Routewise' }, { name: 'Parcelpath' }],
+    });
+    const out = await call('sua-show', { id: `nb:${id}` });
+    expect(out.structuredContent).toMatchObject({
+      facts: [{ label: 'What they do', value: 'Delivery tracking for small shops.' }, { label: 'Founded', value: '2019' }],
+      rivals: ['Routewise', 'Parcelpath'],
+    });
+    expect(out.content[0]!.text).toContain('Key facts:\n> What they do: Delivery tracking for small shops.\n> Founded: 2019\nCompetes with:\n> Routewise, Parcelpath');
+    expect((await call('sua-show', { id: `nb:${id}`, full: true })).structuredContent).toMatchObject({ facts: expect.arrayContaining([{ label: 'Founded', value: '2019' }]) });
+  });
+
   it('shows an answer in full for the panel: every finding, what is open, the question and the tags', async () => {
     const out = await call('sua-show', { id: 'nb:why-and-why-now-for-the-brightline-rebrand', full: true });
     expect(out.structuredContent).toMatchObject({
@@ -149,6 +173,12 @@ describe('sua mcp stdio, its data folder', () => {
   it('must be absolute and already hold sua\'s database; it never makes one', () => {
     expect(stdioDataDirProblem(undefined)).toMatch(/--data-dir/);
     expect(stdioDataDirProblem('data')).toMatch(/absolute path/);
+    // Claude Desktop passes a typed "~/…" through as it is: it's the home folder.
+    expect(resolveDataDir('~/sua/data')).toBe(join(homedir(), 'sua/data'));
+    expect(resolveDataDir(' ~ ')).toBe(homedir());
+    expect(resolveDataDir('/abs/data')).toBe('/abs/data');
+    expect(resolveDataDir('~other/data')).toBe('~other/data');
+    expect(resolveDataDir('')).toBeUndefined();
     expect(stdioDataDirProblem(mkdtempSync(join(tmpdir(), 'sua-empty-')))).toMatch(/No sua database/);
   });
 });

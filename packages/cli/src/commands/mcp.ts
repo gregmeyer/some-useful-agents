@@ -102,11 +102,11 @@ mcpCommand
 mcpCommand
   .command('stdio')
   .description("Serve sua's MCP App tools (find and show answers and the inbox) over stdio, for a client that starts it (Claude Desktop). Prints nothing but the protocol.")
-  .option('--data-dir <path>', "sua's data folder, as an absolute path (the one holding runs.db). Default: SUA_DATA_DIR.")
+  .option('--data-dir <path>', "sua's data folder, as an absolute path or starting with ~ (the one holding runs.db). Default: SUA_DATA_DIR.")
   .option('--dashboard-url <url>', 'Where the dashboard is, for "Open in sua" links (default http://127.0.0.1:3000).')
   .action(async (options: { dataDir?: string; dashboardUrl?: string }) => {
-    const { startStdioServer, stdioDataDirProblem } = await import('@some-useful-agents/mcp-server');
-    const dataDir = options.dataDir ?? process.env.SUA_DATA_DIR;
+    const { resolveDataDir, startStdioServer, stdioDataDirProblem } = await import('@some-useful-agents/mcp-server');
+    const dataDir = resolveDataDir(options.dataDir ?? process.env.SUA_DATA_DIR);
     const problem = stdioDataDirProblem(dataDir);
     if (problem) {
       // stderr only: stdout belongs to the protocol.

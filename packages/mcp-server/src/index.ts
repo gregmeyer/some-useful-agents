@@ -20,10 +20,11 @@ import {
   checkOrigin,
   type AuthCheckResult,
 } from './auth.js';
+import { APP_INSTRUCTIONS } from './app-ids.js';
 import { registerTools } from './tools.js';
 import { serverVersion } from './stdio.js';
 
-export { startStdioServer, stdioDataDirProblem, type StdioServerOptions } from './stdio.js';
+export { resolveDataDir, startStdioServer, stdioDataDirProblem, type StdioServerOptions } from './stdio.js';
 export { DATA_FENCE, itemId, parseItemId } from './app-tools.js';
 
 export interface McpServerOptions {
@@ -131,7 +132,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
   // each store handles its own concurrency.
   const mcpHandler = toNodeHandler(
     createMcpHandler(() => {
-      const s = new McpServer({ name: 'some-useful-agents', version: serverVersion() });
+      const s = new McpServer({ name: 'some-useful-agents', version: serverVersion() }, { instructions: APP_INSTRUCTIONS });
       registerTools(s, {
         provider,
         agentStore,

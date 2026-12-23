@@ -2,7 +2,7 @@
 // Claude Desktop starts this with the data folder the person picked when
 // installing it: `node server/index.js --data-dir <folder>`. It serves only
 // the app tools over stdio, on that folder's existing sua database.
-import { startStdioServer, stdioDataDirProblem } from '../dist/stdio.js';
+import { resolveDataDir, startStdioServer, stdioDataDirProblem } from '../dist/stdio.js';
 
 const [major, minor] = process.versions.node.split('.').map(Number);
 if (major < 22 || (major === 22 && minor < 5)) {
@@ -11,7 +11,8 @@ if (major < 22 || (major === 22 && minor < 5)) {
 }
 const args = process.argv.slice(2);
 const at = args.indexOf('--data-dir');
-const dataDir = at >= 0 ? args[at + 1] : process.env.SUA_DATA_DIR;
+// A typed "~/…" comes through as it is: it means the home folder.
+const dataDir = resolveDataDir(at >= 0 ? args[at + 1] : process.env.SUA_DATA_DIR);
 const problem = stdioDataDirProblem(dataDir);
 if (problem) {
   // stderr only: stdout belongs to the protocol.
