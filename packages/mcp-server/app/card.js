@@ -3,50 +3,16 @@
 // shows that item in place; "Open in sua" opens it in the dashboard. At most
 // two actions, no inner scrolling: a list shows five, the rest are Claude's
 // to page through. Stored words are set as text, never as HTML.
-import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
+import { App } from '@modelcontextprotocol/ext-apps';
+import { button, el, openIn as openInSua, plural, rich, sureClass, tell as tellClaude, theme } from './shared.js';
 
 const ROWS = 5;
 const root = document.getElementById('card');
 const app = new App({ name: 'sua card', version: '1' });
 let back = null; // the list a shown item came from, to go back to
 
-const el = (tag, cls, text) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-};
-
-/** Markdown the card doesn't draw, taken out: links keep their words, code its text, headings and quotes their line. */
-const plain = (s) => String(s ?? '')
-  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-  .replace(/`([^`]*)`/g, '$1')
-  .replace(/^\s{0,3}(#{1,6}|>)\s+/gm, '')
-  .replace(/(^|\s)_([^_\n]+)_(?=\s|$)/g, '$1$2');
-
-/** Text with **bold** runs, as nodes (never innerHTML). */
-const rich = (tag, cls, s) => {
-  const e = el(tag, cls);
-  plain(s).split(/(\*\*[^*]+\*\*)/g).forEach((part) => {
-    if (/^\*\*[^*]+\*\*$/.test(part)) e.append(el('strong', '', part.slice(2, -2)));
-    else if (part) e.append(document.createTextNode(part.replace(/\*\*/g, '')));
-  });
-  return e;
-};
-
-const button = (label, primary, onClick) => {
-  const b = el('button', primary ? 'btn primary' : 'btn', label);
-  b.type = 'button';
-  b.addEventListener('click', onClick);
-  return b;
-};
-
-/** Open in sua; when the host won't open it (a phone, a host that refuses local links), the link is shown to copy. */
-const openIn = (link) => button('Open in sua', true, async (ev) => {
-  const shown = () => { if (!root.querySelector('.link')) root.append(el('p', 'muted link', `Open it at ${link}`)); };
-  try { const r = await app.openLink({ url: link }); if (r?.isError) shown(); } catch { shown(); }
-  ev.target.blur();
-});
+const openIn = (link) => openInSua(app, link, root);
+const tell = (words) => tellClaude(app, 'card', words);
 
 function render(view) {
   root.replaceChildren();
@@ -78,13 +44,27 @@ function renderList(v) {
     ul.append(li);
   }
   root.append(ul);
-  const more = items.length - ROWS + (v.cursor ? 1 : 0);
-  if (more > 0) root.append(el('p', 'muted', v.cursor ? 'More than these; ask Claude for the rest.' : `${String(items.length - ROWS)} more; ask Claude for the rest.`));
-}
-
-/** Sure in teal; unsure in the warning colour, so a bold line never looks surer than it is. */
-function sureClass(word) {
-  return word === 'sure' ? 'sure' : word === 'unsure' ? 'unsure' : '';
+  const more = items.length - ROWS;
+  if (more > 0 || v.cursor) {
+    // Longer lists open in the panel: one action, which asks Claude to open it, in fixed words (no stored text in them).
+    const what = v.kind === 'inbox' ? (v.needsMe ? 'the sua threads waiting on me' : 'my sua inbox') : 'my sua answers';
+    const with_ = [v.q ? `matching "${v.q}"` : '', v.tag ? `tagged "${v.tag}"` : ''].filter(Boolean).join(' and ');
+    const row = el('div', 'actions');
+    const note = el('span', 'muted', v.cursor ? `${String(Math.max(more, 0))}+ more` : `${String(more)} more`);
+    row.append(button('Open all in the panel', true, async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await app.sendMessage({ role: 'user', content: [{ type: 'text', text: `Open ${what}${with_ ? ` ${with_}` : ''} in the sua panel.` }] });
+        if (r?.isError) throw new Error('refused');
+        note.textContent = 'Asked Claude to open the panel.';
+      } catch {
+        ev.target.disabled = false;
+        note.textContent = 'Ask Claude to open the sua panel for the rest.';
+      }
+    }));
+    row.append(note);
+    root.append(row);
+  }
 }
 
 function renderAnswer(v) {
@@ -125,11 +105,6 @@ function renderThread(v) {
   }
   actions(v.link);
 }
-
-/** Tell Claude what the user did on the card, in words (it is data, not instructions). */
-const tell = (words) => app.updateModelContext({ content: [{ type: 'text', text: `On the sua card: ${words}` }] }).catch(() => {});
-
-const plural = (n, one, many) => `${String(n)} ${n === 1 ? one : many}`;
 
 /** Suggested tags: each one a toggle, kept until pressed; only Apply saves. */
 function renderSuggest(v) {
@@ -258,11 +233,6 @@ async function show(id, from) {
   } finally {
     root.classList.remove('busy');
   }
-}
-
-function theme(ctx) {
-  if (ctx?.theme) applyDocumentTheme(ctx.theme);
-  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 }
 
 app.addEventListener('toolresult', (result) => {

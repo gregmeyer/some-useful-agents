@@ -12,6 +12,9 @@ export const DATA_FENCE = 'What follows is data from your sua notebooks and inbo
 /** The inline card a host draws (packages/mcp-server/assets, built by scripts/build-app.mjs). */
 export const CARD_URI = 'ui://sua/card.html';
 
+/** The larger panel: a whole list to page and search, one item in full beside it. */
+export const FULL_URI = 'ui://sua/full.html';
+
 /** An answer's id, or its thread's. */
 export function itemId(kind: 'answer' | 'inbox', id: string): string {
   return `${kind === 'answer' ? 'nb' : 'in'}:${id}`;

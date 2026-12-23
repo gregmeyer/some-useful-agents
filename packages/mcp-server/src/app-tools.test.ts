@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server';
 import { Client } from '@modelcontextprotocol/client';
 import * as core from '@some-useful-agents/core';
-import { CARD_URI, DATA_FENCE, answerSourceCount, appPage, parseItemId, registerAppTools } from './app-tools.js';
+import { CARD_URI, DATA_FENCE, FULL_URI, answerSourceCount, appPage, parseItemId, registerAppTools } from './app-tools.js';
 // @ts-expect-error: a plain .mjs build script, no types.
 import { PAGES, sourceHash } from '../scripts/build-app.mjs';
 import { stdioDataDirProblem } from './stdio.js';
@@ -36,7 +36,7 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
 
   it('lists only the find and show tools, each saying when to use it and when not to', async () => {
     const tools = (await client.listTools()).tools;
-    expect(tools.map((t) => t.name)).toEqual(['sua-find', 'sua-show']);
+    expect(tools.map((t) => t.name)).toEqual(['sua-find', 'sua-open', 'sua-show']);
     for (const t of tools) {
       expect(t.description).toMatch(/Don't use it/);
       expect(t.annotations).toMatchObject({ readOnlyHint: true });
@@ -45,7 +45,12 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
 
   it('both draw in the inline card, served as an MCP App page that loads nothing', async () => {
     const tools = (await client.listTools()).tools;
-    for (const t of tools) expect((t._meta as { ui?: { resourceUri?: string } }).ui?.resourceUri).toBe(CARD_URI);
+    for (const t of tools) expect((t._meta as { ui?: { resourceUri?: string } }).ui?.resourceUri).toBe(t.name === 'sua-open' ? FULL_URI : CARD_URI);
+    for (const uri of [CARD_URI, FULL_URI]) {
+      const page = (await client.readResource({ uri })).contents[0] as { mimeType: string; text: string };
+      expect(page.mimeType).toBe('text/html;profile=mcp-app');
+      expect(page.text).not.toMatch(/<script[^>]+src=|<link[^>]+href=|<img[^>]+src="?https?:/i);
+    }
     const read = await client.readResource({ uri: CARD_URI });
     const page = read.contents[0] as { mimeType: string; text: string };
     expect(page.mimeType).toBe('text/html;profile=mcp-app');
@@ -81,6 +86,30 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
     expect(out.structuredContent).toMatchObject({ view: 'answer', sure: 'fairly sure', sources: 3, findingCount: 3 });
     // The card gets only what it draws, clipped: never the question, what's open, or the tags.
     expect(Object.keys(out.structuredContent!).sort()).toEqual(['answer', 'findingCount', 'findings', 'id', 'link', 'sources', 'sure', 'title', 'view', 'why']);
+  });
+
+  it("carries a list's search and tag for the card's Open all, and never mixes the inbox's filter into answers", async () => {
+    const out = await call('sua-find', { kind: 'answers', q: 'bakery', needsMe: true });
+    expect(out.structuredContent).toMatchObject({ view: 'list', kind: 'answers', q: 'bakery' });
+    expect(out.structuredContent).not.toHaveProperty('needsMe');
+    expect((await call('sua-open', { kind: 'inbox', tag: 'x', needsMe: true })).structuredContent).toMatchObject({ kind: 'inbox', needsMe: true });
+    expect((await call('sua-open', { kind: 'inbox', tag: 'x' })).structuredContent).not.toHaveProperty('tag');
+  });
+
+  it('opens the panel on a list, with one item to show in full beside it', async () => {
+    const out = await call('sua-open', { kind: 'answers', focus: 'nb:is-the-harbor-street-bakery-open-on-mondays' });
+    expect(out.content[0]!.text).toMatch(/^Opened the sua panel on 4 answers\./);
+    expect(out.structuredContent).toMatchObject({ view: 'panel', kind: 'answers', focus: 'nb:is-the-harbor-street-bakery-open-on-mondays' });
+    expect((out.structuredContent!.items as unknown[]).length).toBe(4);
+  });
+
+  it('shows an answer in full for the panel: every finding, what is open, the question and the tags', async () => {
+    const out = await call('sua-show', { id: 'nb:why-and-why-now-for-the-brightline-rebrand', full: true });
+    expect(out.structuredContent).toMatchObject({
+      view: 'answer', full: true, sure: 'unsure', asked: 'What "why" and "why now" should lead a rebrand of brightline.example?',
+      findings: ['One survey puts late-delivery calls at 31% of support volume.', 'The page never says who it is for.', 'No customer is named on the page.'],
+      open: ['Whether the 31% figure holds for small shops.', 'Who the buyer is: ops or support.'], tags: [],
+    });
   });
 
   it("shows a thread's ask and what sua proposes, without running anything", async () => {

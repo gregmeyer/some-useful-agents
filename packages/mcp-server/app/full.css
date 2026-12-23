@@ -1,0 +1,42 @@
+/* sua's panel (ADR-0114), on top of the card's styles: the list beside the
+   item open in full; one column when narrow. Unlike the card, it scrolls. */
+.full { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+/* Full screen only: inline, the host sizes the frame to the page, so nothing may hold it open. */
+.fullscreen .full { min-height: 100vh; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+/* Underline tabs, 13px (DESIGN.md, the inbox's tabs). */
+.tabs { display: flex; gap: 16px; }
+.tab {
+  all: unset; box-sizing: border-box; cursor: pointer; height: 32px; font-size: 13px;
+  color: var(--color-text-secondary, var(--sua-muted)); border-bottom: 2px solid transparent;
+}
+.tab.on { color: var(--color-text-primary, var(--sua-fg)); border-bottom-color: var(--sua-teal); }
+.tab:focus-visible { outline: 2px solid var(--sua-teal); outline-offset: 2px; }
+.search {
+  flex: 1 1 200px; min-width: 0; height: 32px; padding: 0 10px; border-radius: 6px; font: inherit; font-size: 13px;
+  border: 1px solid var(--color-border-primary, var(--sua-border)); background: var(--color-background-primary, var(--sua-bg)); color: inherit;
+}
+.search:focus-visible { outline: 2px solid var(--sua-teal); outline-offset: 1px; }
+.filter { height: 28px; font-size: 12px; }
+
+.panel-body { display: grid; grid-template-columns: minmax(240px, 2fr) 3fr; gap: 24px; align-items: start; }
+.panel-list, .panel-detail { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.fullscreen .panel-detail { position: sticky; top: 0; max-height: calc(100vh - 32px); overflow-y: auto; }
+.row.current .row-title { color: var(--sua-teal); }
+.row.current { box-shadow: inset 2px 0 0 var(--sua-teal); padding-left: 8px; }
+.back { display: none; align-self: flex-start; }
+
+.asked { margin: 0; font-size: 13px; color: var(--color-text-secondary, var(--sua-muted)); }
+.said { margin: 0; font-size: 13px; white-space: pre-line; border-left: 2px solid var(--color-border-primary, var(--sua-border)); padding-left: 8px; }
+h2.eyebrow { margin: 8px 0 0; }
+.open-list { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+
+@media (max-width: 720px) {
+  .panel-body { grid-template-columns: 1fr; }
+  .panel-body.has-open .panel-list { display: none; }
+  .panel-body:not(.has-open) .panel-detail { display: none; }
+  .fullscreen .panel-detail { position: static; max-height: none; overflow: visible; }
+  .back { display: inline-flex; align-items: center; }
+}
+.filter-slot:empty { display: none; }
+.title:focus { outline: none; }
