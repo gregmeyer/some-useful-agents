@@ -112,6 +112,15 @@ describe.skipIf(!hasPython)('answer-poster check', () => {
     expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: findings('Discord says ScyllaDB is the fastest database ever made.') }), ANSWER: said, PAGE_URL: '' })).toMatchObject({ ok: false, reason: expect.stringContaining("Findings that aren't the answer's words") });
   });
 
+  it('a lead may drop a hedge ("is described as" -> "is") and nothing else', async () => {
+    const said = JSON.stringify({ text: '**ScyllaDB is described as a distributed NoSQL database vendor** selling managed cloud plans.', confidence: 'low',
+      findings: [{ text: 'The notebook lists DynamoDB, MongoDB, Cassandra and Aerospike as competitors.', kind: 'fact' }] });
+    const lead = (l: string) => pick({ lead: l, blocks: [{ title: 'Big picture', kind: 'findings', items: [{ label: 'Competes with', value: 'The notebook lists DynamoDB, MongoDB, Cassandra and Aerospike as competitors.' }], caption: '', source: '' }], marks: [], confidence: 'low' });
+    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: lead('ScyllaDB is a distributed NoSQL database vendor') }), ANSWER: said, PAGE_URL: '' })).toMatchObject({ ok: true });
+    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: lead('ScyllaDB is described as a distributed NoSQL database vendor') }), ANSWER: said, PAGE_URL: '' })).toMatchObject({ ok: true });
+    expect(await shellNode('check', { ...env({ UPSTREAM_PICK_RESULT: lead('ScyllaDB is the leading NoSQL database vendor') }), ANSWER: said, PAGE_URL: '' })).toMatchObject({ ok: false, reason: expect.stringContaining("Its lead isn't the answer's own words") });
+  });
+
   it('no poster: when the model says why, a number the answer never gave, too few numbers, or no page', async () => {
     expect(await shellNode('check', env({ UPSTREAM_PICK_RESULT: '<poster>{"skip": "The answer has no clear point."}</poster>' }))).toMatchObject({ ok: false, reason: 'The answer has no clear point.' });
     const stray = await shellNode('check', env({ UPSTREAM_PICK_RESULT: pick({ blocks: [{ title: 'Why now', kind: 'change', items: [{ label: 'then', value: '42%' }, { label: 'now', value: '71%' }], caption: '', source: 'Sonar' }] }) }));

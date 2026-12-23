@@ -8,7 +8,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brandThemeCss, resolveBrandTheme, BRAND_COLOR_TOKENS, DEFAULT_BRAND_THEME, type BrandTheme } from '@some-useful-agents/core';
+import { brandThemeCss, resolveBrandTheme, BRAND_ACCENTS, BRAND_COLOR_TOKENS, DEFAULT_BRAND_THEME, type BrandTheme } from '@some-useful-agents/core';
 
 export type BriefMode = 'dark' | 'light';
 
@@ -83,7 +83,8 @@ export function pictureStyle(theme: BrandTheme = DEFAULT_BRAND_THEME): string {
   const f = { ...tokenFonts(base), ...(brand.fonts as Partial<Record<'sans' | 'mono' | 'display', string>>) };
   return [
     `Fonts: titles and the lead in ${f.display}; small caps labels in ${f.mono}; everything else in ${f.sans}.`,
-    `Colours: ground ${c.bg ?? '#faf9f7'}, text ${c.text ?? '#1c1917'}, muted ${c['text-muted'] ?? '#78716c'}, the one accent ${c.primary ?? '#0f766e'}, lines ${c.border ?? '#e7e5e4'}; callouts on the picture in the text colour with the ground's colour for their words. No other colours.`,
+    `Colours: ground ${c.bg ?? '#faf9f7'}, text ${c.text ?? '#1c1917'}, muted ${c['text-muted'] ?? '#78716c'}, the main accent ${c.primary ?? '#0f766e'} (a soft tint of it: ${c['primary-soft'] ?? '#ccfbf1'}), lines ${c.border ?? '#e7e5e4'}; callouts on the picture in the text colour with the ground's colour for their words.`,
+    `A drawing is in colour, never grey on grey: fill its shapes from these (${BRAND_ACCENTS.map((a) => `${a} ${brand.accents[a]}`).join(', ')}), two or three of them plus the main accent, flat and bright, with the text colour for outlines and small shadows. Words stay in the text, muted or main accent colours. No other colours.`,
   ].join(' ');
 }
 
