@@ -1,0 +1,8 @@
+// What the app needs from sua's core, and nothing else: the bundle points
+// '@some-useful-agents/core' here instead of its index, which reaches every
+// part of sua (agents, providers, the web reader).
+export { answerCitedIds, answerConfidence } from '../../core/dist/notebook-confidence.js';
+export { notebookReadoutJson } from '../../core/dist/notebook-readout.js';
+export { notebookTags, MAX_USER_TAGS, cleanTag, NotebookStore } from '../../core/dist/notebooks.js';
+export { InboxStore } from '../../core/dist/inbox-store.js';
+export { McpBatchStore } from '../../core/dist/mcp-batches.js';
