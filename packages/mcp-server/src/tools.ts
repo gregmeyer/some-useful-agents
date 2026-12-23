@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { registerAppTools } from './app-tools.js';
 import { EditionPrefsStore, EditionOpError, applyEditionOps, describeEditionOp, editionFacts, editionPrefsLines, type EditionOp } from '@some-useful-agents/core';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type {
@@ -27,6 +28,7 @@ import {
   SensitiveInputNameError,
   BoardsStore,
   NotebookStore,
+  InboxStore,
   NOTEBOOK_READ_PARTS,
   EXPERIMENT_READ_PARTS,
   type BuiltinToolContext,
@@ -201,6 +203,8 @@ export interface RegisterToolsOptions {
   agentDirs?: string[];
   /** Named dashboards, for build-board (a new board is a user dashboard). */
   dashboardsStore?: DashboardsStore;
+  /** Where the dashboard is, for the app tools' "Open in sua" links. */
+  dashboardUrl?: string;
 }
 
 export function registerTools(server: McpServer, opts: RegisterToolsOptions): void {
@@ -424,6 +428,11 @@ export function registerTools(server: McpServer, opts: RegisterToolsOptions): vo
   const notebookStore = (() => {
     try { return opts.runStore ? NotebookStore.fromHandle(opts.runStore.databaseHandle()) : undefined; } catch { return undefined; }
   })();
+  // sua's MCP App tools (ADR-0114): find and show answers and what's waiting on you, the same over HTTP and stdio.
+  if (notebookStore && opts.runStore) {
+    const inbox = (() => { try { return InboxStore.fromHandle(opts.runStore!.databaseHandle()); } catch { return undefined; } })();
+    registerAppTools(server, { notebooks: notebookStore, ...(inbox ? { inbox } : {}), ...(opts.dashboardUrl ? { dashboardUrl: opts.dashboardUrl } : {}) });
+  }
   // A builtin, behind the same tool policy an agent's call goes through.
   const runBuiltinTool = async (toolId: 'board-read' | 'board-place' | 'notebook-read' | 'experiment-read', args: Record<string, unknown>, ctx: BuiltinToolContext) => {
     if (opts.dataRoot) {
