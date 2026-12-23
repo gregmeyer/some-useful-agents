@@ -9,11 +9,11 @@
     "clean": "rm -rf dist examples"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
-    "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/node": "2.1.3",
+    "@modelcontextprotocol/server": "2.6.0",
     "@mozilla/readability": "0.6.0",
-    "cron-parser": "5.10.6",
+    "cron-parser": "5.10.7",
     "linkedom": "0.18.15",
     "node-cron": "4.6.0",
     "pg": "8.23.1",
@@ -23,7 +23,7 @@
     "zod": "4.6.7"
   },
   "optionalDependencies": {
-    "playwright": "1.65.1"
+    "playwright": "1.66.1"
   },
   "devDependencies": {
     "@types/pg": "8.23.1",
