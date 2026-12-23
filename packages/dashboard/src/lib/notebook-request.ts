@@ -6,7 +6,7 @@
  * drafting the ask and starting from the draft. With `start`, its first step
  * starts too. The same queue-and-claim shape as board builds.
  */
-import { NotebookRequestStore, NotebookStore, validateScheduleInterval, type Notebook, type NotebookRequest } from '@some-useful-agents/core';
+import { MAX_USER_TAGS, NotebookRequestStore, NotebookStore, askMadeOf, askUndoBlocked, cleanTag, validateScheduleInterval, type Notebook, type NotebookRequest } from '@some-useful-agents/core';
 import { inBackground } from './background.js';
 import type { getContext } from '../context.js';
 import { createNotebookFrom, type NewNotebookSetup } from './notebook-create.js';
@@ -15,9 +15,10 @@ import { asksForTheConversation, CARRY_LABEL, conversationCarry, type Carried } 
 import { startGivenRead } from './notebook-given-read.js';
 import { withPageRead } from './notebook-site-read.js';
 import { fileNamedPages, namedPageGiven, namedPages, namedPagesContext, readNamedPages, type NamedPage } from './notebook-named-page.js';
-import { startNotebookStep } from './notebook-steps.js';
+import { startNotebookStep, stopNotebookStep } from './notebook-steps.js';
 import { startNotebookFrom } from '../routes/inbox-engine.js';
 import { publishInboxChanged, publishInboxEvent } from '../routes/inbox-shared.js';
+import { AWAITS_GREETING } from './notebook-chat.js';
 
 type Ctx = ReturnType<typeof getContext>;
 
@@ -111,7 +112,7 @@ async function draftAsk(ctx: Ctx, ask: string, requestId?: string, context?: str
 }
 
 /** Make one claimed request: the notebook, or why not. */
-async function make(ctx: Ctx, req: NotebookRequest): Promise<{ notebook: Notebook } | { error: string }> {
+async function make(ctx: Ctx, req: NotebookRequest, conversationId?: string): Promise<{ notebook: Notebook } | { error: string }> {
   const { input } = req;
   if (input.template) {
     const made = startNotebookFrom(ctx, { TEMPLATE: input.template, ...(input.subject ? { SUBJECT: input.subject } : {}), ...(input.title ? { TITLE: input.title } : {}) });
@@ -123,11 +124,39 @@ async function make(ctx: Ctx, req: NotebookRequest): Promise<{ notebook: Noteboo
   const drafted = await draftAsk(ctx, input.ask, req.id, namedPagesContext(pages) || undefined);
   if ('error' in drafted) return drafted;
   requestsOf(ctx).update(req.id, { phase: 'creating', detail: 'Making the answer…' });
-  const nb = createNotebookFrom(ctx, withPageRead(withNamedPages(setupFromDraft(ctx, drafted.text, drafted.draft, input.title), pages), pages));
+  const nb = createNotebookFrom(ctx, { ...withPageRead(withNamedPages(setupFromDraft(ctx, drafted.text, drafted.draft, input.title), pages), pages), ...(conversationId ? { conversationId } : {}) });
   fileNamedPages(NotebookStore.fromHandle(ctx.runStore.databaseHandle()), nb.id, pages);
   readGivenFirst(ctx, nb, { start: req.input.start === true });
   discardDraft(ctx, drafted.draftId);
   return { notebook: nb };
+}
+
+/** sua says something in a conversation, and the inbox hears. */
+function sayIn(ctx: Ctx, threadId: string | undefined, body: string): void {
+  if (!threadId || !ctx.inboxStore?.get(threadId)) return;
+  const msg = ctx.inboxStore.addResponse(threadId, 'triage', body);
+  publishInboxEvent(ctx, threadId, 'message:created', { responseId: msg.id, role: 'triage', body: msg.body, createdAt: msg.createdAt });
+}
+
+/**
+ * An answer asked for from Claude (sua-ask) gets a conversation, as an ask in
+ * sua's bar does: the question as your turn, then sua's. It's the answer's
+ * own conversation once made (its greeting and updates come here).
+ */
+function openAskConversation(ctx: Ctx, req: NotebookRequest): string | undefined {
+  const ask = req.input.ask;
+  if (!req.input.key || !ask || !ctx.inboxStore) return undefined;
+  try {
+    const m = ctx.inboxStore.add({
+      priority: 'medium', source: 'manual', title: `Answer: ${req.input.title?.trim() || titleFrom(ask)}`, body: '(empty)',
+      contextJson: JSON.stringify({ kind: 'notebook-request', requestId: req.id, askedFrom: 'claude', [AWAITS_GREETING]: true }),
+    });
+    const you = ctx.inboxStore.addResponse(m.id, 'user', ask);
+    publishInboxEvent(ctx, m.id, 'message:created', { responseId: you.id, role: 'user', body: you.body, createdAt: you.createdAt });
+    sayIn(ctx, m.id, 'You asked this from Claude. I’m working out how to answer it; it takes about a minute.');
+    publishInboxChanged(ctx, m.id);
+    return m.id;
+  } catch { return undefined; }
 }
 
 /** Make a claimed request, start its first step when asked, and record how it went. Never throws. */
@@ -135,13 +164,33 @@ export async function runNotebookRequest(ctx: Ctx, requestId: string): Promise<v
   const requests = requestsOf(ctx);
   const req = requests.get(requestId);
   if (!req) return;
+  const conversationId = openAskConversation(ctx, req);
   let out: { notebook: Notebook } | { error: string };
-  try { out = await make(ctx, req); } catch (err) { out = { error: err instanceof Error ? err.message : String(err) }; }
+  try { out = await make(ctx, req, conversationId); } catch (err) { out = { error: err instanceof Error ? err.message : String(err) }; }
   if ('error' in out) {
     requests.update(requestId, { phase: 'failed', detail: 'The answer wasn’t made.', error: out.error });
+    sayIn(ctx, conversationId, `I couldn’t set that up: ${out.error} Nothing was saved. Ask again, or [set it up yourself](/notebooks/new?text=${encodeURIComponent(req.input.ask ?? '')}).`);
     return;
   }
   const nb = out.notebook;
+  const store = NotebookStore.fromHandle(ctx.runStore.databaseHandle());
+  // Tags asked for with it (sua-ask), cleaned and within the cap.
+  for (const raw of (req.input.tags ?? []).slice(0, MAX_USER_TAGS)) {
+    const tag = cleanTag(raw);
+    if (tag) { try { store.setUserTags(nb.id, { add: tag }); } catch { /* full, or gone */ } }
+  }
+  requests.setMade(requestId, askMadeOf(store.get(nb.id) ?? nb));
+  if (conversationId) {
+    // Its conversation, under the answer's own title, and the answer says where it was asked.
+    try { ctx.inboxStore?.updateTitle(conversationId, `Answer: ${nb.title}`); } catch { /* the title can wait */ }
+    store.setAskedIn(nb.id, conversationId);
+  }
+  // Undone while it was being made: it never starts.
+  if (requests.get(requestId)?.cancel) {
+    requests.update(requestId, { phase: 'ready', detail: `Made "${nb.title}".`, notebookId: nb.id });
+    handleAskCancel(ctx, requestId);
+    return;
+  }
   let detail = `Made "${nb.title}".`;
   if (req.input.start) {
     const started = startNotebookStep(ctx, nb.id);
@@ -152,6 +201,8 @@ export async function runNotebookRequest(ctx: Ctx, requestId: string): Promise<v
     detail += ctx.notebookStepsWait ? ' It waits for the person to start it.' : ' It starts by itself once it’s set up.';
   }
   requests.update(requestId, { phase: 'ready', detail, notebookId: nb.id });
+  // Asked from Claude: its conversation is how the person hears about it.
+  if (conversationId) return;
   // The person hears about it: something else started a notebook of theirs.
   try {
     const fresh = NotebookStore.fromHandle(ctx.runStore.databaseHandle()).get(nb.id) ?? nb;
@@ -165,6 +216,36 @@ export async function runNotebookRequest(ctx: Ctx, requestId: string): Promise<v
     });
     if (msg) publishInboxChanged(ctx, msg.id);
   } catch { /* the notebook is there either way */ }
+}
+
+/**
+ * Carry out an undo asked from Claude (sua-undo on a sua-ask): stop the
+ * answer's research, then remove it, unless it's answered or the person has
+ * touched it since it was made; then it's kept, and the request says why.
+ */
+export function handleAskCancel(ctx: Ctx, requestId: string): void {
+  const requests = requestsOf(ctx);
+  const req = requests.get(requestId);
+  if (!req?.cancel || req.cancel.outcome || !req.notebookId) return;
+  const store = NotebookStore.fromHandle(ctx.runStore.databaseHandle());
+  const nb = store.get(req.notebookId);
+  if (!nb) { requests.finishCancel(requestId, 'removed', 'Undone: the answer was already gone.'); return; }
+  const blocked = askUndoBlocked(nb, store.entries(nb.id, 5000), req.made);
+  if (blocked) {
+    requests.finishCancel(requestId, 'kept', blocked);
+    sayIn(ctx, nb.conversationId, `You asked Claude to undo this, and I kept it: ${blocked}`);
+    return;
+  }
+  // Stop its runs first, so nothing keeps spending on it; anything still finishing finds it gone.
+  stopNotebookStep(ctx, nb.id);
+  store.delete(nb.id);
+  requests.finishCancel(requestId, 'removed', `Undone: stopped its research and removed "${nb.title}".`);
+  sayIn(ctx, nb.conversationId, `You undid this from Claude, so I stopped its research and removed "${nb.title}".`);
+}
+
+/** Undos asked from Claude that the dashboard hasn't carried out yet. */
+export function handleAskCancels(ctx: Ctx): void {
+  try { for (const r of requestsOf(ctx).cancelsToHandle()) handleAskCancel(ctx, r.id); } catch { /* no table yet */ }
 }
 
 /** Requests the MCP server queued (or left queued while the dashboard was down): claim each, then make it. */
@@ -182,7 +263,14 @@ export function startQueuedNotebookRequests(ctx: Ctx): Array<Promise<void>> {
 
 /** Check for queued requests every few seconds (the timer never keeps the process alive). */
 export function watchQueuedNotebookRequests(ctx: Ctx, everyMs = 4000): () => void {
-  const t = setInterval(() => { inBackground(ctx, 'startQueuedNotebookRequests', Promise.allSettled(startQueuedNotebookRequests(ctx))); }, everyMs);
+  const tick = () => {
+    // Say it's watching (sua-ask tells Claude whether sua will start it now), give up on asks queued too long, carry out undos.
+    try { const r = requestsOf(ctx); r.beat(); r.expireQueued(); } catch { /* no table yet */ }
+    handleAskCancels(ctx);
+    inBackground(ctx, 'startQueuedNotebookRequests', Promise.allSettled(startQueuedNotebookRequests(ctx)));
+  };
+  tick();
+  const t = setInterval(tick, everyMs);
   t.unref?.();
   return () => clearInterval(t);
 }

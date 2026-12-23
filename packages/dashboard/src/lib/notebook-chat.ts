@@ -549,11 +549,25 @@ export function startableFirstStep(nb: Pick<Notebook, 'steps'>): NotebookStep | 
   return first.agentId || suaStepAgent(first.kind) ? first : undefined;
 }
 
-/** Post the greeting into the notebook's conversation (once: only when it has none yet). */
+/** Marks a conversation opened for an answer before it's made (asked from Claude): sua greets in it once the answer is made. */
+export const AWAITS_GREETING = 'awaitsGreeting';
+
+/** A conversation opened for an answer before it was made, and sua hasn't greeted in it yet. */
+function awaitsGreeting(ctx: Ctx, threadId: string): boolean {
+  const m = ctx.inboxStore?.get(threadId);
+  if (!m?.contextJson) return false;
+  try { if (!(JSON.parse(m.contextJson) as Record<string, unknown>)[AWAITS_GREETING]) return false; } catch { return false; }
+  // sua's only turn so far is the line that said it was asked from Claude.
+  return ctx.inboxStore!.listResponses(threadId).filter((r) => r.role === 'triage').length <= 1;
+}
+
+/** Post the greeting into the notebook's conversation (once: only when it has none yet, or one opened for it). */
 export function greetNotebook(ctx: Ctx, notebookId: string): string | undefined {
   const store = notebooksOf(ctx);
   const nb = store.get(notebookId);
-  if (!nb || nb.conversationId || !ctx.inboxStore) return undefined;
+  if (!nb || !ctx.inboxStore) return undefined;
+  // Once: only into a new conversation, or one opened for it (asked from Claude) that's waiting for the greeting.
+  if (nb.conversationId && !awaitsGreeting(ctx, nb.conversationId)) return undefined;
   const threadId = notebookThread(ctx, nb);
   if (!threadId) return undefined;
   const now = store.get(notebookId) ?? nb;

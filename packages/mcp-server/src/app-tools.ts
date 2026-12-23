@@ -14,11 +14,13 @@ import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@model
 import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
 import { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId } from './app-ids.js';
 import { registerAppChangeTools } from './app-changes.js';
+import { registerAskTool, requestState, showRequest } from './app-ask.js';
 
 export { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId };
 import {
   answerCitedIds,
   answerConfidence,
+  answerStatus,
   notebookReadoutJson,
   notebookTags,
   type InboxMessage,
@@ -26,6 +28,7 @@ import {
   type McpBatchStore,
   type Notebook,
   type NotebookEntry,
+  type NotebookRequestStore,
   type NotebookStore,
 } from '@some-useful-agents/core';
 
@@ -38,6 +41,10 @@ export interface AppToolsOptions {
   batches?: McpBatchStore;
   /** Serve sua-app-apply, the card's Apply (only to a client that draws app pages). */
   withApply?: boolean;
+  /** The queue the dashboard makes answers from: with it (and batches), sua-ask is served, and sua-find and sua-show know asked-for answers. */
+  requests?: NotebookRequestStore;
+  /** Why the person's tool policy won't let Claude start an answer, or undefined when it may. */
+  allowAsk?: () => string | undefined;
 }
 
 const PAGE = 10;
@@ -98,7 +105,7 @@ export function answerSourceCount(nb: Pick<Notebook, 'answer'>, entries: readonl
 function answerRow(nb: Notebook, notebooks: NotebookStore): FoundItem {
   const sure = sureness(nb, notebooks);
   const tags = notebookTags(nb);
-  return { id: itemId('answer', nb.id), title: clip(nb.title, 160), line: sure ? sure.word : 'not answered yet', ...(sure ? { sure: sure.word } : {}), ...(tags.length ? { tags } : {}) };
+  return { id: itemId('answer', nb.id), title: clip(nb.title, 160), line: sure ? sure.word : answerStatus(nb), ...(sure ? { sure: sure.word } : {}), ...(tags.length ? { tags } : {}) };
 }
 
 function inboxLine(m: InboxMessage, waitingOnly = false): string {
@@ -134,6 +141,15 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       const all = matchAnswers(opts.notebooks, a.q, a.tag);
       items = all.slice(offset, offset + PAGE).map((nb) => answerRow(nb, opts.notebooks));
       more = all.length > offset + PAGE;
+      // Answers asked for from Claude that sua is still making lead the first page (they have no answer ID yet).
+      if (!offset && !a.tag && opts.requests) {
+        const words = (a.q ?? '').toLowerCase().split(/[^\p{L}\p{N}.]+/u).filter((w) => w.length > 1);
+        const watched = opts.requests.watched();
+        const pending = opts.requests.pendingAsks()
+          .filter((r) => !words.length || words.every((w) => `${r.input.title ?? ''} ${r.input.ask ?? ''}`.toLowerCase().includes(w)))
+          .map((r) => ({ id: itemId('request', r.id), title: clip(r.input.title || r.input.ask || '', 160), line: requestState(r, opts.notebooks, watched).status }));
+        items = [...pending, ...items];
+      }
     }
     const next = more ? String(offset + PAGE) : undefined;
     const one = items.length === 1;
@@ -229,7 +245,12 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
     },
     async ({ id, full }) => {
       const ref = parseItemId(id);
-      if (!ref) return fail(`"${id}" isn't an ID sua-find gave. IDs start with nb: (answers) or in: (inbox).`);
+      if (!ref) return fail(`"${id}" isn't an ID sua-find gave. IDs start with nb: (answers), in: (inbox) or rq: (an answer being made).`);
+      if (ref.kind === 'request') {
+        const req = opts.requests?.get(ref.id);
+        if (!req || !opts.requests) return fail(`No asked-for answer ${id}.`);
+        return showRequest(req, { notebooks: opts.notebooks, requests: opts.requests, base });
+      }
       if (ref.kind === 'answer') {
         const nb = opts.notebooks.get(ref.id);
         if (!nb) return fail(`No answer ${id}. Use sua-find to look it up again.`);
@@ -242,7 +263,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const tags = notebookTags(nb);
         const head = nb.answer?.text
           ? `Answer ${id}: ${sure!.word}${sure!.why.length ? ` (${sure!.why.join('; ')})` : ''}. Rests on ${String(sources)} ${sources === 1 ? 'source' : 'sources'}. ${String(r.answer!.findings.length)} findings, top ${String(findings.length)} below. Open it: ${link}`
-          : `Answer ${id} isn't written yet. Open it: ${link}`;
+          : `Answer ${id} isn't written yet: ${answerStatus(nb) === 'failed' ? 'its research got stuck (failed)' : answerStatus(nb)}. Open it: ${link}`;
         const body = [
           `Title:`, quote(nb.title, 200),
           ...(nb.asked ? ['Asked:', quote(nb.asked, 400)] : []),
@@ -256,10 +277,10 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           // What the card draws, clipped; the whole is in sua (Open in sua) and in the text above.
           // `full` (the panel): every finding, what's open, the question, the tags; still clipped, never unbounded.
           structuredContent: full ? {
-            view: 'answer', full: true, id, title: clip(nb.title, 200), link, ...(nb.asked ? { asked: clip(nb.asked, 600) } : {}), tags: tags.slice(0, 16),
+            view: 'answer', full: true, id, title: clip(nb.title, 200), link, ...(nb.answer?.text ? {} : { status: answerStatus(nb) }), ...(nb.asked ? { asked: clip(nb.asked, 600) } : {}), tags: tags.slice(0, 16),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 2000), sure: sure!.word, why: sure!.why.slice(0, 5).map((w) => clip(w, 200)), findings: r.answer!.findings.slice(0, 20).map((f) => clip(f, 400)), findingCount: r.answer!.findings.length, open: r.answer!.open.slice(0, 10).map((o) => clip(o, 300)), sources } : {}),
           } : {
-            view: 'answer', id, title: clip(nb.title, 160), link,
+            view: 'answer', id, title: clip(nb.title, 160), link, ...(nb.answer?.text ? {} : { status: answerStatus(nb) }),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 400), sure: sure!.word, why: sure!.why.map((w) => clip(w, 120)), findings: findings.map((f) => clip(f, 160)), findingCount: r.answer!.findings.length, sources } : {}),
           },
         };
@@ -296,5 +317,6 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
     },
   );
 
-  return opts.batches ? registerAppChangeTools(server, { notebooks: opts.notebooks, batches: opts.batches, ...(opts.withApply ? { withApply: true } : {}) }) : {};
+  if (opts.batches && opts.requests) registerAskTool(server, { notebooks: opts.notebooks, batches: opts.batches, requests: opts.requests, base, ...(opts.allowAsk ? { allow: opts.allowAsk } : {}) });
+  return opts.batches ? registerAppChangeTools(server, { notebooks: opts.notebooks, batches: opts.batches, ...(opts.requests ? { requests: opts.requests } : {}), ...(opts.withApply ? { withApply: true } : {}) }) : {};
 }

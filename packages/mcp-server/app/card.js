@@ -4,7 +4,7 @@
 // two actions, no inner scrolling: a list shows five, the rest are Claude's
 // to page through. Stored words are set as text, never as HTML.
 import { App } from '@modelcontextprotocol/ext-apps';
-import { button, el, openIn as openInSua, plural, rich, sureClass, tell as tellClaude, theme } from './shared.js';
+import { button, el, notYet, openIn as openInSua, plural, rich, sureClass, tell as tellClaude, theme } from './shared.js';
 
 const ROWS = 5;
 const root = document.getElementById('card');
@@ -73,7 +73,7 @@ function renderAnswer(v) {
   if (v.sure) { eye.append(document.createTextNode(' · ')); eye.append(el('span', sureClass(v.sure), v.sure)); }
   root.append(eye, el('h1', 'title', v.title));
   if (v.answer) root.append(rich('p', 'lead', v.answer));
-  else root.append(el('p', 'muted', 'Not answered yet.'));
+  else root.append(el('p', 'muted', notYet(v)));
   if (v.findings?.length) {
     const ol = el('ol', 'findings');
     for (const f of v.findings) ol.append(rich('li', '', f));

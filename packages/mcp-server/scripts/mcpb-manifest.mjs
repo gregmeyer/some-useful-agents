@@ -10,6 +10,7 @@ export const MANIFEST_TOOLS = [
   { name: 'sua-show', description: 'Show one answer (how sure, findings, sources) or thread (its ask, what sua proposes).' },
   { name: 'sua-open', description: 'Open a panel on all your answers or threads, with one in full beside them.' },
   { name: 'sua-suggest-tags', description: 'Suggest tags for answers, each with a reason; nothing saves until you press Apply.' },
+  { name: 'sua-ask', description: 'Start a new answer: sua researches your question and writes a checked answer (needs sua running).' },
   { name: 'sua-add-note', description: 'Add your note to an answer, one undo away.' },
   { name: 'sua-undo', description: 'Undo one change made from Claude by its undo ID.' },
 ];
@@ -25,7 +26,8 @@ export function mcpbManifest(version) {
     long_description:
       'Shows the answers sua researched for you and the inbox threads waiting on you, as cards and a panel in Claude. ' +
       'Claude can suggest tags, which save only when you press Apply on the card, and add your notes; each change is one undo away. ' +
-      'It reads your sua data folder on this computer and sends nothing anywhere. It can\'t run agents.',
+      'Claude can also start a new answer when you ask: sua (which must be running) researches it. ' +
+      'It reads and writes your sua data folder on this computer and sends nothing anywhere itself.',
     author: { name: 'some-useful-agents contributors' },
     license: 'MIT',
     repository: { type: 'git', url: 'https://github.com/gregmeyer/some-useful-agents' },
