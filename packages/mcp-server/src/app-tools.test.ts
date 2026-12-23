@@ -37,8 +37,10 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
 
   it('lists only the find and show tools, each saying when to use it and when not to', async () => {
     const tools = (await client.listTools()).tools;
-    expect(tools.map((t) => t.name)).toEqual(['sua-find', 'sua-open', 'sua-show']);
-    for (const t of tools) {
+    expect(tools.map((t) => t.name)).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-app-picture']);
+    // The card's own picture call is for the card (visibility app); the rest say when to use them.
+    expect((tools.find((t) => t.name === 'sua-app-picture')!._meta as { ui?: { visibility?: string[] } }).ui?.visibility).toEqual(['app']);
+    for (const t of tools.filter((x) => x.name !== 'sua-app-picture')) {
       expect(t.description).toMatch(/Don't use it/);
       expect(t.annotations).toMatchObject({ readOnlyHint: true });
     }
@@ -125,6 +127,32 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
     });
     expect(out.content[0]!.text).toContain('Key facts:\n> What they do: Delivery tracking for small shops.\n> Founded: 2019\nCompetes with:\n> Routewise, Parcelpath');
     expect((await call('sua-show', { id: `nb:${id}`, full: true })).structuredContent).toMatchObject({ facts: expect.arrayContaining([{ label: 'Founded', value: '2019' }]) });
+  });
+
+  it('lists an answer\'s pictures (its TL;DR picture first) and, asked, gives them as images; the card gets each by itself', async () => {
+    const notebooks = core.NotebookStore.fromHandle(db);
+    const id = 'is-the-harbor-street-bakery-open-on-mondays';
+    // A tiny PNG (1x1), as an agent's illustration, and the TL;DR picture as the dashboard drew it.
+    const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+    const pic = notebooks.addPicture(id, { title: 'A drawing of the bakery', by: 'agent:artboard-illustrator', contentType: 'image/png', bytes: png });
+    notebooks.saveTldrPng(id, png, '2026-12-22T10:00:00.000Z');
+    const plain = await call('sua-show', { id: `nb:${id}` });
+    expect(plain.structuredContent?.pictures).toEqual([
+      { id: 'tldr', kind: 'tldr', title: expect.stringMatching(/^TL;DR picture \(drawn \w+ \d+\)$/) },
+      { id: pic.id, kind: 'picture', title: 'A drawing of the bakery' },
+    ]);
+    expect(plain.content).toHaveLength(1);
+    expect(plain.content[0]!.text).toContain('Pictures (2; pass pictures: true to see them):');
+    const withPics = await call('sua-show', { id: `nb:${id}`, pictures: true }) as unknown as { content: Array<{ type: string; data?: string; mimeType?: string; text?: string }> };
+    expect(withPics.content.map((c) => c.type)).toEqual(['text', 'image', 'image']);
+    expect(withPics.content[1]).toMatchObject({ mimeType: 'image/png', data: Buffer.from(png).toString('base64') });
+    // The card's own call, one picture at a time; a picture of another answer isn't served.
+    const one = await call('sua-app-picture', { id: `nb:${id}`, picture: pic.id }) as unknown as { content: Array<{ type: string }> };
+    expect(one.content[0]).toMatchObject({ type: 'image' });
+    expect((await call('sua-app-picture', { id: 'nb:pick-a-note-taking-app-for-a-five-person-team', picture: pic.id })).isError).toBe(true);
+    // A poster drawn since the answer was written leads: it is the TL;DR picture, so the drawn card isn't listed too.
+    const poster = notebooks.addPicture(id, { title: 'Poster: the bakery', by: 'agent:answer-poster', contentType: 'image/png', bytes: png });
+    expect(core.answerPictures(notebooks, notebooks.get(id)!).map((p) => p.id)).toEqual([poster.id, pic.id]);
   });
 
   it('shows an answer in full for the panel: every finding, what is open, the question and the tags', async () => {

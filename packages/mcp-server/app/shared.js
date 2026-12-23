@@ -57,6 +57,65 @@ export function factSheet(v) {
   return out;
 }
 
+/**
+ * An answer's pictures: the first drawn large, the others named under it,
+ * each a press away. Each image comes from sua when it's shown (sua-app-picture),
+ * not with the answer, so a card with pictures stays quick. Nothing when it has none.
+ */
+export function pictureStrip(app, v, opts = {}) {
+  if (!v.pictures?.length) return [];
+  const box = el('div', 'pics');
+  const frame = el('figure', 'pic');
+  const img = document.createElement('img');
+  img.alt = '';
+  const cap = el('figcaption', 'muted', '');
+  frame.append(img, cap);
+  box.append(frame);
+  let seq = 0;
+  const showPic = async (p) => {
+    const mine = ++seq;
+    cap.textContent = `${p.title} · loading…`;
+    img.removeAttribute('src');
+    frame.classList.add('loading');
+    try {
+      const out = await app.callServerTool({ name: 'sua-app-picture', arguments: { id: v.id, picture: p.id } });
+      const c = out?.content?.find((x) => x.type === 'image');
+      if (mine !== seq) return;
+      if (out?.isError || !c) throw new Error(out?.content?.[0]?.text || 'It could not be shown.');
+      img.src = `data:${c.mimeType};base64,${c.data}`;
+      img.alt = p.title;
+      cap.textContent = p.title;
+    } catch (err) {
+      if (mine !== seq) return;
+      cap.textContent = `${p.title}: ${err instanceof Error ? err.message : 'it could not be shown'}`;
+    } finally { if (mine === seq) frame.classList.remove('loading'); }
+  };
+  // A host that won't show a data: picture: say so instead of an empty frame.
+  img.addEventListener('error', () => { if (img.getAttribute('src')) cap.textContent = `${img.alt}: this host won't show it here. Open it in sua.`; });
+  // On the inline card, one picture (it keeps to two actions): the rest are named, for the panel.
+  if (v.pictures.length > 1 && opts.one) box.append(el('p', 'muted', `${String(v.pictures.length - 1)} more ${v.pictures.length === 2 ? 'picture' : 'pictures'} in the sua panel.`));
+  if (v.pictures.length > 1 && !opts.one) {
+    const tabs = el('div', 'pic-tabs');
+    // Each tab says what it is; a second of the same kind is numbered ("Older poster 2").
+    const seen = new Map();
+    v.pictures.forEach((p, i) => {
+      const kind = p.kind === 'tldr' ? 'TL;DR' : p.kind === 'poster' ? (p.stale ? 'Older poster' : 'Poster') : 'Picture';
+      const n = (seen.get(kind) ?? 0) + 1;
+      seen.set(kind, n);
+      const b = button(n > 1 ? `${kind} ${String(n)}` : kind, false, () => {
+        tabs.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        void showPic(p);
+      });
+      b.title = p.title;
+      if (i === 0) b.classList.add('on');
+      tabs.append(b);
+    });
+    box.append(tabs);
+  }
+  void showPic(v.pictures[0]);
+  return [box];
+}
+
 export const plural = (n, one, many) => `${String(n)} ${n === 1 ? one : many}`;
 
 /** Sure in teal; unsure in the warning colour, so a bold line never looks surer than it is. */

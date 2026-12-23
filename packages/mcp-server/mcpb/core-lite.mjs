@@ -8,3 +8,4 @@ export { InboxStore } from '../../core/dist/inbox-store.js';
 export { McpBatchStore } from '../../core/dist/mcp-batches.js';
 export { NotebookRequestStore, answerStatus, askKey, askUndoBlocked, checkNotebookRequest } from '../../core/dist/notebook-request.js';
 export { similarNotebooks } from '../../core/dist/notebook-similar.js';
+export { answerPictures, answerPictureBytes } from '../../core/dist/notebook-pictures.js';

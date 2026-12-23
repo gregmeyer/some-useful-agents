@@ -2118,6 +2118,12 @@ export class NotebookStore {
         replaced_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS notebook_tldr_history_nb ON notebook_tldr_history(notebook_id, id);
+      -- The TL;DR picture as the dashboard last drew it (the standard light one), for what can't draw it (sua's MCP App).
+      CREATE TABLE IF NOT EXISTS notebook_tldr_png (
+        notebook_id TEXT PRIMARY KEY,
+        drawn_at TEXT NOT NULL,
+        bytes BLOB NOT NULL
+      );
       -- A copy of the picture of who a notebook is about (a person's photo, a company's logo).
       CREATE TABLE IF NOT EXISTS notebook_about_photos (
         notebook_id TEXT NOT NULL,
@@ -2975,6 +2981,18 @@ export class NotebookStore {
       WHERE e.notebook_id = ? AND e.kind = 'note' ORDER BY e.created_at`).all(notebookId) as Array<{ id: string }>).map((r) => r.id);
   }
 
+  /** Keep the TL;DR picture as the dashboard just drew it (the standard, light one); one per notebook, the newest. */
+  saveTldrPng(id: string, bytes: Uint8Array, now = new Date().toISOString()): void {
+    if (!bytes.length || bytes.length > NOTEBOOK_PICTURE_MAX_BYTES) return;
+    this.db.prepare('INSERT INTO notebook_tldr_png (notebook_id, drawn_at, bytes) VALUES (?, ?, ?) ON CONFLICT(notebook_id) DO UPDATE SET drawn_at = excluded.drawn_at, bytes = excluded.bytes').run(id, now, bytes);
+  }
+
+  /** The TL;DR picture as last drawn, and when; undefined when the dashboard hasn't drawn one. */
+  tldrPng(id: string): { bytes: Uint8Array; drawnAt: string } | undefined {
+    const r = this.db.prepare('SELECT drawn_at, bytes FROM notebook_tldr_png WHERE notebook_id = ?').get(id) as { drawn_at: string; bytes: Uint8Array } | undefined;
+    return r ? { bytes: r.bytes, drawnAt: r.drawn_at } : undefined;
+  }
+
   /** Keep a photo (or remember that this address didn't give one, so it isn't tried again). */
   savePhoto(notebookId: string, entryId: string, sourceUrl: string, result: { contentType: string; bytes: Uint8Array } | { error: string }, opts: { kind?: NotebookPhotoKind; what?: string } = {}): void {
     const ok = 'bytes' in result;
@@ -3715,7 +3733,7 @@ export class NotebookStore {
     const entries = (this.db.prepare('SELECT COUNT(*) AS n FROM notebook_entries WHERE notebook_id = ?').get(id) as { n: number }).n;
     this.db.exec('BEGIN');
     try {
-      for (const table of ['notebook_sightings', 'notebook_searches', 'notebook_passes', 'notebook_photos', 'notebook_entries', 'notebook_layout_history', 'notebook_tldr_history', 'notebook_about_photos']) {
+      for (const table of ['notebook_sightings', 'notebook_searches', 'notebook_passes', 'notebook_photos', 'notebook_entries', 'notebook_layout_history', 'notebook_tldr_history', 'notebook_about_photos', 'notebook_tldr_png']) {
         this.db.prepare(`DELETE FROM ${table} WHERE notebook_id = ?`).run(id);
       }
       this.db.prepare('DELETE FROM notebooks WHERE id = ?').run(id);

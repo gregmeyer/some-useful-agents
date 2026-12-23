@@ -20,6 +20,8 @@ export { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId };
 import {
   answerCitedIds,
   answerConfidence,
+  answerPictureBytes,
+  answerPictures,
   answerStatus,
   notebookReadoutJson,
   notebookTags,
@@ -48,6 +50,10 @@ export interface AppToolsOptions {
 }
 
 const PAGE = 10;
+/** Pictures sua-show gives as images at once, and how big: each image goes to the model too, so a few, and none huge. */
+export const SHOW_PICTURES = 4;
+const PICTURE_MAX_BYTES = 3 * 1024 * 1024;
+const PICTURES_MAX_BYTES = 8 * 1024 * 1024;
 /** Key facts people look for first, by label: what it is, when and where it started, how big, how funded. */
 const FIRST_FACTS = ['what they do', 'what it is', 'role', 'founded', 'headquarters', 'location', 'size', 'stage', 'website'];
 const SURE: Record<string, string> = { high: 'sure', medium: 'fairly sure', low: 'unsure' };
@@ -128,7 +134,7 @@ export function appPage(name: 'card' | 'full'): string {
 }
 
 /** Register sua-find and sua-show, the card they draw in, and (given a batch ledger) the tools that change things. */
-export function registerAppTools(server: McpServer, opts: AppToolsOptions): { apply?: RegisteredTool; suggest?: RegisteredTool } {
+export function registerAppTools(server: McpServer, opts: AppToolsOptions): { apply?: RegisteredTool; suggest?: RegisteredTool; picture: RegisteredTool } {
   const base = (opts.dashboardUrl ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
 
   /** One page of answers or threads, and the text that says it (sua-find and sua-open). */
@@ -236,18 +242,19 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       title: 'Show one answer or inbox thread',
       description:
         'Show one sua answer or inbox thread by the ID sua-find gave (nb:… or in:…). ' +
-        'For an answer: what it concluded, how sure it is and why, its top findings and how many sources it rests on. ' +
+        'For an answer: what it concluded, how sure it is and why, its key facts, its top findings, how many sources it rests on, and its pictures (pictures: true returns them as images). ' +
         'For a thread: what it asks of you and the actions sua proposes (shown only; nothing is run). ' +
         'Use it to answer "what did that answer conclude?" or "what does this thread want?", for the one item the user picked or clearly meant. ' +
         'Don\'t call it for every item in a list: ask the user which one, or open them all with sua-open. Don\'t use it to search: use sua-find.',
       inputSchema: {
         id: z.string().max(200).describe('An ID from sua-find: nb:<id> or in:<id>.'),
         full: z.boolean().optional().describe('The whole of it, for the sua panel: every finding, what is still open, the question as asked, the latest from the thread. Default: the short version.'),
+        pictures: z.boolean().optional().describe(`Answers only: also return its pictures as images (its TL;DR picture, poster, illustrations; the first ${String(SHOW_PICTURES)}), to show the user. Use it when they ask to see the picture, poster, graphics or TL;DR. Default: just their titles.`),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD_URI } },
     },
-    async ({ id, full }) => {
+    async ({ id, full, pictures: withPictures }) => {
       const ref = parseItemId(id);
       if (!ref) return fail(`"${id}" isn't an ID sua-find gave. IDs start with nb: (answers), in: (inbox) or rq: (an answer being made).`);
       if (ref.kind === 'request') {
@@ -271,6 +278,21 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           .map((f, i) => ({ f, rank: FIRST_FACTS.indexOf(f.label.toLowerCase()) >= 0 ? FIRST_FACTS.indexOf(f.label.toLowerCase()) : FIRST_FACTS.length + i }))
           .sort((a, b) => a.rank - b.rank).map((x) => x.f);
         const rivals = ones.flatMap((o) => o.competitors.map((c) => c.name));
+        // Its pictures: the TL;DR picture first (or the poster that is it), then the others filed with it, newest first.
+        const pics = answerPictures(opts.notebooks, nb);
+        const picLabel = (p: (typeof pics)[number]) => `${p.kind === 'tldr' ? 'TL;DR picture' : p.title}${p.kind === 'tldr' ? ` (drawn ${day(Date.parse(p.at))})` : ''}${p.stale ? ' (drawn before the answer was rewritten)' : ''}`;
+        const images: Array<{ type: 'image'; data: string; mimeType: string }> = [];
+        if (withPictures) {
+          let total = 0;
+          for (const p of pics) {
+            if (images.length >= SHOW_PICTURES) break;
+            if (p.bytes > PICTURE_MAX_BYTES || total + p.bytes > PICTURES_MAX_BYTES) continue;
+            const img = answerPictureBytes(opts.notebooks, nb.id, p.id);
+            if (!img) continue;
+            total += img.bytes.length;
+            images.push({ type: 'image', data: Buffer.from(img.bytes).toString('base64'), mimeType: img.contentType });
+          }
+        }
         const link = `${base}/notebooks/${encodeURIComponent(nb.id)}`;
         const tags = notebookTags(nb);
         const head = nb.answer?.text
@@ -285,18 +307,22 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           ...(findings.length ? ['Top findings:', ...findings.map((f) => quote(f, 300))] : []),
           ...(r.answer?.open.length ? ['Still open:', ...r.answer.open.slice(0, 3).map((o) => quote(o, 240))] : []),
           ...(tags.length ? [`Tags: ${tags.join(', ')}`] : []),
+          ...(pics.length ? [`Pictures (${String(pics.length)}${withPictures ? `, the first ${String(images.length)} below as images` : '; pass pictures: true to see them'}):`, ...pics.slice(0, 10).map((p) => quote(picLabel(p), 200))] : []),
         ];
+        const picRows = (n: number) => pics.slice(0, n).map((p) => ({ id: p.id, kind: p.kind, title: clip(picLabel(p), 120), ...(p.stale ? { stale: true } : {}) }));
         return {
-          content: [text([head, '', DATA_FENCE, ...body].join('\n'))],
+          content: [text([head, '', DATA_FENCE, ...body].join('\n')), ...images],
           // What the card draws, clipped; the whole is in sua (Open in sua) and in the text above.
           // `full` (the panel): every finding, what's open, the question, the tags; still clipped, never unbounded.
           structuredContent: full ? {
             view: 'answer', full: true, id, title: clip(nb.title, 200), link, ...(nb.answer?.text ? {} : { status: answerStatus(nb) }), ...(nb.asked ? { asked: clip(nb.asked, 600) } : {}), tags: tags.slice(0, 16),
             ...(facts.length ? { facts: facts.slice(0, 16).map((f) => ({ label: clip(f.label, 40), value: clip(f.value, 300) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 12).map((x) => clip(x, 60)) } : {}),
+            ...(pics.length ? { pictures: picRows(12) } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 2000), sure: sure!.word, why: sure!.why.slice(0, 5).map((w) => clip(w, 200)), findings: r.answer!.findings.slice(0, 20).map((f) => clip(f, 400)), findingCount: r.answer!.findings.length, open: r.answer!.open.slice(0, 10).map((o) => clip(o, 300)), sources } : {}),
           } : {
             view: 'answer', id, title: clip(nb.title, 160), link, ...(nb.answer?.text ? {} : { status: answerStatus(nb) }),
             ...(facts.length ? { facts: facts.slice(0, 6).map((f) => ({ label: clip(f.label, 30), value: clip(f.value, 120) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 5).map((x) => clip(x, 40)) } : {}),
+            ...(pics.length ? { pictures: picRows(4) } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 400), sure: sure!.word, why: sure!.why.map((w) => clip(w, 120)), findings: findings.map((f) => clip(f, 160)), findingCount: r.answer!.findings.length, sources } : {}),
           },
         };
@@ -333,6 +359,26 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
     },
   );
 
+  // The card's way to draw a picture sua-show listed: one image, by the answer's ID and the picture's. Only the card calls it.
+  const picture = registerAppTool(server,
+    'sua-app-picture',
+    {
+      title: 'One picture of an answer',
+      description: 'One of an answer\'s pictures as an image, by the answer\'s ID and the picture ID sua-show listed. Only the card calls it.',
+      inputSchema: { id: z.string().max(200), picture: z.string().max(200) },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      _meta: { ui: { resourceUri: CARD_URI, visibility: ['app'] } },
+    },
+    async ({ id, picture }) => {
+      const ref = parseItemId(id);
+      const img = ref?.kind === 'answer' ? answerPictureBytes(opts.notebooks, ref.id, picture) : undefined;
+      if (!img) return fail('That picture is gone.');
+      if (img.bytes.length > PICTURE_MAX_BYTES) return fail('That picture is too big to show here. Open it in sua.');
+      return { content: [{ type: 'image' as const, data: Buffer.from(img.bytes).toString('base64'), mimeType: img.contentType }] };
+    },
+  );
+
   if (opts.batches && opts.requests) registerAskTool(server, { notebooks: opts.notebooks, batches: opts.batches, requests: opts.requests, base, ...(opts.allowAsk ? { allow: opts.allowAsk } : {}) });
-  return opts.batches ? registerAppChangeTools(server, { notebooks: opts.notebooks, batches: opts.batches, ...(opts.requests ? { requests: opts.requests } : {}), ...(opts.withApply ? { withApply: true } : {}) }) : {};
+  const changes = opts.batches ? registerAppChangeTools(server, { notebooks: opts.notebooks, batches: opts.batches, ...(opts.requests ? { requests: opts.requests } : {}), ...(opts.withApply ? { withApply: true } : {}) }) : {};
+  return { ...changes, picture };
 }

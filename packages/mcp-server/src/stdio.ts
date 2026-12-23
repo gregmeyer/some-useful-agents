@@ -60,11 +60,13 @@ export function stdioDataDirProblem(dataDir: string | undefined): string | undef
  */
 export function createAppServer(stores: { notebooks: NotebookStore; inbox: InboxStore; batches: McpBatchStore; requests?: NotebookRequestStore; dashboardUrl?: string }): McpServer {
   const s = new McpServer({ name: 'some-useful-agents', version: serverVersion() }, { instructions: APP_INSTRUCTIONS });
-  const { apply, suggest } = registerAppTools(s, { ...stores, withApply: true });
+  const { apply, suggest, picture } = registerAppTools(s, { ...stores, withApply: true });
   s.server.oninitialized = () => {
     if (getUiCapability(s.server.getClientCapabilities())) return;
     apply?.disable();
     suggest?.disable();
+    // The card's picture call: a client with no card gets pictures from sua-show (pictures: true).
+    picture.disable();
   };
   return s;
 }

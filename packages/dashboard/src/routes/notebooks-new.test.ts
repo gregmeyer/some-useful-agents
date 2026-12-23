@@ -507,6 +507,13 @@ describe('a brief to share', () => {
     expect(png.headers['content-disposition']).toBeUndefined();
     expect(shot[0].opts).toEqual({ width: 1080, scale: 2, selector: '.tl' });
     expect(shot[0].html).not.toContain('src="/notebooks/');
+    // The standard picture is kept, for sua's MCP App to show in Claude; one drawn another way by address isn't.
+    const kept0 = NotebookStore.fromHandle(S.runStore.databaseHandle()).tldrPng(nb.id);
+    expect(Buffer.from(kept0!.bytes).toString()).toBe('PNG stand-in');
+    S.ctx!.notebookPng = async () => ({ available: true, data: Buffer.from('dark one') });
+    await get(`/notebooks/${nb.id}/tldr.png?tone=calm`);
+    expect(Buffer.from(NotebookStore.fromHandle(S.runStore.databaseHandle()).tldrPng(nb.id)!.bytes).toString()).toBe('PNG stand-in');
+    S.ctx!.notebookPng = async (html, opts) => { shot.push({ html, opts }); return { available: true, data: Buffer.from('PNG stand-in') }; };
     expect((await get(`/notebooks/${nb.id}/tldr.png?download=1`)).headers['content-disposition']).toContain(`filename="${nb.title} (TLDR).png"`);
     S.ctx!.notebookPng = async () => ({ available: false, reason: 'no browser' });
     // (A picture already made is served from memory; one not made yet, here the dark one, has to fall back.)
