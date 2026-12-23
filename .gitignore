@@ -49,3 +49,6 @@ agents/examples/data/error-reference.db
 
 # Build-time copy of agents/examples/ shipped in the core package
 packages/core/examples/
+
+# MCP Bundles built by packages/mcp-server/scripts/build-mcpb.mjs
+packages/mcp-server/dist-mcpb/
