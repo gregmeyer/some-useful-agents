@@ -21,6 +21,10 @@ import {
   type AuthCheckResult,
 } from './auth.js';
 import { registerTools } from './tools.js';
+import { serverVersion } from './stdio.js';
+
+export { startStdioServer, stdioDataDirProblem, type StdioServerOptions } from './stdio.js';
+export { DATA_FENCE, itemId, parseItemId } from './app-tools.js';
 
 export interface McpServerOptions {
   /** TCP port to listen on. */
@@ -46,6 +50,8 @@ export interface McpServerOptions {
    * `sua mcp start --provider temporal` is used.
    */
   provider?: Provider;
+  /** Where the dashboard is, for the app tools' "Open in sua" links. */
+  dashboardUrl?: string;
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -125,7 +131,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
   // each store handles its own concurrency.
   const mcpHandler = toNodeHandler(
     createMcpHandler(() => {
-      const s = new McpServer({ name: 'some-useful-agents', version: '0.26.0' });
+      const s = new McpServer({ name: 'some-useful-agents', version: serverVersion() });
       registerTools(s, {
         provider,
         agentStore,
@@ -135,6 +141,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
         dataRoot,
         agentDirs: options.agentDirs,
         dashboardsStore,
+        ...(options.dashboardUrl ? { dashboardUrl: options.dashboardUrl } : {}),
       });
       return s;
     }, { legacy: 'stateless' }),

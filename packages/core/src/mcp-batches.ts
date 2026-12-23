@@ -1,0 +1,88 @@
+/**
+ * Changes made from an MCP App, each one batch with one undo id (ADR-0114).
+ * A suggestion is kept here first as `proposed` (it saves nothing to the
+ * notebooks), so the card that shows it can apply it from any process that
+ * serves sua's MCP tools; it expires if nobody applies it. Applied, the batch
+ * records exactly what it added, so undo takes away only that.
+ */
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+
+export type McpBatchStatus = 'proposed' | 'applied' | 'undone' | 'expired';
+export type McpBatchKind = 'tags' | 'note';
+
+export interface McpBatch {
+  id: string;
+  createdAt: number;
+  expiresAt?: number;
+  status: McpBatchStatus;
+  kind: McpBatchKind;
+  /** What the batch holds: the suggestion while proposed, then what it changed. */
+  payload: Record<string, unknown>;
+}
+
+/** How long a suggestion waits for Apply. */
+export const MCP_SUGGESTION_TTL_MS = 30 * 60 * 1000;
+
+interface Row { id: string; created_at: number; expires_at: number | null; status: string; kind: string; payload_json: string }
+
+export class McpBatchStore {
+  constructor(private readonly db: DatabaseSync) {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS mcp_batches (
+      id TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER,
+      status TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    )`);
+  }
+
+  static fromHandle(db: DatabaseSync): McpBatchStore {
+    return new McpBatchStore(db);
+  }
+
+  /** A suggestion, kept until it's applied or it expires. */
+  propose(kind: McpBatchKind, payload: Record<string, unknown>, now = Date.now(), ttlMs = MCP_SUGGESTION_TTL_MS): McpBatch {
+    const id = `b_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    this.db.prepare('INSERT INTO mcp_batches (id, created_at, expires_at, status, kind, payload_json) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, now, now + ttlMs, 'proposed', kind, JSON.stringify(payload));
+    return this.get(id, now)!;
+  }
+
+  /** A change made at once (a note), already applied. */
+  record(kind: McpBatchKind, payload: Record<string, unknown>, now = Date.now()): McpBatch {
+    const id = `b_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    this.db.prepare('INSERT INTO mcp_batches (id, created_at, expires_at, status, kind, payload_json) VALUES (?, ?, NULL, ?, ?, ?)')
+      .run(id, now, 'applied', kind, JSON.stringify(payload));
+    return this.get(id, now)!;
+  }
+
+  /** One batch; a proposed one past its time reads as expired. */
+  get(id: string, now = Date.now()): McpBatch | undefined {
+    const r = this.db.prepare('SELECT * FROM mcp_batches WHERE id = ?').get(id) as Row | undefined;
+    if (!r) return undefined;
+    const status = (r.status === 'proposed' && r.expires_at !== null && r.expires_at <= now ? 'expired' : r.status) as McpBatchStatus;
+    let payload: Record<string, unknown> = {};
+    try { payload = JSON.parse(r.payload_json) as Record<string, unknown>; } catch { /* kept empty */ }
+    return { id: r.id, createdAt: r.created_at, ...(r.expires_at !== null ? { expiresAt: r.expires_at } : {}), status, kind: r.kind as McpBatchKind, payload };
+  }
+
+  /**
+   * Move a batch from one status to the next, with what it now holds. False
+   * when it isn't in `from` any more (applied twice, undone twice, expired),
+   * so two clicks never apply or undo it twice.
+   */
+  transition(id: string, from: McpBatchStatus, to: McpBatchStatus, payload?: Record<string, unknown>, now = Date.now()): boolean {
+    const r = this.db.prepare(`UPDATE mcp_batches SET status = ?, payload_json = COALESCE(?, payload_json)
+      WHERE id = ? AND status = ? AND (? != 'proposed' OR expires_at IS NULL OR expires_at > ?)`)
+      .run(to, payload ? JSON.stringify(payload) : null, id, from, from, now);
+    return Number(r.changes) === 1;
+  }
+
+  /** Forget proposed batches that expired more than a day ago. */
+  prune(now = Date.now()): number {
+    const r = this.db.prepare("DELETE FROM mcp_batches WHERE status = 'proposed' AND expires_at IS NOT NULL AND expires_at < ?").run(now - 24 * 60 * 60 * 1000);
+    return Number(r.changes);
+  }
+}

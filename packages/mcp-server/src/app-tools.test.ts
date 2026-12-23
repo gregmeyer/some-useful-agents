@@ -1,0 +1,88 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server';
+import { Client } from '@modelcontextprotocol/client';
+import * as core from '@some-useful-agents/core';
+import { DATA_FENCE, parseItemId, registerAppTools } from './app-tools.js';
+import { stdioDataDirProblem } from './stdio.js';
+// @ts-expect-error: a plain .mjs fixture script, no types.
+import { writeSample } from '../scripts/mcp-sample-data.mjs';
+
+type Text = { content: Array<{ type: string; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
+
+describe("sua's MCP App tools: find and show (ADR-0114)", () => {
+  let dir: string;
+  let db: DatabaseSync;
+  let client: Client;
+  const call = async (name: string, args: Record<string, unknown>) => (await client.callTool({ name, arguments: args })) as unknown as Text;
+
+  beforeAll(async () => {
+    dir = join(mkdtempSync(join(tmpdir(), 'sua-app-')), 'data');
+    await writeSample(dir, core);
+    db = new DatabaseSync(join(dir, 'runs.db'));
+    const server = new McpServer({ name: 'test', version: '0' });
+    registerAppTools(server, { notebooks: core.NotebookStore.fromHandle(db), inbox: core.InboxStore.fromHandle(db), dashboardUrl: 'http://sua.test/' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    client = new Client({ name: 't', version: '0' });
+    await client.connect(b);
+  });
+  afterAll(async () => { await client.close(); db.close(); rmSync(join(dir, '..'), { recursive: true, force: true }); });
+
+  it('lists only the find and show tools, each saying when to use it and when not to', async () => {
+    const tools = (await client.listTools()).tools;
+    expect(tools.map((t) => t.name)).toEqual(['sua-find', 'sua-show']);
+    for (const t of tools) expect(t.description).toMatch(/Don't use it/);
+  });
+
+  it("answers \"what's waiting on me?\" with stable IDs, the threads' words fenced as data", async () => {
+    const out = await call('sua-find', { kind: 'inbox', needsMe: true });
+    const text = out.content[0]!.text;
+    expect(text).toMatch(/^2 inbox threads waiting on you\./);
+    expect(text).toContain(DATA_FENCE);
+    expect(text).toContain('> A source for "31% of support volume" could not be read');
+    const items = out.structuredContent!.items as Array<{ id: string }>;
+    expect(items.every((i) => parseItemId(i.id)?.kind === 'inbox')).toBe(true);
+  });
+
+  it('finds answers by their words or tag, and says when nothing matches', async () => {
+    const one = await call('sua-find', { kind: 'answers', q: 'harbor bakery' });
+    expect(one.content[0]!.text).toMatch(/^1 answer\./);
+    expect((one.structuredContent!.items as Array<{ id: string; status: string }>)[0]).toMatchObject({ id: 'nb:is-the-harbor-street-bakery-open-on-mondays', status: 'answered, sure' });
+    expect((await call('sua-find', { kind: 'answers', tag: 'nothing-tagged' })).content[0]!.text).toBe('No answers tagged "nothing-tagged".');
+    // A question asked but not answered yet is still one of your answers.
+    expect((await call('sua-find', { kind: 'answers', q: 'campground' })).content[0]!.text).toContain('not answered yet');
+  });
+
+  it('shows what an answer concluded, how sure, its top findings and sources, with a link to open it', async () => {
+    const out = await call('sua-show', { id: 'nb:pick-a-note-taking-app-for-a-five-person-team' });
+    const text = out.content[0]!.text;
+    expect(text).toMatch(/^Answer nb:pick-a-note-taking-app-for-a-five-person-team: fairly sure\. Rests on 3 sources\. 3 findings, top 3 below\. Open it: http:\/\/sua\.test\/notebooks\/pick-a-note-taking-app/);
+    expect(text).toContain('> Use **Quillpad**');
+    expect(out.structuredContent).toMatchObject({ view: 'answer', sure: 'fairly sure', sources: 3, findingCount: 3 });
+  });
+
+  it("shows a thread's ask and what sua proposes, without running anything", async () => {
+    const found = await call('sua-find', { kind: 'inbox', q: 'offline claim' });
+    const id = (found.structuredContent!.items as Array<{ id: string }>)[0]!.id;
+    const out = await call('sua-show', { id });
+    expect(out.content[0]!.text).toContain('sua proposes 1 action (shown only; run them in sua)');
+    expect(out.structuredContent).toMatchObject({ view: 'thread', proposed: [{ label: 'Look for a review' }] });
+  });
+
+  it('refuses an ID it never gave, or one that is gone', async () => {
+    expect((await call('sua-show', { id: 'pick-a-note' })).isError).toBe(true);
+    expect((await call('sua-show', { id: 'nb:no-such-answer' })).content[0]!.text).toMatch(/^No answer nb:no-such-answer/);
+  });
+});
+
+describe('sua mcp stdio, its data folder', () => {
+  it('must be absolute and already hold sua\'s database; it never makes one', () => {
+    expect(stdioDataDirProblem(undefined)).toMatch(/--data-dir/);
+    expect(stdioDataDirProblem('data')).toMatch(/absolute path/);
+    expect(stdioDataDirProblem(mkdtempSync(join(tmpdir(), 'sua-empty-')))).toMatch(/No sua database/);
+  });
+});

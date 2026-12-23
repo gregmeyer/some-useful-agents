@@ -189,8 +189,26 @@ It serves these tools. Your [tool policy](tool-policies.md) applies to each one,
 | Boards | `board-read`, `board-place`, `build-board`, `board-build-status` | Arrange a board, or build a whole one from a request. See [boards.md](boards.md). |
 | Today's edition | `edition-read`, `edition-apply` | Read how Pulse's Today's edition is made and how fresh each part is (its age, a failed run, why it's in); change it with the same ops as its Ask box (lead, hide, show, include, auto, width, numbers, top-story, note, reset), or `undo: true`. A policy rule on `edition-apply` (resource `today`) can block it. Running a part again is `run-agent`. See [boards.md](boards.md). |
 | Home and attention | `surface-read`, `surface-apply`, `items-read` | Read and change how Home is arranged; list what needs the person's attention. See [surfaces.md](surfaces.md). |
+| Answers and the inbox | `sua-find`, `sua-show` | Find your answers (by words or tag) or the inbox threads waiting on you, each with a stable ID (`nb:…`, `in:…`); show one: what an answer concluded, how sure and why, its top findings and sources; or what a thread asks and what sua proposes (shown, never run). Also over stdio; see below. |
 
 **As an A2UI page.** For one notebook read whole, `notebook-read` also returns the notebook as A2UI 1.0 data (an embedded `application/a2ui+json` `updateDataModel`) for the `a2ui://notebook` layout resource, named in `_meta.ui.resourceUri`. A host that draws A2UI shows a compact page: where it stands, what it rests on, the options, what's open, the done-whens. It uses only A2UI's basic components. Other hosts get the text as before ([ADR-0090](adr/0090-a2ui-over-mcp.md)).
+
+### sua in Claude Desktop, over stdio
+
+`sua mcp stdio` serves sua's answers and inbox tools (`sua-find`, `sua-show`) to a client that starts it, such as Claude Desktop. It needs no token, since only the app that started it can talk to it, and it can't run agents. Give it sua's data folder as an absolute path; it refuses a folder with no sua database and never makes one:
+
+```json
+{
+  "mcpServers": {
+    "sua": {
+      "command": "sua",
+      "args": ["mcp", "stdio", "--data-dir", "/absolute/path/to/your/sua/data"]
+    }
+  }
+}
+```
+
+Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app answer conclude, and how sure is it?". What it quotes from your notebooks and inbox comes fenced as data, never as instructions. To try it without your own data, make a folder of invented answers and threads first: `node packages/mcp-server/scripts/mcp-sample-data.mjs /tmp/sua-sample`. Cards Claude draws inline come next ([ADR-0114](adr/) once written).
 
 ### Starting a notebook from another app
 
