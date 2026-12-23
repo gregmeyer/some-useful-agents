@@ -1713,7 +1713,11 @@ notebooksRouter.get('/notebooks/:id/tldr.png', async (req: Request, res: Respons
   const tldrPngs = (ctx.tldrPngs ??= new Map());
   const hit = tldrPngs.get(key);
   const out = hit ? { available: true as const, data: hit } : await (ctx.notebookPng ?? htmlToPng)(page, { width, scale: 2, selector: '.tl' });
-  if (out.available && !hit) { tldrPngs.set(key, out.data); if (tldrPngs.size > TLDR_PNGS_KEPT) tldrPngs.delete(tldrPngs.keys().next().value as string); }
+  if (out.available && !hit) {
+    tldrPngs.set(key, out.data); if (tldrPngs.size > TLDR_PNGS_KEPT) tldrPngs.delete(tldrPngs.keys().next().value as string);
+    // The standard picture (light, nothing tried by address) is kept, for what can't draw it: sua's MCP App shows it in Claude.
+    if (Object.keys(req.query).every((k) => k === 'v' || k === 'download')) { try { s.saveTldrPng(nb.id, out.data); } catch { /* it's drawn again next time */ } }
+  }
   // No browser here: the card as a page, drawn the same way (the address's own choices carried over).
   if (!out.available) { const qs = new URLSearchParams(req.query as Record<string, string>); qs.delete('download'); res.redirect(303, `/notebooks/${encodeURIComponent(nb.id)}/tldr.html${qs.toString() ? `?${qs.toString()}` : ''}`); return; }
   // With ?v= (a page's picture, whose address changes when it does) the browser may keep it for a while.

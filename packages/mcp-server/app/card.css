@@ -111,3 +111,13 @@ body {
 .facts { margin: 0; display: grid; grid-template-columns: minmax(72px, 104px) 1fr; column-gap: 12px; font-size: 13px; }
 .facts dt, .facts dd { margin: 0; padding: 5px 0; border-top: 1px solid var(--color-border-primary, var(--sua-border)); min-width: 0; overflow-wrap: anywhere; }
 .facts dt { font: 600 11px/1.6 var(--font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace); text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-text-secondary, var(--sua-muted)); }
+
+/* An answer's pictures: the first large, the others a press away. */
+.pics { display: flex; flex-direction: column; gap: 6px; }
+.pic { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.pic img { display: block; width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--color-border-primary, var(--sua-border)); }
+.pic.loading img, .pic img:not([src]) { min-height: 120px; background: var(--color-background-secondary, var(--sua-border)); }
+.pic figcaption { font-size: 12px; }
+.pic-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.pic-tabs .btn { height: 26px; font-size: 12px; padding: 0 10px; }
+.pic-tabs .btn.on { border-color: var(--sua-teal); color: var(--sua-teal); }

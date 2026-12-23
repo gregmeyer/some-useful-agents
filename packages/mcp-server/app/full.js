@@ -8,7 +8,7 @@
 // a reply that isn't the latest asked for is dropped. Stored words are set as
 // text, never as HTML.
 import { App } from '@modelcontextprotocol/ext-apps';
-import { button, el, factSheet, notYet, openIn, rich, sureClass, tell, theme } from './shared.js';
+import { button, el, factSheet, notYet, pictureStrip, openIn, rich, sureClass, tell, theme } from './shared.js';
 
 const root = document.getElementById('full');
 const app = new App({ name: 'sua panel', version: '1' });
@@ -147,6 +147,7 @@ function drawDetail() {
     if (v.asked) detail.append(el('p', 'asked', `You asked: “${v.asked}”`));
     if (v.answer) detail.append(rich('p', 'lead', v.answer));
     else detail.append(el('p', 'muted', notYet(v)));
+    detail.append(...pictureStrip(app, v));
     if (v.facts?.length || v.rivals?.length) { detail.append(el('h2', 'eyebrow', 'Key facts')); detail.append(...factSheet(v)); }
     if (v.answer) {
       const why = v.why?.length ? `Why not surer: ${v.why.join('; ')}.` : v.sure === 'unsure' ? 'sua isn\'t sure of this yet.' : '';
