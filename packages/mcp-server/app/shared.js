@@ -45,6 +45,18 @@ const NOT_YET = {
 };
 export const notYet = (v) => v.statusLine || NOT_YET[v.status] || 'Not answered yet.';
 
+/** An answer's key facts as a spec sheet, and who it competes with; nothing when it has none. */
+export function factSheet(v) {
+  const out = [];
+  if (v.facts?.length) {
+    const dl = el('dl', 'facts');
+    for (const f of v.facts) dl.append(el('dt', '', f.label), el('dd', '', f.value));
+    out.push(dl);
+  }
+  if (v.rivals?.length) out.push(el('p', 'muted', `Competes with ${v.rivals.join(', ')}`));
+  return out;
+}
+
 export const plural = (n, one, many) => `${String(n)} ${n === 1 ? one : many}`;
 
 /** Sure in teal; unsure in the warning colour, so a bold line never looks surer than it is. */
