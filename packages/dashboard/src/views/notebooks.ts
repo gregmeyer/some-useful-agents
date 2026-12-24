@@ -131,6 +131,8 @@ export function criterionHint(nb: Notebook, c: NotebookCriterion): string | unde
   if (link.kind === 'count') return `Ticks itself at ${String(link.n)} in the running.`;
   if (link.kind === 'source') return 'Ticks itself when every fact is sourced.';
   if (link.kind === 'written') return 'Ticks itself when the answer has it.';
+  if (link.kind === 'profile') return 'Ticks itself when the profile has these facts, each with a page.';
+  if (link.kind === 'checked') return 'Ticks itself when the check step reaches its goal.';
   return `Ticks itself when every option you choose passes "${link.check}".`;
 }
 

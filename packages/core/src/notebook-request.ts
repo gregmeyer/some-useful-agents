@@ -104,15 +104,32 @@ export function askUndoBlocked(nb: Notebook, entries: readonly NotebookEntry[], 
   return undefined;
 }
 
-/** Where an answer is: not started, researching, answered, or failed (a step stuck with nothing written). Pure. */
-export type AnswerStatus = 'not started' | 'researching' | 'answered' | 'failed';
-export function answerStatus(nb: Pick<Notebook, 'answer' | 'steps'>): AnswerStatus {
-  if (nb.answer?.text) return 'answered';
+/** Whether a notebook has its written result: an answer, a meeting's talking points, a plan, or a decision. Pure. */
+export function notebookWritten(nb: Pick<Notebook, 'answer' | 'briefing' | 'plan' | 'status'>): boolean {
+  return !!nb.answer?.text || !!nb.briefing?.points.length || !!nb.plan?.items.length || nb.status === 'decided';
+}
+
+/**
+ * Where an answer is. While work runs: not started, researching, or waiting
+ * on you (its next step is yours to take). Once nothing runs, it always ends:
+ * answered (written, every done-when met), answered with gaps (written, one
+ * isn't: see criteriaReport), or failed (nothing written). Pure.
+ */
+export type AnswerStatus = 'not started' | 'researching' | 'waiting on you' | 'answered' | 'answered with gaps' | 'failed';
+export function answerStatus(nb: Pick<Notebook, 'answer' | 'briefing' | 'plan' | 'status' | 'steps' | 'criteria'>): AnswerStatus {
   const steps = nb.steps ?? [];
+  const written = notebookWritten(nb);
+  const ended = (): AnswerStatus => (!written ? 'failed' : (nb.criteria ?? []).every((c) => c.met) ? 'answered' : 'answered with gaps');
   if (steps.some((s) => s.status === 'running')) return 'researching';
-  if (steps.some((s) => s.status === 'stuck')) return 'failed';
-  if (steps.some((s) => s.status === 'done' || s.status === 'met' || s.tries > 0)) return 'researching';
-  return 'not started';
+  // Decided or stopped: its work is over, whatever steps were left.
+  if (nb.status === 'decided' || nb.status === 'stopped') return ended();
+  const todo = steps.filter((s) => s.status === 'todo');
+  const begun = steps.some((s) => s.status !== 'todo' || s.tries > 0);
+  if (!steps.length) return written ? ended() : 'not started';
+  if (!todo.length || steps.some((s) => s.status === 'stuck')) return ended();
+  if (!begun) return written ? ended() : 'not started';
+  // A step is next but nothing runs: yours (a decision) waits on you; sua's starts on its own.
+  return todo[0]!.kind === 'decide' || todo[0]!.kind === 'narrow' ? 'waiting on you' : 'researching';
 }
 
 export class NotebookRequestStore {

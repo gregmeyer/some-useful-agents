@@ -121,3 +121,5 @@ body {
 .pic-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .pic-tabs .btn { height: 26px; font-size: 12px; padding: 0 10px; }
 .pic-tabs .btn.on { border-color: var(--sua-teal); color: var(--sua-teal); }
+/* What isn't met yet, on a draft. */
+.open-list { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }

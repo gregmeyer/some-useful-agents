@@ -126,7 +126,7 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
       rivals: ['Routewise', 'Parcelpath'],
     });
     expect(out.content[0]!.text).toContain('Key facts:\n> What they do: Delivery tracking for small shops.\n> Founded: 2019\nCompetes with:\n> Routewise, Parcelpath');
-    expect((await call('sua-show', { id: `nb:${id}`, full: true })).structuredContent).toMatchObject({ facts: expect.arrayContaining([{ label: 'Founded', value: '2019' }]) });
+    expect((await call('sua-show', { id: `nb:${id}`, full: true })).structuredContent).toMatchObject({ facts: expect.arrayContaining([{ label: 'Founded', value: '2019', sources: ['https://brightline.example/about'] }]) });
   });
 
   it('lists an answer\'s pictures (its TL;DR picture first) and, asked, gives them as images; the card gets each by itself', async () => {
@@ -153,6 +153,19 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
     // A poster drawn since the answer was written leads: it is the TL;DR picture, so the drawn card isn't listed too.
     const poster = notebooks.addPicture(id, { title: 'Poster: the bakery', by: 'agent:answer-poster', contentType: 'image/png', bytes: png });
     expect(core.answerPictures(notebooks, notebooks.get(id)!).map((p) => p.id)).toEqual([poster.id, pic.id]);
+  });
+
+  it('format "handoff" returns the answer as one packet to save elsewhere; without it, sua-show reads as before', async () => {
+    const id = 'nb:is-the-harbor-street-bakery-open-on-mondays';
+    const before = await call('sua-show', { id });
+    const out = await call('sua-show', { id, format: 'handoff' });
+    expect(out.content[0]!.text).toMatch(/^Handoff packet \(answer\/v1\) for nb:is-the-harbor-street-bakery-open-on-mondays: answered/);
+    const packet = out.structuredContent?.packet as { schema: string; summary: string; sources: string[] };
+    expect(out.structuredContent).toMatchObject({ view: 'handoff', what: 'answer' });
+    expect(packet).toMatchObject({ schema: 'answer/v1', summary: 'No. It is closed on Mondays and opens 7am to 3pm Tuesday to Sunday.' });
+    expect(JSON.parse(out.content[0]!.text.slice(out.content[0]!.text.indexOf('{')))).toEqual(packet);
+    // Asking for the packet changes nothing about reading it.
+    expect(await call('sua-show', { id })).toEqual(before);
   });
 
   it('shows an answer in full for the panel: every finding, what is open, the question and the tags', async () => {
