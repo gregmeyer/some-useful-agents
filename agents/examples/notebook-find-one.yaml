@@ -55,7 +55,9 @@ nodes:
     model: sonnet
     tools: [web-search, web-fetch, web-scrape]
     maxTurns: 8
-    timeout: 300
+    # Two minutes: the searches run side by side and the step waits for the slowest. About 1 in 25 ran past this
+    # (up to 4.5 minutes) while the others were done in under one; the answer now goes on with theirs.
+    timeout: 120
     prompt: |
       You run ONE search for a notebook. It's one of several running at the
       same time, each looking somewhere else, so stay on yours.

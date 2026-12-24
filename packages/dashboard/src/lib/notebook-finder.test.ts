@@ -31,7 +31,7 @@ describe('notebook-finder', () => {
     expect(finder.nodes.map((n) => `${n.id}:${n.type}`)).toEqual(['have:shell', 'plan:llm-prompt', 'vet:shell', 'search:loop', 'merge:shell']);
     expect(finder.nodes.find((n) => n.id === 'search')!.loopConfig).toMatchObject({ agentId: 'notebook-find-one', concurrency: 5, over: 'searches' });
     const one = agent('notebook-find-one');
-    expect(one.nodes[0]).toMatchObject({ type: 'llm-prompt', maxTurns: 8, tools: ['web-search', 'web-fetch', 'web-scrape'] });
+    expect(one.nodes[0]).toMatchObject({ type: 'llm-prompt', maxTurns: 8, timeout: 120, tools: ['web-search', 'web-fetch', 'web-scrape'] });
     // Never offered as one of your agents (the drafter's list, catalogs).
     expect(SYSTEM_AGENT_IDS.has('notebook-finder') && SYSTEM_AGENT_IDS.has('notebook-find-one')).toBe(true);
   });

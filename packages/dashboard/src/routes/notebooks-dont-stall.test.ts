@@ -202,4 +202,49 @@ describe("answers that don't stall", () => {
     expect(asked).toBe(2);
     expect(store.get(list.id)!.steps![0]).toMatchObject({ status: 'met', tries: 2 });
   });
+  // A real shortlist, 2026-12-23: its second check try took four minutes to settle 3 of 14 checks, and a third settled none.
+  it('straight through to a write-up, a check try that settles under half of what is open is the last, even when it checks an option through', async () => {
+    const { store, settle, start } = await setup();
+    const { nb, ids } = shortlist(store, [{ title: 'Check them', kind: 'check' }, { title: 'Write up the field', kind: 'write', shape: 'writeup' }]);
+    let asked = 0;
+    const both = ['Cancels engine noise', 'Has a wired mode'];
+    // 3 of 8 settled: one option checked through, and one check on another.
+    S.checkerReply = () => { asked++; return `<notebook>${JSON.stringify({ facts: [{ id: ids[0], checked: both }, { id: ids[1], checked: [both[0]] }] })}</notebook>`; };
+    start(nb.id);
+    await settle(nb.id);
+    expect(asked).toBe(1);
+    expect(store.get(nb.id)!.steps![0]).toMatchObject({ status: 'done', movedOn: true, tries: 1 });
+  });
+
+  it('a try that settles half or more earns another', async () => {
+    const { store, settle, start } = await setup();
+    const { nb, ids } = shortlist(store, [{ title: 'Check them', kind: 'check' }, { title: 'Write up the field', kind: 'write', shape: 'writeup' }]);
+    let asked = 0;
+    const both = ['Cancels engine noise', 'Has a wired mode'];
+    S.checkerReply = () => { asked++; const two = asked === 1 ? ids.slice(0, 2) : ids.slice(2); return `<notebook>${JSON.stringify({ facts: two.map((id) => ({ id, checked: both })) })}</notebook>`; };
+    start(nb.id);
+    await settle(nb.id);
+    expect(asked).toBe(2);
+    expect(store.get(nb.id)!.steps![0]).toMatchObject({ status: 'done', tries: 2 });
+    expect(store.get(nb.id)!.steps![0].movedOn).toBeFalsy();
+  });
+
+  it('straight through, a source step that stopped short goes on when a write-up comes later, and says so; before a pick, or when steps wait, it asks as before', async () => {
+    const { ctx, store, said } = await setup();
+    const { goesOnPastShortSource, postStepCard } = await import('../lib/notebook-steps.js');
+    const source = { title: 'Source the prices', kind: 'source' as const, status: 'stuck' as const, tries: 1, facts: ['price'], note: '2 of 4 facts sourced', why: 'The pages it read didn’t give the missing facts.' };
+    const a = store.get(shortlist(store, [source, { title: 'Check them', kind: 'check' }, { title: 'Write up the field', kind: 'write', shape: 'writeup' }]).nb.id)!;
+    expect(goesOnPastShortSource(ctx, a, a.steps![0]!)?.title).toBe('Check them');
+    postStepCard(ctx, a, a.steps![0]!.id, { met: false, have: 2, want: 4, missing: ['price for Pair C'] });
+    const went = said(a.id).find((m) => m.startsWith('**Source the prices** stopped short'))!;
+    expect(went).toContain('The pages it read didn’t give the missing facts. Going on to **Check them**: the write-up says which facts weren’t found.');
+
+    const b = store.get(shortlist(store, [source, { title: 'Pick one', kind: 'decide', target: 1 }]).nb.id)!;
+    expect(goesOnPastShortSource(ctx, b, b.steps![0]!)).toBeUndefined();
+    const c = store.get(shortlist(store, [source, { title: 'Check them', kind: 'check' }]).nb.id)!;
+    expect(goesOnPastShortSource(ctx, c, c.steps![0]!)).toBeUndefined();
+    const waiting = await setup(false);
+    const d = waiting.store.get(shortlist(waiting.store, [source, { title: 'Write up the field', kind: 'write', shape: 'writeup' }]).nb.id)!;
+    expect(goesOnPastShortSource(waiting.ctx, d, d.steps![0]!)).toBeUndefined();
+  });
 });
