@@ -57,6 +57,8 @@ const PAGE = 10;
 /** Pictures sua-show gives as images at once, and how big: each image goes to the model too, so a few, and none huge. */
 export const SHOW_PICTURES = 4;
 const PICTURE_MAX_BYTES = 3 * 1024 * 1024;
+/** Pages found so far that sua-show lists for an answer that isn't written yet. */
+const SO_FAR = 8;
 const PICTURES_MAX_BYTES = 8 * 1024 * 1024;
 /** Key facts people look for first, by label: what it is, when and where it started, how big, how funded. */
 const FIRST_FACTS = ['what they do', 'what it is', 'role', 'founded', 'headquarters', 'location', 'size', 'stage', 'website'];
@@ -140,6 +142,48 @@ export function appPage(name: 'card' | 'full'): string {
 }
 
 /** Register sua-find and sua-show, the card they draw in, and (given a batch ledger) the tools that change things. */
+/** The longest sua-show waits for news before replying: under the minute most clients give a tool call. */
+export const SHOW_WAIT_MAX = 50;
+
+/**
+ * Where an answer being made stands, as one string that changes when there's
+ * news worth telling (it was made, a step finished or got further, it was
+ * written); undefined when nothing more is coming on its own (it's ended,
+ * waiting on the person, or sua isn't running to start it).
+ */
+export function waitStamp(ref: { kind: string; id: string }, o: Pick<AppToolsOptions, 'notebooks' | 'requests'>, now = Date.now()): string | undefined {
+  let nbId = ref.kind === 'answer' ? ref.id : undefined;
+  if (ref.kind === 'request') {
+    const req = o.requests?.get(ref.id);
+    if (!req || req.cancel || req.phase === 'failed' || req.phase === 'cancelled') return undefined;
+    if (req.phase === 'queued' && !o.requests!.watched()) return undefined;
+    if (!req.notebookId) return `rq:${req.phase}`;
+    nbId = req.notebookId;
+  }
+  const nb = nbId ? o.notebooks.get(nbId) : undefined;
+  if (!nb) return undefined;
+  const state = answerStatus(nb);
+  // Just made, its first step about to start: still coming.
+  const starting = state === 'not started' && now - Date.parse(nb.createdAt) < 120_000;
+  if (state !== 'researching' && !starting) return undefined;
+  return `nb:${nb.id}:${(nb.steps ?? []).map((st) => `${st.status}/${String(st.tries)}/${st.note ?? ''}`).join('|')}:${notebookWritten(nb) ? 'w' : ''}`;
+}
+
+/** Wait until an answer being made has news, it ends, or `seconds` pass. A state that looks ended is looked at twice: between two steps nothing runs for a moment. */
+export async function waitForNews(ref: { kind: string; id: string }, o: Pick<AppToolsOptions, 'notebooks' | 'requests'>, seconds: number, signal?: AbortSignal, everyMs = 1000): Promise<void> {
+  const first = waitStamp(ref, o);
+  if (first === undefined) return;
+  const until = Date.now() + Math.min(SHOW_WAIT_MAX, Math.max(0, seconds)) * 1000;
+  let ended = 0;
+  while (Date.now() < until && !signal?.aborted) {
+    await new Promise((r) => setTimeout(r, everyMs));
+    const now = waitStamp(ref, o);
+    if (now === undefined) { if (++ended >= 2) return; continue; }
+    ended = 0;
+    if (now !== first) return;
+  }
+}
+
 export function registerAppTools(server: McpServer, opts: AppToolsOptions): { apply?: RegisteredTool; suggest?: RegisteredTool; picture: RegisteredTool } {
   const base = (opts.dashboardUrl ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
 
@@ -256,18 +300,26 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         id: z.string().max(200).describe('An ID from sua-find: nb:<id> or in:<id>.'),
         full: z.boolean().optional().describe('The whole of it, for the sua panel: every finding, what is still open, the question as asked, the latest from the thread. Default: the short version.'),
         format: z.enum(['handoff']).optional().describe('Answers only: "handoff" returns it as one packet to save in another tool as it is (a CRM, contacts app or notes): its status, a summary or background that stands alone, facts each with the pages behind them, what wasn\'t found, and every source. A person briefing comes as person-briefing/v1 (with role, identity and talking points); any other answer as answer/v1. Use it when the user wants to save or send a finished answer elsewhere: put background (or summary) in the note\'s body, sources in its sources, role in a title field. Leave it out to read the answer.'),
+        wait: z.number().min(0).max(SHOW_WAIT_MAX).optional().describe(`For an answer still being made or researched (nb:… or rq:…): wait up to this many seconds for news (it was made, a step finished, it was written) before replying, instead of replying at once. Pass 45 after sua-ask and call again until it is written, telling the user what it has found so far each time. It replies at once when nothing more is coming.`),
         pictures: z.boolean().optional().describe(`Answers only: also return its pictures as images (its TL;DR picture, poster, illustrations; the first ${String(SHOW_PICTURES)}), to show the user. Use it when they ask to see the picture, poster, graphics or TL;DR. Default: just their titles.`),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD_URI } },
     },
-    async ({ id, full, format, pictures: withPictures }) => {
-      const ref = parseItemId(id);
+    async ({ id: askedId, full, format, pictures: withPictures, wait }, extra) => {
+      let id = askedId.trim();
+      let ref = parseItemId(id);
       if (!ref) return fail(`"${id}" isn't an ID sua-find gave. IDs start with nb: (answers), in: (inbox) or rq: (an answer being made).`);
+      if (wait && ref.kind !== 'inbox') await waitForNews(ref, opts, wait, (extra as { signal?: AbortSignal } | undefined)?.signal);
+      // What an asked-for answer became, when followed with wait: the answer itself, so no second call is needed to read it.
+      let madeFrom = '';
       if (ref.kind === 'request') {
         const req = opts.requests?.get(ref.id);
         if (!req || !opts.requests) return fail(`No asked-for answer ${id}.`);
-        return showRequest(req, { notebooks: opts.notebooks, requests: opts.requests, base });
+        if (!(wait && req.notebookId && !req.cancel && opts.notebooks.get(req.notebookId))) return showRequest(req, { notebooks: opts.notebooks, requests: opts.requests, base });
+        madeFrom = `Asked ${id} was made as ${itemId('answer', req.notebookId)}. `;
+        ref = { kind: 'answer', id: req.notebookId };
+        id = itemId('answer', req.notebookId);
       }
       if (ref.kind === 'answer') {
         const nb = opts.notebooks.get(ref.id);
@@ -327,11 +379,17 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         }
         const link = `${base}/notebooks/${encodeURIComponent(nb.id)}`;
         const tags = notebookTags(nb);
+        // Still coming on its own (a step runs or is about to): worth following.
+        const coming = !notebookWritten(nb) && waitStamp(ref, opts) !== undefined;
         const head = nb.answer?.text
           ? `Answer ${id}: ${sure!.word}${sure!.why.length ? ` (${sure!.why.join('; ')})` : ''}. Rests on ${String(sources)} ${sources === 1 ? 'source' : 'sources'}. ${String(r.answer!.findings.length)} findings, top ${String(findings.length)} below. Open it: ${link}`
           : notebookWritten(nb)
             ? `Answer ${id}: ${state}${unmet.length ? ` (a draft: ${String(unmet.length)} of ${String(report.length)} done-whens not met, below)` : ''}. Written as ${points.length ? `${String(points.length)} talking points` : nb.plan?.items.length ? 'a plan' : 'a decision'}, below. Open it: ${link}`
-            : `Answer ${id} isn't written yet: ${state === 'failed' ? 'its research got stuck (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}. Open it: ${link}`;
+            : `Answer ${id} isn't written yet: ${state === 'failed' ? 'its research got stuck (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}.${coming ? ` Tell the user what it has so far (below), then call sua-show ${id} again with wait: 45 for the next news.` : ''} Open it: ${link}`;
+        // Not written yet: what its steps have got so far, and the pages found, so there's something to tell before the answer.
+        const stepLines = !notebookWritten(nb) && busy ? steps.map((st, i) => `${String(i + 1)}. ${st.title}: ${st.status === 'running' ? 'running' : st.status === 'todo' ? 'to do' : st.status === 'stuck' ? 'stopped short' : 'done'}${st.note ? ` (${st.note})` : ''}`) : [];
+        const soFar = !notebookWritten(nb) ? entries.filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut).slice(-SO_FAR) : [];
+        const soFarLine = (e: NotebookEntry) => { const page = /^https?:\/\//i.test(e.fingerprint ?? '') ? e.fingerprint : undefined; return `${e.title}${page ? ` (${page})` : ''}${e.body.trim() ? `: ${e.body}` : ''}`; };
         const body = [
           `Title:`, quote(nb.title, 200),
           ...(nb.asked ? ['Asked:', quote(nb.asked, 400)] : []),
@@ -339,6 +397,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           ...(points.length ? ['Talking points:', ...points.slice(0, 6).map((pt) => quote(`${pt.text}${pt.why ? ` (why: ${pt.why})` : ''}`, 360))] : []),
           ...(!nb.answer?.text && nb.plan?.items.length ? ['Plan:', quote(nb.plan.summary, 400), ...nb.plan.items.slice(0, 8).map((it) => quote(`${it.when}: ${it.title}`, 200))] : []),
           ...(!nb.answer?.text && !points.length && !nb.plan?.items.length && nb.status === 'decided' ? ['Decided:', ...[...new Set(entries.filter((e) => e.kind === 'option' && e.chosenAt).map((e) => e.title))].slice(0, 8).map((t) => quote(`Chose ${t}`, 240)), ...(nb.decision && !/^chose\b/i.test(nb.decision.trim()) ? [quote(nb.decision, 400)] : [])] : []),
+          ...(stepLines.length ? ['Steps:', ...stepLines.map((l) => quote(l, 200))] : []),
+          ...(soFar.length ? [`Found so far (the latest ${String(soFar.length)}; not checked yet):`, ...soFar.map((e) => quote(soFarLine(e), 320))] : []),
           ...(unmet.length && (notebookWritten(nb) || !busy) ? ['Not met yet:', ...unmet.map((c) => quote(`${c.text}: ${c.why ?? 'not met yet'}`, 300))] : []),
           ...(facts.length ? ['Key facts:', ...facts.slice(0, 10).map((f) => quote(`${f.label}: ${f.value}${full ? (sourcesOf(f).length ? ` (${sourcesOf(f).join(', ')})` : ' (no page for it)') : ''}`, full ? 600 : 240))] : []),
           ...(rivals.length ? ['Competes with:', quote(rivals.slice(0, 8).join(', '), 240)] : []),
@@ -349,7 +409,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         ];
         const picRows = (n: number) => pics.slice(0, n).map((p) => ({ id: p.id, kind: p.kind, title: clip(picLabel(p), 120), ...(p.stale ? { stale: true } : {}) }));
         return {
-          content: [text([head, '', DATA_FENCE, ...body].join('\n')), ...images],
+          content: [text([`${madeFrom}${head}`, '', DATA_FENCE, ...body].join('\n')), ...images],
           // What the card draws, clipped; the whole is in sua (Open in sua) and in the text above.
           // `full` (the panel): every finding, what's open, the question, the tags; still clipped, never unbounded.
           structuredContent: full ? {

@@ -119,7 +119,7 @@ export function registerAskTool(server: McpServer, o: AskOptions): void {
         'Start a new sua answer: sua researches the question (finds and checks sources) and writes a checked answer, which takes a few minutes and spends from the question\'s budget. ' +
         'Use it when the user asks you to research something in sua, or to make a new answer. Don\'t use it for questions you can answer in the chat, and never without the user asking. ' +
         'If the user hasn\'t said what to research, ask them for the topic first. Pass the question in the user\'s words. ' +
-        'It returns at once with an ID (rq:…) and an undo ID; check on it with sua-show. If an answer already covers the question, nothing is started and the reply names it: use that, or call again with anyway: true.',
+        'It returns at once with an ID (rq:…) and an undo ID. Then follow it: call sua-show on that ID with wait: 45, say what it has found so far, and repeat until it is written. If an answer already covers the question, nothing is started and the reply names it: use that, or call again with anyway: true.',
       inputSchema: {
         question: z.string().max(4000).describe(`The question, in the user's words (${String(ASK_MIN)} to ${String(ASK_MAX)} characters).`),
         title: z.string().max(200).optional().describe('A short title. Leave it out and sua titles it from the question.'),
@@ -174,7 +174,7 @@ export function registerAskTool(server: McpServer, o: AskOptions): void {
       });
       const rq = itemId('request', req.id);
       return {
-        content: [text([`Started a new answer: ${rq} (undo ${batch.id}). ${whenLine(req, watched)} Check on it with sua-show ${rq}; it gets its own answer ID (nb:…) once it's made.`, '', DATA_FENCE, 'Asked:', quote(q, 600)].join('\n'))],
+        content: [text([`Started a new answer: ${rq} (undo ${batch.id}). ${whenLine(req, watched)} ${watched ? `Follow it now: call sua-show ${rq} with wait: 45, tell the user what it has so far, and repeat until it's written.` : `Check on it with sua-show ${rq}.`} It gets its own answer ID (nb:…) once it's made.`, '', DATA_FENCE, 'Asked:', quote(q, 600)].join('\n'))],
         structuredContent: { view: 'answer', id: rq, title: clip(title?.trim() || q, 160), link: o.base, status: 'queued', statusLine: clip(whenLine(req, watched), 200), batchId: batch.id },
       };
     },

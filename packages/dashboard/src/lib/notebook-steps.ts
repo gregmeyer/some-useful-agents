@@ -251,6 +251,33 @@ export function goesOnPastShortCheck(ctx: Ctx, nb: Notebook, step: NotebookStep,
   return !entries || hasSomethingToWriteFrom(nb, entries, next) ? next : undefined;
 }
 
+/** A find step with this share of its count (and at least ENOUGH_MIN) has enough to go on with: a top-up try takes a minute or more for one or two more. */
+export const ENOUGH_SHARE = 0.6;
+export const ENOUGH_MIN = 3;
+
+/**
+ * A find step short of its count goes on by itself, straight through, once
+ * it has most of it and a write-up comes later: each further try plans and
+ * searches again (a minute or more) for the last one or two, and the answer
+ * waits on it. Three tries to get from 5 sources to 8 took as long as
+ * everything after them. Search again on its page still looks for more. Not
+ * when steps wait, for an experiment's copy, a closed notebook, or a step
+ * whose next one is yours.
+ */
+export function goesOnWithEnough(ctx: Ctx, nb: Notebook, step: NotebookStep, p: Pick<NotebookStepProgress, 'met' | 'have' | 'want'>): NotebookStep | undefined {
+  if (step.kind !== 'find' || p.met || ctx.notebookStepsWait || nb.experimentRun || nb.status !== 'active' || nb.archivedAt) return undefined;
+  if (p.have < Math.max(ENOUGH_MIN, Math.ceil(p.want * ENOUGH_SHARE))) return undefined;
+  const later = (nb.steps ?? []).slice((nb.steps ?? []).findIndex((x) => x.id === step.id) + 1).filter((x) => x.status !== 'done');
+  const next = later[0];
+  if (!next || isYourStep(next) || !later.some((x) => x.kind === 'write')) return undefined;
+  return next;
+}
+
+/** The step a short step goes on to by itself: a check that stopped short, or a find with enough. */
+function goesOnShort(ctx: Ctx, nb: Notebook, step: NotebookStep, entries: readonly NotebookEntry[]): NotebookStep | undefined {
+  return goesOnPastShortCheck(ctx, nb, step, entries) ?? goesOnWithEnough(ctx, nb, step, stepProgress(nb, entries, step));
+}
+
 /**
  * Something the next write-up can cite, as the writer counts it
  * (lib/notebook-write.ts): an option still in the running, or for an answer
@@ -274,7 +301,7 @@ function continueOnItsOwn(ctx: Ctx, notebookId: string, stepId: string): void {
   const nb = stores(ctx).get(notebookId);
   const step = nb?.steps?.find((x) => x.id === stepId);
   // A check that stopped short, with a write-up next: it goes on with what it confirmed (the write-up marks the rest unconfirmed).
-  if (nb && step?.status === 'stuck' && goesOnPastShortCheck(ctx, nb, step, stores(ctx).entries(nb.id, 1000))) {
+  if (nb && step?.status === 'stuck' && goesOnShort(ctx, nb, step, stores(ctx).entries(nb.id, 1000))) {
     const out = moveOnFromStep(ctx, notebookId, { stepId, auto: true });
     if (!out.moved || (out.next && !out.next.started && out.next.reason)) sayInThread(ctx, nb, `I couldn't go on past **${step.title}**: ${out.reason ?? out.next?.reason ?? 'it can’t move on yet'}`);
     return;
@@ -1007,6 +1034,8 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
     gained = true;
     // Short of the count, and what it has leans on one site: the next try is told to look elsewhere now, not after another try at the same site.
     const lean = step.kind === 'find' && !spreadTried ? findSpread(nb, store.entries(nb.id, 1000), step) : undefined;
+    // Most of its count, from more than one site, and a write-up to come: it goes on with those rather than top up.
+    if (!lean && goesOnWithEnough(ctx, nb, step, now)) { notes.push('enough to go on: no top-up try'); break; }
     if (lean) {
       spreadTried = true;
       spreadNote = lean.host;
@@ -1260,14 +1289,16 @@ export function postStepCard(ctx: Ctx, nb: Notebook, stepId: string, p: Notebook
   const onward = next ? `goes on to **${next.title}**` : 'finishes';
   // Met, and sua goes straight on: said, with no card to press.
   const entries = stores(ctx).entries(nb.id, 1000);
-  const going = p.met ? nextOnItsOwn(ctx, nb, step) : !p.met && step.status === 'stuck' ? goesOnPastShortCheck(ctx, nb, step, entries) : undefined;
+  const going = p.met ? nextOnItsOwn(ctx, nb, step) : !p.met && step.status === 'stuck' ? goesOnShort(ctx, nb, step, entries) : undefined;
   // A check with nothing to write from: it stops and says the find came back short, rather than write from nothing.
   const empty = !p.met && step.kind === 'check' && next?.kind === 'write' && !hasSomethingToWriteFrom(nb, entries, next);
   const finder = empty ? steps.slice(0, i).reverse().find((s) => s.kind === 'find') : undefined;
   const settled = p.cells ? p.cells.total - p.cells.open : 0;
   // The last of sua's steps (none after it, or the next is yours): one Done message with the way to the answer.
   const done = p.met && !going && (!next || isYourStep(next)) ? doneWords(ctx, nb, next) : undefined;
-  const body = done ?? (!p.met && going
+  const body = done ?? (!p.met && going && step.kind === 'find'
+    ? `**${step.title}** has enough to go on (${words}) after ${String(step.tries)} ${step.tries === 1 ? 'try' : 'tries'}. Going on to **${going.title}** rather than searching again for the rest. **Search again** on its page looks for more.`
+    : !p.met && going
     ? `**${step.title}** stopped after ${String(step.tries)} ${step.tries === 1 ? 'try' : 'tries'} (${words}${p.cells?.total ? `; ${String(settled)} of ${String(p.cells.total)} checks confirmed or ruled out` : ''}).${step.why ? ` ${step.why}` : ''} Going on to **${going.title}**: it marks what wasn’t confirmed as unconfirmed. You can check the best few again from its step on the page.`
     : p.met
     ? `Step ${String(i + 1)} of ${String(steps.length)} is done: **${step.title}** (${words}).${going ? ` Going on to **${going.title}**${going.agentId ? `, with ${going.agentId}` : ''}.` : next ? ` Next is **${next.title}**${next.agentId ? `, with ${next.agentId}` : ''}.` : ' That was the last step.'}`

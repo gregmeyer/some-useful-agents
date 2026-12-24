@@ -2,11 +2,11 @@
 # agent of its own). A single search for "a director-level accounting job in
 # Austin or remote" ran out of turns trying to cover four job boards at once
 # and came back with nothing. This splits the search into a few narrow ones
-# (one per place to look) and runs them three at a time, each a small
+# (one per place to look) and runs them all at once (five at most), each a small
 # `notebook-find-one` run with its own turn limit, so one that runs long
 # answers with what it found (or fails) without sinking the rest:
 #
-#   have ── plan ── vet ── search (loop, 3 at once) ── merge
+#   have ── plan ── vet ── search (loop, 5 at once) ── merge
 #
 # `vet` is code: a plan that needs something the notebook doesn't have (a
 # profile it refers to but was never given), or whose queries carry blanks
@@ -209,7 +209,7 @@ nodes:
       print(json.dumps({"searches": searches, **({"needs": needs} if needs else {})}))
       PYEOF
 
-  # 4. The searches, three at a time. A failed one is null; merge says so.
+  # 4. The searches, all at once (a fourth used to wait for one of the first three to finish, which added most of a minute to the answer). A failed one is null; merge says so.
   - id: search
     type: loop
     dependsOn: [vet]
@@ -217,7 +217,7 @@ nodes:
       over: searches
       agentId: notebook-find-one
       maxIterations: 5
-      concurrency: 3
+      concurrency: 5
       inputMapping:
         WHERE: "$item.where"
         QUERY: "$item.query"

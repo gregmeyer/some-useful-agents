@@ -26,10 +26,10 @@ const FIELDS = JSON.stringify([
 ]);
 
 describe('notebook-finder', () => {
-  it('is sua’s own: a plan, the searches three at a time, and code that files them', () => {
+  it('is sua’s own: a plan, the searches all at once, and code that files them', () => {
     const finder = agent('notebook-finder');
     expect(finder.nodes.map((n) => `${n.id}:${n.type}`)).toEqual(['have:shell', 'plan:llm-prompt', 'vet:shell', 'search:loop', 'merge:shell']);
-    expect(finder.nodes.find((n) => n.id === 'search')!.loopConfig).toMatchObject({ agentId: 'notebook-find-one', concurrency: 3, over: 'searches' });
+    expect(finder.nodes.find((n) => n.id === 'search')!.loopConfig).toMatchObject({ agentId: 'notebook-find-one', concurrency: 5, over: 'searches' });
     const one = agent('notebook-find-one');
     expect(one.nodes[0]).toMatchObject({ type: 'llm-prompt', maxTurns: 8, tools: ['web-search', 'web-fetch', 'web-scrape'] });
     // Never offered as one of your agents (the drafter's list, catalogs).

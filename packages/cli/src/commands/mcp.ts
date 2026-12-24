@@ -6,7 +6,7 @@ import {
   readMcpToken,
   rotateMcpToken,
 } from '@some-useful-agents/core';
-import { loadConfig, getAgentDirs, getDbPath, getSecretsPath, resolveProvider, getDashboardBaseUrl } from '../config.js';
+import { loadConfig, getAgentDirs, getDataRoot, getDbPath, getSecretsPath, resolveProvider, getDashboardBaseUrl } from '../config.js';
 import { createProvider } from '../provider-factory.js';
 import * as ui from '../ui.js';
 
@@ -114,6 +114,93 @@ mcpCommand
       process.exit(1);
     }
     startStdioServer({ dataDir: dataDir!, ...(options.dashboardUrl ? { dashboardUrl: options.dashboardUrl } : {}) });
+  });
+
+mcpCommand
+  .command('connect')
+  .description("Put sua in Claude: adds sua's answers and inbox tools to Claude Desktop and Claude Code, started with this Node and this sua by full path. Then ask Claude \"ask sua …\".")
+  .option('--client <which>', 'desktop, code, or both (default: both, each only if found)', 'both')
+  .option('--name <name>', 'What to call the server in Claude', 'sua')
+  .option('--print', "Change nothing: print the config entry and the command instead")
+  .action(async (options: { client: string; name: string; print?: boolean }) => {
+    const { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, realpathSync } = await import('node:fs');
+    const { dirname } = await import('node:path');
+    const { homedir } = await import('node:os');
+    const { spawnSync } = await import('node:child_process');
+    const { stdioDataDirProblem } = await import('@some-useful-agents/mcp-server');
+    const { NotebookRequestStore } = await import('@some-useful-agents/core');
+    const { claudeCodeAddArgs, desktopConfigPath, mergeDesktopConfig, shellLine, stableNode, stdioEntry } = await import('../mcp-connect.js');
+    if (!['desktop', 'code', 'both'].includes(options.client)) { ui.fail(`--client is desktop, code or both, not "${options.client}".`); process.exit(1); }
+    const config = loadConfig();
+    const dataDir = getDataRoot(config);
+    const problem = stdioDataDirProblem(dataDir);
+    if (problem) {
+      ui.fail(`${problem} Run this from your sua folder (the one \`sua init\` made), after \`sua init\`.`);
+      process.exit(1);
+    }
+    const entry = stdioEntry({ node: stableNode(process.execPath, process.env.PATH), cli: realpathSync(process.argv[1]!), dataDir, dashboardUrl: getDashboardBaseUrl(config) });
+    const done: string[] = [];
+
+    if (options.print) {
+      ui.section('Claude Desktop (claude_desktop_config.json)');
+      console.log(JSON.stringify({ mcpServers: { [options.name]: entry } }, null, 2));
+      ui.section('Claude Code');
+      console.log(shellLine('claude', claudeCodeAddArgs(options.name, entry)));
+      return;
+    }
+
+    if (options.client !== 'code') {
+      const path = desktopConfigPath(process.platform, homedir(), process.env);
+      if (!existsSync(dirname(path))) {
+        (options.client === 'desktop' ? ui.fail : ui.info)(`Claude Desktop isn't installed here (no ${dirname(path)}).`);
+        if (options.client === 'desktop') process.exit(1);
+      } else {
+        const current = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+        const merged = mergeDesktopConfig(current, options.name, entry);
+        if ('error' in merged) {
+          ui.fail(`Left ${path} alone: ${merged.error}. Add this to it by hand:`);
+          console.log(JSON.stringify({ mcpServers: { [options.name]: entry } }, null, 2));
+          process.exit(1);
+        }
+        if (merged.same) ui.ok(`Claude Desktop already has "${options.name}".`);
+        else {
+          if (current !== undefined) {
+            const backup = `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+            copyFileSync(path, backup);
+            ui.info(`Kept the old config at ${backup}.`);
+          } else mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, merged.text);
+          ui.ok(`${merged.replaced ? 'Updated' : 'Added'} "${options.name}" in Claude Desktop. Quit and reopen Claude Desktop to load it.`);
+        }
+        done.push('Claude Desktop');
+      }
+    }
+
+    if (options.client !== 'desktop') {
+      const found = spawnSync('claude', ['--version'], { encoding: 'utf8' });
+      if (found.error || found.status !== 0) {
+        (options.client === 'code' ? ui.fail : ui.info)("Claude Code isn't on your PATH (no `claude`).");
+        if (options.client === 'code') process.exit(1);
+      } else {
+        // Its entry replaced, so a moved folder or a new Node takes effect; no entry yet is fine.
+        spawnSync('claude', ['mcp', 'remove', '--scope', 'user', options.name], { encoding: 'utf8' });
+        const added = spawnSync('claude', claudeCodeAddArgs(options.name, entry), { encoding: 'utf8' });
+        if (added.status === 0) { ui.ok(`Added "${options.name}" to Claude Code, for every project. New sessions have it.`); done.push('Claude Code'); }
+        else {
+          ui.fail(`Claude Code didn't take it${added.stderr?.trim() ? `: ${added.stderr.trim().split('\n')[0]}` : ''}. Run it yourself:`);
+          console.log(shellLine('claude', claudeCodeAddArgs(options.name, entry)));
+        }
+      }
+    }
+
+    if (!done.length) { ui.warn('Nothing was changed. `sua mcp connect --print` shows what to add by hand.'); process.exit(1); }
+    // An answer asked from Claude is researched by the dashboard: say now if it isn't running.
+    let watched = false;
+    try { const store = new NotebookRequestStore(getDbPath(config)); try { watched = store.watched(); } finally { store.close(); } } catch { /* an older database: no heartbeat yet */ }
+    if (!watched) ui.warn('sua isn\'t running, so a question asked from Claude would wait. Start it: `sua dashboard start` (or `sua daemon start`).');
+    ui.section('Try it');
+    console.log(`In ${done.join(' or ')}: ${chalk.cyan('"Ask sua: what do people say about <something you care about>?"')}`);
+    console.log('Claude starts the answer, says what sua has found as it goes, and gives you the answer when it\'s written.');
   });
 
 mcpCommand
