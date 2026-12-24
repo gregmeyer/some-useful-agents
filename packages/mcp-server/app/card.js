@@ -4,7 +4,7 @@
 // two actions, no inner scrolling: a list shows five, the rest are Claude's
 // to page through. Stored words are set as text, never as HTML.
 import { App } from '@modelcontextprotocol/ext-apps';
-import { button, el, factSheet, notYet, pictureStrip, openIn as openInSua, plural, rich, sureClass, tell as tellClaude, theme } from './shared.js';
+import { button, draftParts, el, factSheet, notYet, pictureStrip, openIn as openInSua, plural, rich, sureClass, tell as tellClaude, theme } from './shared.js';
 
 const ROWS = 5;
 const root = document.getElementById('card');
@@ -24,6 +24,7 @@ function render(view) {
   if (view.view === 'applied') return renderApplied(view);
   if (view.view === 'note') return renderNote(view);
   if (view.view === 'undone') return renderUndone(view);
+  if (view.view === 'handoff') return renderHandoff(view);
   root.append(el('p', 'empty', 'Nothing to show.'));
 }
 
@@ -74,6 +75,7 @@ function renderAnswer(v) {
   root.append(eye, el('h1', 'title', v.title));
   if (v.answer) root.append(rich('p', 'lead', v.answer));
   else root.append(el('p', 'muted', notYet(v)));
+  root.append(...draftParts(v));
   root.append(...pictureStrip(app, v, { one: true }));
   root.append(...factSheet(v));
   if (v.findings?.length) {
@@ -90,6 +92,30 @@ function renderAnswer(v) {
     v.findingCount > (v.findings?.length ?? 0) ? `${String(v.findingCount - v.findings.length)} more findings in sua` : '',
   ].filter(Boolean).join(' · ');
   if (facts) root.append(el('p', 'muted', facts));
+  actions(v.link);
+}
+
+/** A handoff packet: what another tool will save, in brief (the whole packet is in the text Claude got). */
+function renderHandoff(v) {
+  const p = v.packet ?? {};
+  const eye = el('div', 'eyebrow');
+  eye.append(document.createTextNode(`Ready to save · ${String(p.status ?? '').replace(/_/g, ' ')}`));
+  root.append(eye, el('h1', 'title', v.title));
+  const words = p.background ?? p.summary;
+  if (words) root.append(rich('p', 'lead', words));
+  if (p.role?.text) root.append(el('p', 'muted', `Role: ${p.role.text}`));
+  const facts = [
+    `${String(p.facts?.length ?? 0)} ${p.facts?.length === 1 ? 'fact' : 'facts'}, each with its page`,
+    `${String(p.sources?.length ?? 0)} ${p.sources?.length === 1 ? 'source' : 'sources'}`,
+    p.gaps?.length ? `${String(p.gaps.length)} not found` : '',
+    p.person?.identity ? `identity ${p.person.identity.confidence}` : '',
+  ].filter(Boolean).join(' · ');
+  root.append(el('p', 'muted', facts));
+  if (p.unmet?.length) {
+    const ul = el('ul', 'open-list');
+    for (const u of p.unmet) ul.append(el('li', '', `${u.criterion}: ${u.why}`));
+    root.append(el('div', 'eyebrow', 'Draft: not met yet'), ul);
+  }
   actions(v.link);
 }
 

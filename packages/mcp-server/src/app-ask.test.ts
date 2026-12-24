@@ -116,7 +116,7 @@ describe('sua-ask: a new answer from Claude (ADR-0115)', () => {
     // Made: it's an answer now, listed by its own ID with where it is.
     const found = await call('sua-find', { kind: 'answers', q: 'obsidian' });
     expect(found.structuredContent?.items).toEqual([expect.objectContaining({ id: `nb:${nbId}`, line: 'researching' })]);
-    expect((await call('sua-show', { id: `nb:${nbId}` })).content[0]!.text).toMatch(new RegExp(`^Answer nb:${nbId} isn't written yet: researching\\.`));
+    expect((await call('sua-show', { id: `nb:${nbId}` })).content[0]!.text).toMatch(new RegExp(`^Answer nb:${nbId} isn't written yet: researching \\(step 1 of 1: Find what people say; last activity [^)]+\\)\\.`));
   });
 
   it('research that never starts says so, and that nothing was saved', async () => {

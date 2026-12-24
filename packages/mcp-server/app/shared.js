@@ -39,6 +39,9 @@ const NOT_YET = {
   drafting: 'sua is working out how to answer it.',
   'not started': 'Not started yet.',
   researching: 'sua is researching it.',
+  'waiting on you': 'Waiting on you: its next step is yours, in sua.',
+  answered: 'Done.',
+  'answered with gaps': 'Done, with gaps: what isn\'t met yet is below.',
   failed: 'Its research got stuck. Open it in sua to see why.',
   undone: 'Undone.',
   gone: 'It has been removed in sua.',
@@ -114,6 +117,26 @@ export function pictureStrip(app, v, opts = {}) {
   }
   void showPic(v.pictures[0]);
   return [box];
+}
+
+/** What an unwritten or draft answer adds: how far along it is, its talking points, and what isn't met yet. */
+export function draftParts(v) {
+  const out = [];
+  if (v.progress) {
+    const at = new Date(v.progress.lastActivity);
+    out.push(el('p', 'muted', `Step ${String(Math.min(v.progress.done + 1, v.progress.total))} of ${String(v.progress.total)}${v.progress.step ? `: ${v.progress.step}` : ''} · last activity ${at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`));
+  }
+  if (v.points?.length) {
+    const ol = el('ol', 'findings');
+    for (const p of v.points) ol.append(rich('li', '', p));
+    out.push(el('div', 'eyebrow', v.unmet?.length ? 'Talking points · draft' : 'Talking points'), ol);
+  }
+  if (v.unmet?.length) {
+    const ul = el('ul', 'open-list');
+    for (const u of v.unmet) ul.append(el('li', '', `${u.text}: ${u.why}`));
+    out.push(el('div', 'eyebrow', 'Not met yet'), ul);
+  }
+  return out;
 }
 
 export const plural = (n, one, many) => `${String(n)} ${n === 1 ? one : many}`;

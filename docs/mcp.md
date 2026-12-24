@@ -218,6 +218,31 @@ Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app a
 
 **Pictures.** `sua-show` lists an answer's pictures: its TL;DR picture first (the poster that leads it, else the card as the dashboard last drew it), then the posters, illustrations and agents' graphics filed with it, newest first. With `pictures: true` it returns the first four as images, so Claude can show them to you in the chat; ask "show me the TL;DR for my Typst answer". The card draws the lead picture and the panel draws each in turn; they fetch each image as it's shown (`sua-app-picture`, the card's own call). The dashboard keeps the standard TL;DR picture each time it draws one; an answer whose page you haven't opened since this came in has no TL;DR picture to give yet.
 
+**Handing an answer to another tool.** `sua-show` with `format: "handoff"` returns an answer as one packet that another tool (a CRM, a contacts app, your notes) can save as it is, with nothing reworded or researched again ([ADR-0116](adr/0116-handoff-packet.md)):
+- A person briefing is `person-briefing/v1`, with:
+  - who the person is, and how sure sua is it's them: `confirmed` when you gave their profile page and sua read it, `likely`, or `unsure`, said first in the background;
+  - their role, only when a page states it;
+  - facts, each with the full URL of the page that says it, its date and confidence;
+  - recent news, and talking points with what each is based on;
+  - a `background` summary written to stand alone;
+  - `gaps` (what was looked for and not found);
+  - every source.
+- Any other answer is `answer/v1`: its summary, facts and findings each with their pages, gaps and sources.
+- `status`:
+  - `draft` while a done-when isn't met, with which ones and why (`unmet`);
+  - `answered_with_gaps` when they're all met but something wasn't found;
+  - `answered`;
+  - `failed` when nothing was written.
+- Only public web pages are sources, and no email address is ever passed on.
+
+For example, to save a person briefing in a contacts tool: `background` is the note's body, `sources` its sources, and `role.text` the person's role (300 characters at most). The person's address or ID in that tool comes from the tool, not from sua.
+
+**Where an answer is.**
+- `sua-find` and `sua-show` say whether an answer is not started, researching (with the step it's on, how many are done, and when it last did something), or waiting on you.
+- Once nothing runs, an answer always ends as answered, answered with gaps (a done-when not met, each named with why), or failed.
+- A meeting's talking points, a plan or a decision count as written.
+- Done-whens its work already meets count as met, such as "role and company identified with sources", "several … found", or "a set … selected".
+
 **A new answer.** Ask Claude to research something in sua ("ask sua what people say about sync after leaving Notion") and it calls `sua-ask` with your question (and up to 3 tags). It doesn't wait: sua drafts the answer, makes it and starts researching it within a minute or so, and the reply gives an ID (`rq:…`) and an undo ID. `sua-find` lists it while it's being made; `sua-show` on the `rq:` ID says where it is (queued, drafting, researching) and, once it's made, its answer ID (`nb:…`). If one of your answers already covers the question, nothing starts and Claude shows you that one; say "start it anyway" for a new one. Asking the same twice makes one answer. It gets a conversation in sua's inbox, as an ask in sua's bar does: your question, then sua's updates as it researches. The dashboard makes it, so sua has to be running; if it isn't, the reply says the question is saved and starts when sua opens (within a day). **Undo** cancels it while it's queued, or stops its research and removes it, unless it's answered or you've added to it since; then archive it in sua instead ([ADR-0115](adr/0115-mcp-ask.md)). Answers that aren't written say whether they're not started, researching or failed.
 
 The card's source is `packages/mcp-server/app/`; after changing it, rebuild the page with `node packages/mcp-server/scripts/build-app.mjs` (a test fails until you do).

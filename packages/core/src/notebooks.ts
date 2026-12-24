@@ -5545,10 +5545,16 @@ const loose = (t: string) => t.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(
  * sourced for each"), or one of its checks ("clean title" for "Clean title
  * (VIN)"). Anything else is yours to tick.
  */
-export function criterionLink(nb: Pick<Notebook, 'checks'> & Partial<Pick<Notebook, 'steps'>>, text: string): { kind: 'decide' } | { kind: 'count'; n: number } | { kind: 'source' } | { kind: 'check'; check: string } | { kind: 'written'; what: 'table' | 'steps' | 'text' | 'diagram' | 'any' } | undefined {
+export function criterionLink(nb: Pick<Notebook, 'checks'> & Partial<Pick<Notebook, 'steps'>>, text: string): { kind: 'decide' } | { kind: 'count'; n: number } | { kind: 'source' } | { kind: 'check'; check: string } | { kind: 'written'; what: 'table' | 'steps' | 'text' | 'diagram' | 'any' } | { kind: 'profile'; topics: ProfileTopic[] } | { kind: 'checked' } | undefined {
   const t = text.toLowerCase();
   const check = nb.checks.find((c) => { const a = loose(c); const b = loose(text); return !!a && !!b && (a === b || a.includes(b) || b.includes(a)); });
   if (check) return { kind: 'check', check };
+  // Who it's about, found with sources ("Their current role and company identified with sources"): the profile step's facts.
+  if ((nb.steps ?? []).some((s) => s.kind === 'profile') && /\b(identified|found|named|learned|known)\b/.test(t) && /\b(sources?|sourced|cited)\b/.test(t)) {
+    // Only what it names that a profile learns (role, company, background, recent work, location); anything else is yours to tick.
+    const topics = PROFILE_TOPICS.filter((x) => x.words.test(t)).map((x) => x.topic);
+    if (topics.length) return { kind: 'profile', topics };
+  }
   // In a notebook that ends in a written answer or plan (or writes up its shortlist), "A decision rubric written" is something written, not a decision.
   // Any write step (an answer, a plan, a write-up, or a meeting's talking points) writes what a done-when may name.
   const writes = (nb.steps ?? []).some((s) => s.kind === 'write');
@@ -5561,9 +5567,13 @@ export function criterionLink(nb: Pick<Notebook, 'checks'> & Partial<Pick<Notebo
         : /\b(explanation|summary|overview|report)\b/.test(t) ? 'text' : 'any';
     return { kind: 'written', what };
   }
-  if (/\b(decid\w*|decision)\b/.test(t) || /\bfinal\b.*\b(recorded|chosen|picked)\b/.test(t)) return { kind: 'decide' };
+  if (/\b(decid\w*|decision)\b/.test(t) || /\bfinal\b.*\b(recorded|chosen|picked)\b/.test(t) || /\b(selected|chosen|picked)\b\s*\.?$/.test(t)) return { kind: 'decide' };
   const count = /\bat least (\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/.exec(t);
   if (count) return { kind: 'count', n: NUMBER_WORDS[count[1]] ?? Number(count[1]) };
+  // "Several distinct gift ideas found": a few is three.
+  if (/^\s*(several|multiple|a few|a handful of)\b/.test(t) && /\b(found|listed|gathered|collected|identified)\b/.test(t)) return { kind: 'count', n: 3 };
+  // "Prices, availability, and product links checked": the check step's work, done to its goal.
+  if ((nb.steps ?? []).some((s) => s.kind === 'check') && /\b(checked|verified|confirmed)\b\s*\.?$/.test(t)) return { kind: 'checked' };
   if (/\bsourced\b/.test(t)) return { kind: 'source' };
   return undefined;
 }
@@ -5582,6 +5592,11 @@ export function criterionMet(nb: Notebook, entries: readonly NotebookEntry[], te
     if (link.what === 'any') return !!nb.answer?.text || !!nb.plan?.items.length || !!nb.briefing?.points.length;
     return sections.some((x) => x.kind === link.what) || (link.what === 'steps' && !!nb.plan?.items.length) || (link.what === 'text' && !!nb.answer?.text);
   }
+  if (link.kind === 'profile') return profileGaps(nb, link.topics).length === 0;
+  if (link.kind === 'checked') {
+    const step = nb.steps?.find((s) => s.kind === 'check');
+    return !!step && !step.movedOn && (step.status === 'done' || step.status === 'met');
+  }
   const options = notebookViewData(nb, entries).notebook.options.filter((o) => !o.ruledOut);
   if (link.kind === 'count') return options.length >= link.n;
   if (link.kind === 'source') {
@@ -5592,4 +5607,69 @@ export function criterionMet(nb: Notebook, entries: readonly NotebookEntry[], te
   const chosen = options.filter((o) => o.chosen);
   const c = link.check.toLowerCase();
   return nb.status === 'decided' && chosen.length > 0 && chosen.every((o) => o.checked.some((d) => d.toLowerCase() === c));
+}
+
+/** What a profile done-when can name, and the facts (by key or label) that answer it. */
+export type ProfileTopic = 'role' | 'company' | 'background' | 'recent' | 'location';
+const PROFILE_TOPICS: Array<{ topic: ProfileTopic; words: RegExp; facts: RegExp }> = [
+  { topic: 'role', words: /\b(role|title|position|job)\b/, facts: /^(role|title|position|job)/ },
+  { topic: 'company', words: /\b(company|employer|organi[sz]ation|firm)\b/, facts: /^(company|organi[sz]ation|employer)/ },
+  { topic: 'background', words: /\b(background|career|experience|history)\b/, facts: /^(background|career|known[ _]for|experience)/ },
+  { topic: 'recent', words: /\brecent\b|\bnews\b|\bnow\b/, facts: /^(recent|news|known[ _]for|latest)/ },
+  { topic: 'location', words: /\b(location|based|city|where)\b/, facts: /^(location|based)/ },
+];
+
+/**
+ * The pages a fact rests on: its own page, or, when it was read from
+ * something you gave (the page your question named), that page. Pure.
+ */
+export function aboutFactSources(nb: Pick<Notebook, 'given'>, f: Pick<NotebookAboutFact, 'source' | 'from'>): string[] {
+  if (f.source && /^https?:\/\//i.test(f.source)) return [f.source];
+  if (!f.from) return [];
+  const g = (nb.given ?? []).find((x) => x.label === f.from && x.state === 'given');
+  const url = g?.text?.split('\n')[0]?.trim() ?? '';
+  return /^https?:\/\/\S+$/i.test(url) ? [url] : [];
+}
+
+/** Why a profile done-when isn't met: a topic with no fact, or with no page for it; [] when met. Pure. */
+export function profileGaps(nb: Pick<Notebook, 'about' | 'given'>, topics: readonly ProfileTopic[]): string[] {
+  const who = nb.about?.person ?? nb.about?.company;
+  if (!who) return ['nothing has been learned about who it is about yet'];
+  const facts = who.facts.filter((f) => f.value);
+  const want = topics.length ? PROFILE_TOPICS.filter((x) => topics.includes(x.topic)) : [];
+  if (!want.length) {
+    const bare = facts.filter((f) => !aboutFactSources(nb, f).length).map((f) => f.label);
+    return facts.length ? bare.map((l) => `no page for ${l}`) : ['no facts learned yet'];
+  }
+  const out: string[] = [];
+  for (const w of want) {
+    const these = facts.filter((f) => w.facts.test(f.key.toLowerCase()) || w.facts.test(f.label.toLowerCase()));
+    if (!these.length) out.push(`no ${w.topic === 'recent' ? 'recent news or work' : w.topic} found`);
+    else if (!these.some((f) => aboutFactSources(nb, f).length)) out.push(`no page for ${these.map((f) => f.label).join(', ')}`);
+  }
+  return out;
+}
+
+/** One done-when as a reader needs it: met or not, and why not, in a line. */
+export interface CriterionReport { text: string; met: boolean; why?: string }
+
+/** Each done-when, met or not, and why not (from the same rules that tick them). Pure. */
+export function criteriaReport(nb: Notebook, entries: readonly NotebookEntry[]): CriterionReport[] {
+  return nb.criteria.map((c) => {
+    if (c.met) return { text: c.text, met: true };
+    if (c.held) return { text: c.text, met: false, why: 'you marked it not met' };
+    const link = criterionLink(nb, c.text);
+    if (!link) return { text: c.text, met: false, why: 'sua can\'t check this one itself; tick it in sua when it\'s done' };
+    // Its work meets it now (sua ticks it when a step next ends): it counts as met.
+    if (criterionMet(nb, entries, c.text)) return { text: c.text, met: true };
+    if (link.kind === 'profile') return { text: c.text, met: false, why: profileGaps(nb, link.topics).join('; ') || 'not found yet' };
+    if (link.kind === 'checked' || link.kind === 'source') {
+      const step = nb.steps?.find((s) => s.kind === (link.kind === 'checked' ? 'check' : 'source'));
+      return { text: c.text, met: false, why: step ? `the ${step.kind} step ${step.movedOn ? 'moved on short of its goal' : `is ${step.status}`}${step.note ? ` (${step.note})` : ''}` : `there's no ${link.kind === 'checked' ? 'check' : 'source'} step` };
+    }
+    if (link.kind === 'decide') return { text: c.text, met: false, why: 'nothing has been decided yet' };
+    if (link.kind === 'count') return { text: c.text, met: false, why: `fewer than ${String(link.n)} found so far` };
+    if (link.kind === 'written') return { text: c.text, met: false, why: 'it isn\'t written yet' };
+    return { text: c.text, met: false, why: 'not done yet' };
+  });
 }

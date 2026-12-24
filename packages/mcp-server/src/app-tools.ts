@@ -18,6 +18,10 @@ import { registerAskTool, requestState, showRequest } from './app-ask.js';
 
 export { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId };
 import {
+  aboutFactSources,
+  criteriaReport,
+  notebookHandoff,
+  notebookWritten,
   answerCitedIds,
   answerConfidence,
   answerPictureBytes,
@@ -113,7 +117,9 @@ export function answerSourceCount(nb: Pick<Notebook, 'answer'>, entries: readonl
 function answerRow(nb: Notebook, notebooks: NotebookStore): FoundItem {
   const sure = sureness(nb, notebooks);
   const tags = notebookTags(nb);
-  return { id: itemId('answer', nb.id), title: clip(nb.title, 160), line: sure ? sure.word : answerStatus(nb), ...(sure ? { sure: sure.word } : {}), ...(tags.length ? { tags } : {}) };
+  // Not written as an answer: where it is, with done-whens its work meets counted as met.
+  const status = () => answerStatus({ ...nb, criteria: criteriaReport(nb, notebooks.entries(nb.id, 1000)).map((c) => ({ text: c.text, met: c.met })) });
+  return { id: itemId('answer', nb.id), title: clip(nb.title, 160), line: sure ? sure.word : status(), ...(sure ? { sure: sure.word } : {}), ...(tags.length ? { tags } : {}) };
 }
 
 function inboxLine(m: InboxMessage, waitingOnly = false): string {
@@ -249,12 +255,13 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       inputSchema: {
         id: z.string().max(200).describe('An ID from sua-find: nb:<id> or in:<id>.'),
         full: z.boolean().optional().describe('The whole of it, for the sua panel: every finding, what is still open, the question as asked, the latest from the thread. Default: the short version.'),
+        format: z.enum(['handoff']).optional().describe('Answers only: "handoff" returns it as one packet to save in another tool as it is (a CRM, contacts app or notes): its status, a summary or background that stands alone, facts each with the pages behind them, what wasn\'t found, and every source. A person briefing comes as person-briefing/v1 (with role, identity and talking points); any other answer as answer/v1. Use it when the user wants to save or send a finished answer elsewhere: put background (or summary) in the note\'s body, sources in its sources, role in a title field. Leave it out to read the answer.'),
         pictures: z.boolean().optional().describe(`Answers only: also return its pictures as images (its TL;DR picture, poster, illustrations; the first ${String(SHOW_PICTURES)}), to show the user. Use it when they ask to see the picture, poster, graphics or TL;DR. Default: just their titles.`),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD_URI } },
     },
-    async ({ id, full, pictures: withPictures }) => {
+    async ({ id, full, format, pictures: withPictures }) => {
       const ref = parseItemId(id);
       if (!ref) return fail(`"${id}" isn't an ID sua-find gave. IDs start with nb: (answers), in: (inbox) or rq: (an answer being made).`);
       if (ref.kind === 'request') {
@@ -266,6 +273,29 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const nb = opts.notebooks.get(ref.id);
         if (!nb) return fail(`No answer ${id}. Use sua-find to look it up again.`);
         const entries = opts.notebooks.entries(nb.id, 1000);
+        // As one packet another tool saves as it is (ADR-0116).
+        if (format === 'handoff') {
+          const packet = notebookHandoff(nb, entries);
+          const what = packet.schema === 'person-briefing/v1' ? 'person briefing' : 'answer';
+          const note = packet.status === 'draft' ? ` It's a draft: ${(packet.unmet ?? []).map((u) => `"${u.criterion}" (${u.why})`).join('; ') || 'its work is still running'}.` : packet.status === 'failed' ? ' Nothing was written, so there is nothing to save yet.' : '';
+          return {
+            content: [text([`Handoff packet (${packet.schema}) for ${id}: ${packet.status.replace(/_/g, ' ')}.${note} Save ${packet.schema === 'person-briefing/v1' ? 'background' : 'summary'} as the note's body and sources as its sources${packet.schema === 'person-briefing/v1' ? ', role as a title' : ''}, as they are.`, '', DATA_FENCE, JSON.stringify(packet, null, 2)].join('\n'))],
+            structuredContent: { view: 'handoff', id, what, title: clip(nb.title, 160), link: `${base}/notebooks/${encodeURIComponent(nb.id)}`, packet },
+          };
+        }
+        // Where it is: its done-whens (met by the work, or why not), its status, and while it runs, how far along.
+        const report = criteriaReport(nb, entries);
+        const unmet = report.filter((c) => !c.met);
+        const state = answerStatus({ ...nb, criteria: report.map((c) => ({ text: c.text, met: c.met })) });
+        const steps = nb.steps ?? [];
+        const busy = state === 'researching' || state === 'waiting on you';
+        const current = steps.find((st) => st.status === 'running') ?? steps.find((st) => st.status === 'todo');
+        const doneSteps = steps.filter((st) => st.status === 'done' || st.status === 'met').length;
+        const lastAt = Math.max(Date.parse(nb.updatedAt), ...steps.map((st) => Date.parse(st.doneAt ?? '')).filter(Number.isFinite), ...entries.slice(-50).map((e) => Date.parse(e.createdAt)).filter(Number.isFinite));
+        const when = (ms: number) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        const progress = busy && steps.length ? { step: current?.title ?? '', done: doneSteps, total: steps.length, lastActivity: new Date(lastAt).toISOString() } : undefined;
+        // Written as something other than an answer (a meeting's talking points, a plan): shown as it is, a draft while a done-when is unmet.
+        const points = !nb.answer?.text ? (nb.briefing?.points ?? []) : [];
         const r = notebookReadoutJson(nb, entries, 'written');
         const sure = sureness(nb, opts.notebooks);
         const sources = answerSourceCount(nb, entries);
@@ -278,6 +308,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           .map((f, i) => ({ f, rank: FIRST_FACTS.indexOf(f.label.toLowerCase()) >= 0 ? FIRST_FACTS.indexOf(f.label.toLowerCase()) : FIRST_FACTS.length + i }))
           .sort((a, b) => a.rank - b.rank).map((x) => x.f);
         const rivals = ones.flatMap((o) => o.competitors.map((c) => c.name));
+        const factSources = new Map([...(nb.about?.company?.facts ?? []), ...(nb.about?.person?.facts ?? [])].map((f) => [`${f.label}\u0000${f.value}`, aboutFactSources(nb, f)]));
+        const sourcesOf = (f: { label: string; value: string }) => factSources.get(`${f.label}\u0000${f.value}`) ?? [];
         // Its pictures: the TL;DR picture first (or the poster that is it), then the others filed with it, newest first.
         const pics = answerPictures(opts.notebooks, nb);
         const picLabel = (p: (typeof pics)[number]) => `${p.kind === 'tldr' ? 'TL;DR picture' : p.title}${p.kind === 'tldr' ? ` (drawn ${day(Date.parse(p.at))})` : ''}${p.stale ? ' (drawn before the answer was rewritten)' : ''}`;
@@ -297,12 +329,18 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const tags = notebookTags(nb);
         const head = nb.answer?.text
           ? `Answer ${id}: ${sure!.word}${sure!.why.length ? ` (${sure!.why.join('; ')})` : ''}. Rests on ${String(sources)} ${sources === 1 ? 'source' : 'sources'}. ${String(r.answer!.findings.length)} findings, top ${String(findings.length)} below. Open it: ${link}`
-          : `Answer ${id} isn't written yet: ${answerStatus(nb) === 'failed' ? 'its research got stuck (failed)' : answerStatus(nb)}. Open it: ${link}`;
+          : notebookWritten(nb)
+            ? `Answer ${id}: ${state}${unmet.length ? ` (a draft: ${String(unmet.length)} of ${String(report.length)} done-whens not met, below)` : ''}. Written as ${points.length ? `${String(points.length)} talking points` : nb.plan?.items.length ? 'a plan' : 'a decision'}, below. Open it: ${link}`
+            : `Answer ${id} isn't written yet: ${state === 'failed' ? 'its research got stuck (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}. Open it: ${link}`;
         const body = [
           `Title:`, quote(nb.title, 200),
           ...(nb.asked ? ['Asked:', quote(nb.asked, 400)] : []),
           ...(nb.answer?.text ? ['Answer:', quote(nb.answer.text, 900)] : []),
-          ...(facts.length ? ['Key facts:', ...facts.slice(0, 10).map((f) => quote(`${f.label}: ${f.value}`, 240))] : []),
+          ...(points.length ? ['Talking points:', ...points.slice(0, 6).map((pt) => quote(`${pt.text}${pt.why ? ` (why: ${pt.why})` : ''}`, 360))] : []),
+          ...(!nb.answer?.text && nb.plan?.items.length ? ['Plan:', quote(nb.plan.summary, 400), ...nb.plan.items.slice(0, 8).map((it) => quote(`${it.when}: ${it.title}`, 200))] : []),
+          ...(!nb.answer?.text && !points.length && !nb.plan?.items.length && nb.status === 'decided' ? ['Decided:', ...[...new Set(entries.filter((e) => e.kind === 'option' && e.chosenAt).map((e) => e.title))].slice(0, 8).map((t) => quote(`Chose ${t}`, 240)), ...(nb.decision && !/^chose\b/i.test(nb.decision.trim()) ? [quote(nb.decision, 400)] : [])] : []),
+          ...(unmet.length && (notebookWritten(nb) || !busy) ? ['Not met yet:', ...unmet.map((c) => quote(`${c.text}: ${c.why ?? 'not met yet'}`, 300))] : []),
+          ...(facts.length ? ['Key facts:', ...facts.slice(0, 10).map((f) => quote(`${f.label}: ${f.value}${full ? (sourcesOf(f).length ? ` (${sourcesOf(f).join(', ')})` : ' (no page for it)') : ''}`, full ? 600 : 240))] : []),
           ...(rivals.length ? ['Competes with:', quote(rivals.slice(0, 8).join(', '), 240)] : []),
           ...(findings.length ? ['Top findings:', ...findings.map((f) => quote(f, 300))] : []),
           ...(r.answer?.open.length ? ['Still open:', ...r.answer.open.slice(0, 3).map((o) => quote(o, 240))] : []),
@@ -315,12 +353,16 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           // What the card draws, clipped; the whole is in sua (Open in sua) and in the text above.
           // `full` (the panel): every finding, what's open, the question, the tags; still clipped, never unbounded.
           structuredContent: full ? {
-            view: 'answer', full: true, id, title: clip(nb.title, 200), link, ...(nb.answer?.text ? {} : { status: answerStatus(nb) }), ...(nb.asked ? { asked: clip(nb.asked, 600) } : {}), tags: tags.slice(0, 16),
-            ...(facts.length ? { facts: facts.slice(0, 16).map((f) => ({ label: clip(f.label, 40), value: clip(f.value, 300) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 12).map((x) => clip(x, 60)) } : {}),
+            view: 'answer', full: true, id, title: clip(nb.title, 200), link, ...(nb.answer?.text ? {} : { status: state }), ...(nb.asked ? { asked: clip(nb.asked, 600) } : {}), tags: tags.slice(0, 16),
+            ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.map((c) => ({ text: clip(c.text, 200), why: clip(c.why ?? '', 200) })) } : {}),
+            ...(points.length ? { points: points.slice(0, 8).map((pt) => clip(pt.text, 300)) } : {}),
+            ...(facts.length ? { facts: facts.slice(0, 16).map((f) => ({ label: clip(f.label, 40), value: clip(f.value, 300), sources: sourcesOf(f).slice(0, 3) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 12).map((x) => clip(x, 60)) } : {}),
             ...(pics.length ? { pictures: picRows(12) } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 2000), sure: sure!.word, why: sure!.why.slice(0, 5).map((w) => clip(w, 200)), findings: r.answer!.findings.slice(0, 20).map((f) => clip(f, 400)), findingCount: r.answer!.findings.length, open: r.answer!.open.slice(0, 10).map((o) => clip(o, 300)), sources } : {}),
           } : {
-            view: 'answer', id, title: clip(nb.title, 160), link, ...(nb.answer?.text ? {} : { status: answerStatus(nb) }),
+            view: 'answer', id, title: clip(nb.title, 160), link, ...(nb.answer?.text ? {} : { status: state }),
+            ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.slice(0, 3).map((c) => ({ text: clip(c.text, 120), why: clip(c.why ?? '', 120) })) } : {}),
+            ...(points.length ? { points: points.slice(0, 3).map((pt) => clip(pt.text, 160)) } : {}),
             ...(facts.length ? { facts: facts.slice(0, 6).map((f) => ({ label: clip(f.label, 30), value: clip(f.value, 120) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 5).map((x) => clip(x, 40)) } : {}),
             ...(pics.length ? { pictures: picRows(4) } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 400), sure: sure!.word, why: sure!.why.map((w) => clip(w, 120)), findings: findings.map((f) => clip(f, 160)), findingCount: r.answer!.findings.length, sources } : {}),

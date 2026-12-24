@@ -689,6 +689,7 @@ export {
 } from './board-build.js';
 export * from './notebook-request.js';
 export * from './notebook-pictures.js';
+export * from './notebook-handoff.js';
 export * from './board-review.js';
 export * from './edition-prefs.js';
 export * from './edition-actions.js';
