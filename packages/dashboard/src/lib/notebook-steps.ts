@@ -273,9 +273,25 @@ export function goesOnWithEnough(ctx: Ctx, nb: Notebook, step: NotebookStep, p: 
   return next;
 }
 
-/** The step a short step goes on to by itself: a check that stopped short, or a find with enough. */
+/**
+ * A source step that stopped short goes on by itself, straight through, when
+ * a write-up comes later: the options are still there, and the write-up says
+ * which facts weren't found. It used to stop and ask (Move on or Try again),
+ * and a shortlist sat for a minute and a half until someone pressed Move on.
+ * Not when the next step is yours, when steps wait, for an experiment's
+ * copy, or a closed notebook.
+ */
+export function goesOnPastShortSource(ctx: Ctx, nb: Notebook, step: NotebookStep): NotebookStep | undefined {
+  if (step.kind !== 'source' || ctx.notebookStepsWait || nb.experimentRun || nb.status !== 'active' || nb.archivedAt) return undefined;
+  const later = (nb.steps ?? []).slice((nb.steps ?? []).findIndex((x) => x.id === step.id) + 1).filter((x) => x.status !== 'done');
+  const next = later[0];
+  if (!next || isYourStep(next) || !later.some((x) => x.kind === 'write')) return undefined;
+  return next;
+}
+
+/** The step a short step goes on to by itself: a check or source that stopped short, or a find with enough. */
 function goesOnShort(ctx: Ctx, nb: Notebook, step: NotebookStep, entries: readonly NotebookEntry[]): NotebookStep | undefined {
-  return goesOnPastShortCheck(ctx, nb, step, entries) ?? goesOnWithEnough(ctx, nb, step, stepProgress(nb, entries, step));
+  return goesOnPastShortCheck(ctx, nb, step, entries) ?? goesOnPastShortSource(ctx, nb, step) ?? goesOnWithEnough(ctx, nb, step, stepProgress(nb, entries, step));
 }
 
 /**
@@ -1018,7 +1034,8 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
     // Closer: more done, or anything still needed changed (a fact found, a check ticked, an option ruled out).
     // A check step is judged by its option-by-check pairs: a try that settles under a quarter of the open ones (and checks no option through) is its last.
     const closer = step.kind === 'check' && before.cells && now.cells
-      ? now.have > before.have || before.cells.open - now.cells.open >= Math.max(1, Math.ceil(before.cells.open * CHECK_PROGRESS_SHARE))
+      // Straight through to a write-up, only a try that settled half of what was open earns another: the answer waits on each one.
+      ? (goesOnPastShortCheck(ctx, nb, step) ? false : now.have > before.have) || before.cells.open - now.cells.open >= Math.max(1, Math.ceil(before.cells.open * (goesOnPastShortCheck(ctx, nb, step) ? CHECK_PROGRESS_SHARE_STRAIGHT : CHECK_PROGRESS_SHARE)))
       : now.have > before.have || now.missing.join('\n') !== before.missing.filter((m) => m !== WIDER_SEARCH).join('\n');
     before = now;
     if (!closer) {
@@ -1063,6 +1080,8 @@ export const WIDER_SEARCH = 'Search wider than the last try: drop any limit to p
 
 /** A check try must settle this share of the open option-by-check pairs (or check one option through) to earn another try. */
 export const CHECK_PROGRESS_SHARE = 0.25;
+/** The same, for a check that goes straight on to a write-up: a second try took four minutes to settle 3 of 14 checks, and a third settled none, while the answer waited. */
+export const CHECK_PROGRESS_SHARE_STRAIGHT = 0.5;
 
 /** How the try elsewhere went, in a line ("2 more from other sites", "the other sites had none that fit"). */
 function spreadWords(added: number, host: string, still: { host: string } | undefined): string {
@@ -1298,6 +1317,8 @@ export function postStepCard(ctx: Ctx, nb: Notebook, stepId: string, p: Notebook
   const done = p.met && !going && (!next || isYourStep(next)) ? doneWords(ctx, nb, next) : undefined;
   const body = done ?? (!p.met && going && step.kind === 'find'
     ? `**${step.title}** has enough to go on (${words}) after ${String(step.tries)} ${step.tries === 1 ? 'try' : 'tries'}. Going on to **${going.title}** rather than searching again for the rest. **Search again** on its page looks for more.`
+    : !p.met && going && step.kind === 'source'
+    ? `**${step.title}** stopped short (${words}).${step.why ? ` ${step.why}` : ''} Going on to **${going.title}**: the write-up says which facts weren’t found. You can run it again from its step on the page.`
     : !p.met && going
     ? `**${step.title}** stopped after ${String(step.tries)} ${step.tries === 1 ? 'try' : 'tries'} (${words}${p.cells?.total ? `; ${String(settled)} of ${String(p.cells.total)} checks confirmed or ruled out` : ''}).${step.why ? ` ${step.why}` : ''} Going on to **${going.title}**: it marks what wasn’t confirmed as unconfirmed. You can check the best few again from its step on the page.`
     : p.met
