@@ -164,4 +164,42 @@ describe("answers that don't stall", () => {
     expect(await run('PM roles', 'jobs.ashbyhq.com', [find, { title: 'Check them', kind: 'check' }])).toBe(1);
     expect(await run('Headphones on Onestore', 'onestore.example', [find, { title: 'Check them', kind: 'check' }])).toBe(1);
   });
+  // A real briefing, 2026-12-23: 5 of 8 sources after one try, then two more tries (2.3 of its 7.7 minutes) for the other 3.
+  it('straight through, a find with most of its count and a write-up to come goes on after one try', async () => {
+    const { store, settle, said, start } = await setup();
+    const nb = store.create({ title: 'Brief me on a company' });
+    store.setSteps(nb.id, [{ title: 'Find 8 sources', kind: 'find', agentId: 'notebook-finder', target: 8 }, { title: 'Write the answer', kind: 'write', shape: 'answer' }]);
+    let asked = 0;
+    S.finderReply = () => { asked++; return finds((i) => `site${String(i)}.example`, 1, 5); };
+    start(nb.id);
+    await settle(nb.id);
+    expect(asked).toBe(1);
+    const [find, write] = store.get(nb.id)!.steps!;
+    expect(find).toMatchObject({ status: 'done', movedOn: true, tries: 1 });
+    expect(write.status).not.toBe('todo');
+    const went = said(nb.id).find((b) => b.startsWith('**Find 8 sources** has enough to go on'))!;
+    expect(went).toContain('after 1 try. Going on to **Write the answer** rather than searching again for the rest.');
+  });
+
+  it('under most of its count, it tries again; and with no write-up to come, it tops up as before', async () => {
+    const { store, settle, start } = await setup();
+    const few = store.create({ title: 'Brief me on a company' });
+    store.setSteps(few.id, [{ title: 'Find 8 sources', kind: 'find', agentId: 'notebook-finder', target: 8 }, { title: 'Write the answer', kind: 'write', shape: 'answer' }]);
+    let asked = 0;
+    S.finderReply = () => { asked++; return finds((i) => `site${String(asked)}${String(i)}.example`, asked * 10, 4); };
+    start(few.id);
+    await settle(few.id);
+    expect(asked).toBe(2);
+    expect(store.get(few.id)!.steps![0]).toMatchObject({ status: 'done', tries: 2 });
+    expect(store.get(few.id)!.steps![0].movedOn).toBeFalsy();
+
+    const list = store.create({ title: 'Headphones for flights' });
+    store.setSteps(list.id, [{ title: 'Find 5 pairs', kind: 'find', agentId: 'notebook-finder', target: 5 }, { title: 'Pick one', kind: 'decide', target: 1 }]);
+    asked = 0;
+    S.finderReply = () => { asked++; return finds((i) => `shop${String(asked)}${String(i)}.example`, asked * 10, 3); };
+    start(list.id);
+    await settle(list.id);
+    expect(asked).toBe(2);
+    expect(store.get(list.id)!.steps![0]).toMatchObject({ status: 'met', tries: 2 });
+  });
 });

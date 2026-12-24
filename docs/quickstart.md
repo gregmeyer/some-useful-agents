@@ -2,6 +2,8 @@
 
 Ask a question; get back a researched answer you can check, laid out the same clear way every time. The 90-second version: install, `sua init`, `sua dashboard start`, open `http://127.0.0.1:3000/`, connect a model, and type a question in **Ask a question** on Home. sua works out how to research it, goes straight through, and lists every source with the quote it rests on.
 
+**In Claude instead.** After `sua dashboard start` and connecting a model, run `sua mcp connect`: it adds sua to Claude Desktop and Claude Code. Then say "Ask sua: …" in Claude; it starts the answer, tells you what sua finds as it goes, and gives you the answer when it's written. See [sua in Claude Desktop](mcp.md#sua-in-claude-desktop-over-stdio).
+
 The rest of this page is the longer road: about 30 minutes to your first agent of your own.
 
 ## Prerequisites

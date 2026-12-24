@@ -165,4 +165,35 @@ describe('sua-ask: a new answer from Claude (ADR-0115)', () => {
     expect(core.askUndoBlocked({ ...nb, answer: { text: 'Done.' } } as never, [], undefined)).toContain('already answered');
     expect(core.askUndoBlocked({ ...nb, title: 'Renamed' }, [], core.askMadeOf(nb))).toContain('its title');
   });
+  it('sua-show with wait follows an asked-for answer: it returns when it is made, as the answer itself, with what it has so far', async () => {
+    requests.beat();
+    const asked = await call('sua-ask', { question: Q });
+    expect(asked.content[0]!.text).toContain('Follow it now: call sua-show');
+    const rq = String(asked.structuredContent?.id);
+    const t0 = Date.now();
+    setTimeout(() => {
+      const id = make(rqOf(asked));
+      notebooks.addEntry(id, { kind: 'evidence', title: 'Obsidian forum: sync after Notion', body: 'Most report sync works once set up.', by: 'agent:notebook-finder', source: 'https://forum.example/sync' });
+      notebooks.updateStep(id, 'find', { note: '1 of 5 found' });
+    }, 300);
+    const out = await call('sua-show', { id: rq, wait: 20 });
+    expect(Date.now() - t0).toBeLessThan(8000);
+    const said = out.content[0]!.text;
+    expect(said).toMatch(/^Asked rq:\S+ was made as nb:\S+\. Answer nb:\S+ isn't written yet: researching/);
+    expect(said).toContain('again with wait: 45 for the next news');
+    expect(said).toContain('Steps:');
+    expect(said).toContain('Found so far (the latest 1; not checked yet):');
+    expect(said).toContain('Obsidian forum: sync after Notion (https://forum.example/sync)');
+    expect(said.indexOf(DATA_FENCE)).toBeLessThan(said.indexOf('Found so far'));
+    expect(String(out.structuredContent?.id)).toMatch(/^nb:/);
+  }, 15000);
+
+  it('wait replies at once when nothing more is coming: an answer that has ended, or an ask with sua not running', async () => {
+    const t0 = Date.now();
+    await call('sua-show', { id: 'nb:pick-a-note-taking-app-for-a-five-person-team', wait: 30 });
+    const asked = await call('sua-ask', { question: Q });
+    const out = await call('sua-show', { id: String(asked.structuredContent?.id), wait: 30 });
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(out.structuredContent?.status).toBe('queued');
+  });
 });
