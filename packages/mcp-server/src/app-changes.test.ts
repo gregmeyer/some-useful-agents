@@ -116,8 +116,8 @@ describe('who sees the tools that save', () => {
   };
 
   it('over stdio, a client that draws app pages gets Apply and suggestions; any other client gets neither', async () => {
-    expect(await names(createAppServer(stores()), UI)).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-app-picture', 'sua-suggest-tags', 'sua-app-apply', 'sua-undo', 'sua-add-note']);
-    expect(await names(createAppServer(stores()), {})).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-undo', 'sua-add-note']);
+    expect(await names(createAppServer(stores()), UI)).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-app-picture', 'sua-reply', 'sua-suggest-tags', 'sua-app-apply', 'sua-undo', 'sua-add-note']);
+    expect(await names(createAppServer(stores()), {})).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-reply', 'sua-undo', 'sua-add-note']);
   });
 
   it('Apply is marked for the card only', async () => {
@@ -134,6 +134,6 @@ describe('who sees the tools that save', () => {
     const s = new McpServer({ name: 't', version: '0' });
     const st = stores();
     registerAppTools(s, { notebooks: st.notebooks, inbox: st.inbox, batches: st.batches });
-    expect(await names(s, UI)).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-app-picture', 'sua-undo', 'sua-add-note']);
+    expect(await names(s, UI)).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-app-picture', 'sua-reply', 'sua-undo', 'sua-add-note']);
   });
 });

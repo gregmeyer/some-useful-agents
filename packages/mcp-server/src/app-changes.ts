@@ -26,6 +26,7 @@ import {
 } from '@some-useful-agents/core';
 import { CARD_URI, DATA_FENCE, itemId, parseItemId } from './app-ids.js';
 import { undoAsk } from './app-ask.js';
+import { undoReply } from './app-reply.js';
 
 export interface AppChangeOptions {
   notebooks: NotebookStore;
@@ -174,7 +175,7 @@ export function registerAppChangeTools(server: McpServer, opts: AppChangeOptions
     {
       title: 'Undo a change',
       description:
-        'Undo one change made from Claude by its undo ID (b_…): the tags an Apply added, a note sua-add-note added, or an answer sua-ask started (its research is stopped and it\'s removed, unless it\'s answered or the user has added to it since). Only that change is taken back. ' +
+        'Undo one change made from Claude by its undo ID (b_…): the tags an Apply added, a note sua-add-note added, a reply sua-reply sent (only until sua has read it), or an answer sua-ask started (its research is stopped and it\'s removed, unless it\'s answered or the user has added to it since). Only that change is taken back. ' +
         'Use it when the user asks to undo. Don\'t use it to remove tags or notes the user added in sua itself.',
       inputSchema: { undoId: z.string().max(40).describe('The undo ID a change returned (b_…).') },
       annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -196,6 +197,15 @@ export function registerAppChangeTools(server: McpServer, opts: AppChangeOptions
         return out.ok
           ? { content: [text(out.said)], structuredContent: { view: 'undone', batchId: undoId, kind: b.kind } }
           : fail(out.said);
+      }
+      if (b.kind === 'reply') {
+        const out = batches.transaction(() => {
+          // Read again inside the transaction: the dashboard may have delivered it since.
+          const r = undoReply(batches.get(undoId) ?? b, batches);
+          if (r.ok && !batches.transition(undoId, 'applied', 'undone')) throw new Error(`${undoId} was already undone.`);
+          return r;
+        });
+        return out.ok ? { content: [text(out.said)], structuredContent: { view: 'undone', batchId: undoId, kind: b.kind } } : fail(out.said);
       }
       let said = '';
       batches.transaction(() => {

@@ -15,6 +15,7 @@ import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
 import { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId } from './app-ids.js';
 import { registerAppChangeTools } from './app-changes.js';
 import { registerAskTool, requestState, showRequest } from './app-ask.js';
+import { registerReplyTool } from './app-reply.js';
 
 export { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId };
 import {
@@ -51,6 +52,8 @@ export interface AppToolsOptions {
   requests?: NotebookRequestStore;
   /** Why the person's tool policy won't let Claude start an answer, or undefined when it may. */
   allowAsk?: () => string | undefined;
+  /** Why the person's tool policy won't let Claude reply to a thread, or undefined when it may. */
+  allowReply?: () => string | undefined;
 }
 
 const PAGE = 10;
@@ -144,6 +147,8 @@ export function appPage(name: 'card' | 'full'): string {
 /** Register sua-find and sua-show, the card they draw in, and (given a batch ledger) the tools that change things. */
 /** The longest sua-show waits for news before replying: under the minute most clients give a tool call. */
 export const SHOW_WAIT_MAX = 50;
+/** How long after a reply from Claude a thread is worth waiting on for sua's answer. */
+export const REPLY_ANSWER_MS = 3 * 60 * 1000;
 
 /**
  * Where an answer being made stands, as one string that changes when there's
@@ -151,7 +156,12 @@ export const SHOW_WAIT_MAX = 50;
  * written); undefined when nothing more is coming on its own (it's ended,
  * waiting on the person, or sua isn't running to start it).
  */
-export function waitStamp(ref: { kind: string; id: string }, o: Pick<AppToolsOptions, 'notebooks' | 'requests'>, now = Date.now()): string | undefined {
+export function waitStamp(ref: { kind: string; id: string }, o: Pick<AppToolsOptions, 'notebooks' | 'requests' | 'inbox' | 'batches'>, now = Date.now()): string | undefined {
+  // A thread just replied to from Claude: sua's answer is coming (its own words or an action, not the reply itself).
+  if (ref.kind === 'inbox') {
+    if (!o.inbox?.get(ref.id) || !o.batches?.replyFor(ref.id, now - REPLY_ANSWER_MS)) return undefined;
+    return `in:${String(o.inbox.listResponses(ref.id).filter((r) => r.role !== 'user' && r.role !== 'system').length)}`;
+  }
   let nbId = ref.kind === 'answer' ? ref.id : undefined;
   if (ref.kind === 'request') {
     const req = o.requests?.get(ref.id);
@@ -172,7 +182,7 @@ export function waitStamp(ref: { kind: string; id: string }, o: Pick<AppToolsOpt
 }
 
 /** Wait until an answer being made has news, it ends, or `seconds` pass. A state that looks ended is looked at twice: between two steps nothing runs for a moment. */
-export async function waitForNews(ref: { kind: string; id: string }, o: Pick<AppToolsOptions, 'notebooks' | 'requests'>, seconds: number, signal?: AbortSignal, everyMs = 1000): Promise<void> {
+export async function waitForNews(ref: { kind: string; id: string }, o: Pick<AppToolsOptions, 'notebooks' | 'requests' | 'inbox' | 'batches'>, seconds: number, signal?: AbortSignal, everyMs = 1000): Promise<void> {
   const first = waitStamp(ref, o);
   if (first === undefined) return;
   const until = Date.now() + Math.min(SHOW_WAIT_MAX, Math.max(0, seconds)) * 1000;
@@ -302,7 +312,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         id: z.string().max(200).describe('An ID from sua-find: nb:<id> or in:<id>.'),
         full: z.boolean().optional().describe('The whole of it, for the sua panel: every finding, what is still open, the question as asked, the latest from the thread. Default: the short version.'),
         format: z.enum(['handoff']).optional().describe('Answers only: "handoff" returns it as one packet to save in another tool as it is (a CRM, contacts app or notes): its status, a summary or background that stands alone, facts each with the pages behind them, what wasn\'t found, and every source. A person briefing comes as person-briefing/v1 (with role, identity and talking points); any other answer as answer/v1. Use it when the user wants to save or send a finished answer elsewhere: put background (or summary) in the note\'s body, sources in its sources, role in a title field. Leave it out to read the answer.'),
-        wait: z.number().min(0).max(SHOW_WAIT_MAX).optional().describe(`For an answer still being made or researched (nb:… or rq:…): wait up to this many seconds for news (it was made, a step finished, it was written) before replying, instead of replying at once. Pass 45 after sua-ask and call again until it is written, telling the user what it has found so far each time. It replies at once when nothing more is coming.`),
+        wait: z.number().min(0).max(SHOW_WAIT_MAX).optional().describe(`For an answer still being made or researched (nb:… or rq:…), or a thread you just sent a reply to (in:…): wait up to this many seconds for news (the answer was made, a step finished, it was written; or sua answered the reply) before replying, instead of replying at once. Pass 45 after sua-ask and call again until it is written, telling the user what it has found so far each time. It replies at once when nothing more is coming.`),
         pictures: z.boolean().optional().describe(`Answers only: also return its pictures as images (its TL;DR picture, poster, illustrations; the first ${String(SHOW_PICTURES)}), to show the user. Use it when they ask to see the picture, poster, graphics or TL;DR. Default: just their titles.`),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
@@ -312,7 +322,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       let id = askedId.trim();
       let ref = parseItemId(id);
       if (!ref) return fail(`"${id}" isn't an ID sua-find gave. IDs start with nb: (answers), in: (inbox) or rq: (an answer being made).`);
-      if (wait && ref.kind !== 'inbox') await waitForNews(ref, opts, wait, (extra as { signal?: AbortSignal } | undefined)?.signal);
+      if (wait) await waitForNews(ref, opts, wait, (extra as { signal?: AbortSignal } | undefined)?.signal);
       // What an asked-for answer became, when followed with wait: the answer itself, so no second call is needed to read it.
       let madeFrom = '';
       if (ref.kind === 'request') {
@@ -483,6 +493,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
   );
 
   if (opts.batches && opts.requests) registerAskTool(server, { notebooks: opts.notebooks, batches: opts.batches, requests: opts.requests, base, ...(opts.allowAsk ? { allow: opts.allowAsk } : {}) });
+  if (opts.batches && opts.inbox) registerReplyTool(server, { inbox: opts.inbox, batches: opts.batches, base, ...(opts.requests ? { requests: opts.requests } : {}), ...(opts.allowReply ? { allow: opts.allowReply } : {}) });
   const changes = opts.batches ? registerAppChangeTools(server, { notebooks: opts.notebooks, batches: opts.batches, ...(opts.requests ? { requests: opts.requests } : {}), ...(opts.withApply ? { withApply: true } : {}) }) : {};
   return { ...changes, picture };
 }

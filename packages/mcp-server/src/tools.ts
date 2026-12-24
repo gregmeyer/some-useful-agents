@@ -439,6 +439,8 @@ export function registerTools(server: McpServer, opts: RegisterToolsOptions): vo
       notebooks: notebookStore, ...(inbox ? { inbox } : {}), ...(batches ? { batches } : {}), ...(requests ? { requests } : {}), ...(opts.dashboardUrl ? { dashboardUrl: opts.dashboardUrl } : {}),
       // Starting an answer goes through the same tool policy as notebook-create (called later, once policyAllows exists).
       allowAsk: () => policyAllows('notebook-create'),
+      // Replying to a thread has its own policy name, so it can be turned off without stopping asks.
+      allowReply: () => policyAllows('sua-reply'),
     });
   }
   // A builtin, behind the same tool policy an agent's call goes through.

@@ -2741,3 +2741,30 @@ describe('Previous / Next on an option page, and "next" in its talk box', () => 
     expect((await post(`/notebooks/${nb.id}/ask`, { text: 'next', option: last.id })).headers['x-inbox-id']).toBeTruthy();
   });
 });
+
+describe('replies sent from Claude (sua-reply)', () => {
+  it('puts a queued reply in its thread once, says it came from Claude, and drops one whose thread is gone or that waited too long', async () => {
+    const app = await makeApp();
+    const { McpBatchStore, MCP_REPLY_TTL_MS } = await import('@some-useful-agents/core');
+    const { getContext } = await import('../context.js');
+    const { deliverQueuedReplies } = await import('../lib/mcp-replies.js');
+    const ctx = getContext(app.locals);
+    const batches = McpBatchStore.fromHandle(runStore.databaseHandle());
+    const m = inboxStore.add({ priority: 'high', source: 'manual', title: 'The digest failed', body: 'Apply the fix?' });
+    const sent = batches.record('reply', { threadId: m.id, body: 'Yes, apply it, then run it once.', state: 'queued' });
+    const gone = batches.record('reply', { threadId: 'no-such-thread', body: 'hello', state: 'queued' });
+    const old = batches.record('reply', { threadId: m.id, body: 'too late', state: 'queued' }, Date.now() - MCP_REPLY_TTL_MS - 1000);
+    const undone = batches.record('reply', { threadId: m.id, body: 'never mind', state: 'queued' });
+    batches.transition(undone.id, 'applied', 'undone');
+
+    expect(deliverQueuedReplies(ctx)).toBe(1);
+    expect(deliverQueuedReplies(ctx)).toBe(0);
+    const responses = inboxStore.listResponses(m.id);
+    expect(responses.filter((r) => r.role === 'user').map((r) => r.body)).toEqual(['Yes, apply it, then run it once.']);
+    expect(responses.some((r) => r.role === 'system' && r.body === 'That reply was sent from Claude.')).toBe(true);
+    expect(batches.get(sent.id)!.payload.state).toBe('sent');
+    expect(batches.get(gone.id)!.payload).toMatchObject({ state: 'dropped', why: 'Message not found.' });
+    expect(batches.get(old.id)!.payload).toMatchObject({ state: 'dropped', why: 'It waited more than a day for sua to open.' });
+    expect(batches.queuedReplies()).toEqual([]);
+  });
+});
