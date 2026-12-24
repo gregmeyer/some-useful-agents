@@ -72,3 +72,23 @@ export function stableNode(execPath: string, path: string | undefined, real: (p:
   }
   return execPath;
 }
+
+/**
+ * A Claude Desktop extension already installed under this name (the last
+ * part of its id, as in local.mcpb.<author>.sua), turned on or off. Desktop
+ * looks a config entry up by name among its extensions and starts it by the
+ * extension's rules (its built-in Node, which takes only a command written
+ * exactly `node`), so an entry with a full path to Node is refused with
+ * "Node.js server requires a resolvable entry point". The id, or undefined.
+ */
+export function extensionWithName(installations: string | undefined, name: string): string | undefined {
+  if (!installations?.trim()) return undefined;
+  let parsed: unknown;
+  try { parsed = JSON.parse(installations); } catch { return undefined; }
+  const extensions = (parsed as { extensions?: unknown } | null)?.extensions;
+  if (!extensions || typeof extensions !== 'object') return undefined;
+  return Object.keys(extensions).find((id) => id.split('.').pop()?.toLowerCase() === name.toLowerCase());
+}
+
+/** The name to use instead when an extension has the one asked for. */
+export const CLASH_NAME = 'some-useful-agents';

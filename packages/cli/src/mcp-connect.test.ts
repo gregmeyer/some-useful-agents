@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { claudeCodeAddArgs, desktopConfigPath, mergeDesktopConfig, shellLine, stableNode, stdioEntry } from './mcp-connect.js';
+import { claudeCodeAddArgs, desktopConfigPath, extensionWithName, mergeDesktopConfig, shellLine, stableNode, stdioEntry } from './mcp-connect.js';
 
 describe('sua mcp connect', () => {
   const entry = stdioEntry({ node: '/opt/node/bin/node', cli: '/opt/sua/dist/index.js', dataDir: '/Users/me/my agents/data', dashboardUrl: 'http://127.0.0.1:3000' });
@@ -46,5 +46,13 @@ describe('sua mcp connect', () => {
     const real = (p: string) => { if (p === '/opt/homebrew/bin/node' || p === '/opt/homebrew/Cellar/node/25.9.0/bin/node') return '/opt/homebrew/Cellar/node/25.9.0/bin/node'; if (p === '/usr/bin/node') return '/usr/bin/node'; throw new Error('none'); };
     expect(stableNode('/opt/homebrew/Cellar/node/25.9.0/bin/node', '/usr/bin:/opt/homebrew/bin', real)).toBe('/opt/homebrew/bin/node');
     expect(stableNode('/opt/homebrew/Cellar/node/25.9.0/bin/node', '/usr/bin', real)).toBe('/opt/homebrew/Cellar/node/25.9.0/bin/node');
+  });
+
+  it('sees a Claude Desktop extension installed under the same name, on or off, since Desktop then refuses the entry', () => {
+    const installed = JSON.stringify({ extensions: { 'local.mcpb.someone.orbit': { id: 'x' }, 'local.mcpb.some-useful-agents-contributors.sua': { id: 'y' } } });
+    expect(extensionWithName(installed, 'sua')).toBe('local.mcpb.some-useful-agents-contributors.sua');
+    expect(extensionWithName(installed, 'some-useful-agents')).toBeUndefined();
+    expect(extensionWithName(undefined, 'sua')).toBeUndefined();
+    expect(extensionWithName('{ not json', 'sua')).toBeUndefined();
   });
 });
