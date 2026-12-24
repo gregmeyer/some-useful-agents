@@ -16,8 +16,8 @@ export const NOTEBOOK_RESEARCHER_ID = 'research-one';
 export const SITE_READER_ID = 'site-reader';
 /** sua's writer: a write step (for a meeting, the talking points) uses it. */
 export const NOTEBOOK_WRITER_ID = 'notebook-writer';
-/** The checker's helpers: research-fanout researches the checks an option's own facts left open, through research-one. */
-export const CHECKER_HELPER_IDS = ['research-fanout', 'research-one'] as const;
+/** The checker's helpers: research-fanout researches the checks an option's own facts left open, through research-one; notebook-look-one takes the second look at one page. */
+export const CHECKER_HELPER_IDS = ['research-fanout', 'research-one', 'notebook-look-one'] as const;
 
 /** The agents sua's step agent calls, installed or updated with it. */
 export function stepAgentHelpers(agentId: string): readonly string[] {
