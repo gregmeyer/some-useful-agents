@@ -2768,3 +2768,32 @@ describe('replies sent from Claude (sua-reply)', () => {
     expect(batches.queuedReplies()).toEqual([]);
   });
 });
+
+describe('presses on the thread card in Claude (sua-app-act)', () => {
+  it('carries out a Skip as the same press in sua, once; a press on a card no longer waiting, or made while sua was closed, does nothing', async () => {
+    const app = await makeApp();
+    const { McpBatchStore } = await import('@some-useful-agents/core');
+    const { getContext } = await import('../context.js');
+    const { ACT_TTL_MS, carryOutQueuedActs } = await import('../lib/mcp-replies.js');
+    const ctx = getContext(app.locals);
+    const batches = McpBatchStore.fromHandle(runStore.databaseHandle());
+    const m = inboxStore.add({ priority: 'high', source: 'manual', title: 'The digest failed', body: 'Apply the fix?' });
+    const card = (status: string) => inboxStore.addResponse(m.id, 'action', 'Apply the fix.', JSON.stringify({ kind: 'action', status, agentId: 'agent-editor', ctaLabel: 'Apply the fix', inputs: {} }));
+    const waiting = card('proposed');
+    const finished = card('completed');
+    const late = card('proposed');
+    const skip = batches.record('act', { threadId: m.id, responseId: waiting.id, do: 'skip', state: 'queued' });
+    const stale = batches.record('act', { threadId: m.id, responseId: finished.id, do: 'run', state: 'queued' });
+    const old = batches.record('act', { threadId: m.id, responseId: late.id, do: 'run', state: 'queued' }, Date.now() - ACT_TTL_MS - 1000);
+
+    expect(carryOutQueuedActs(ctx)).toBe(1);
+    expect(carryOutQueuedActs(ctx)).toBe(0);
+    const status = (id: string) => (JSON.parse(inboxStore.getResponse(id)!.metaJson!) as { status: string; skippedBy?: string });
+    expect(status(waiting.id)).toMatchObject({ status: 'skipped', skippedBy: 'operator' });
+    expect(status(late.id).status).toBe('proposed');
+    expect(batches.get(skip.id)!.payload.state).toBe('done');
+    expect(batches.get(stale.id)!.payload).toMatchObject({ state: 'dropped', why: 'That action was no longer waiting.' });
+    expect(batches.get(old.id)!.payload).toMatchObject({ state: 'dropped', why: "sua wasn't running when it was pressed." });
+    expect(inboxStore.listResponses(m.id).some((r) => r.role === 'system' && r.body === 'You pressed Skip on that from the card in Claude.')).toBe(true);
+  });
+});

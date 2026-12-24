@@ -198,6 +198,7 @@ export function registerAppChangeTools(server: McpServer, opts: AppChangeOptions
           ? { content: [text(out.said)], structuredContent: { view: 'undone', batchId: undoId, kind: b.kind } }
           : fail(out.said);
       }
+      if (b.kind === 'act') return fail(`${undoId} was a press of Run or Skip on a proposed action; that can't be undone here.`);
       if (b.kind === 'reply') {
         const out = batches.transaction(() => {
           // Read again inside the transaction: the dashboard may have delivered it since.

@@ -7,7 +7,7 @@
  */
 import { MCP_REPLY_TTL_MS, McpBatchStore } from '@some-useful-agents/core';
 import type { getContext } from '../context.js';
-import { addInboxReply } from '../routes/inbox.js';
+import { addInboxReply, runActionCard, skipActionCard } from '../routes/inbox.js';
 import { publishInboxEvent } from '../routes/inbox-shared.js';
 
 type Ctx = ReturnType<typeof getContext>;
@@ -34,9 +34,41 @@ export function deliverQueuedReplies(ctx: Ctx, now = Date.now()): number {
   return sent;
 }
 
+/**
+ * Presses on the thread card in Claude: Run or Skip on an action sua
+ * proposed, carried out here exactly as the same press in sua is (the same
+ * claim, so a card pressed in both places runs once). A press on a card that
+ * is no longer waiting does nothing, and says so. How many were carried out.
+ */
+export function carryOutQueuedActs(ctx: Ctx, now = Date.now()): number {
+  let done = 0;
+  let batches: McpBatchStore;
+  try { batches = McpBatchStore.fromHandle(ctx.runStore.databaseHandle()); } catch { return 0; }
+  for (const b of batches.queuedActs()) {
+    const threadId = String(b.payload.threadId ?? '');
+    const responseId = String(b.payload.responseId ?? '');
+    const run = b.payload.do === 'run';
+    // A press is for now: one that waited (sua was closed) is dropped, never carried out late.
+    if (now - b.createdAt > ACT_TTL_MS) { batches.settleAct(b.id, 'dropped', 'sua wasn\'t running when it was pressed.', now); continue; }
+    const out = run ? runActionCard(ctx, threadId, responseId) : skipActionCard(ctx, threadId, responseId);
+    const ok = out === 'started' || out === 'skipped';
+    if (!batches.settleAct(b.id, ok ? 'done' : 'dropped', ok ? undefined : out === 'missing' ? 'That action is gone.' : 'That action was no longer waiting.', now)) continue;
+    if (!ok) continue;
+    try {
+      const note = ctx.inboxStore?.addResponse(threadId, 'system', `You pressed ${run ? 'Run' : 'Skip'} on that from the card in Claude.`);
+      if (note) publishInboxEvent(ctx, threadId, 'message:created', { responseId: note.id, role: 'system', body: note.body, createdAt: note.createdAt });
+    } catch { /* the press itself is done */ }
+    done++;
+  }
+  return done;
+}
+
+/** A press on the card is carried out only this soon after it was made. */
+export const ACT_TTL_MS = 2 * 60 * 1000;
+
 /** Look for replies sent from Claude every couple of seconds (the timer never keeps the process alive). */
 export function watchQueuedReplies(ctx: Ctx, everyMs = 2000): () => void {
-  const tick = () => { try { deliverQueuedReplies(ctx); } catch { /* no table yet */ } };
+  const tick = () => { try { deliverQueuedReplies(ctx); carryOutQueuedActs(ctx); } catch { /* no table yet */ } };
   tick();
   const t = setInterval(tick, everyMs);
   t.unref?.();

@@ -13,6 +13,8 @@ let back = null; // the list a shown item came from, to go back to
 
 const openIn = (link) => openInSua(app, link, root);
 const tell = (words) => tellClaude(app, 'card', words);
+/** A line in the chat as the user, after their own press, so Claude carries on from it. Not sent when the host won't take one. */
+const say = (words) => app.sendMessage({ role: 'user', content: [{ type: 'text', text: words }] }).catch(() => {});
 
 function render(view) {
   root.replaceChildren();
@@ -119,19 +121,85 @@ function renderHandoff(v) {
   actions(v.link);
 }
 
-function renderThread(v) {
+function renderThread(v, note) {
   const eye = el('div', 'eyebrow');
   eye.append(document.createTextNode(v.waiting ? 'Waiting on you' : 'Inbox'));
   eye.append(document.createTextNode(' · '));
   eye.append(el('span', v.priority === 'high' ? 'high' : '', v.priority));
   root.append(eye, el('h1', 'title', v.title));
   if (v.says) root.append(rich('p', 'lead', v.says));
+  let led = false; // one primary button a card: the first action still waiting
   for (const p of v.proposed ?? []) {
     const d = el('div', 'proposed');
     d.append(el('strong', '', `sua proposes: ${p.label}`), document.createTextNode(` — ${p.why}`));
+    // Your press, here: the same as pressing it in sua. Only where the server can take it.
+    if (v.act && p.rid && !p.did) {
+      const row = el('div', 'actions');
+      row.append(button(p.label, !led, () => act(v, p, 'run')), button('Skip', false, () => act(v, p, 'skip')));
+      led = true;
+      if (p.writes) row.append(el('span', 'muted', 'It changes something in sua.'));
+      d.append(row);
+    } else if (p.did) d.append(el('p', 'muted', p.did === 'run' ? 'Running in sua.' : 'Skipped.'));
     root.append(d);
   }
-  actions(v.link);
+  if (v.reply) replyBox(v);
+  if (note) root.append(el('p', 'muted', note));
+  actions(v.link, !!v.act && (v.proposed ?? []).some((p) => p.rid && !p.did));
+}
+
+/** Run or Skip on what sua proposed: the card's own call, then Claude is told so it can read what happened. */
+async function act(v, p, what) {
+  root.classList.add('busy');
+  root.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  try {
+    const out = await app.callServerTool({ name: 'sua-app-act', arguments: { id: v.id, rid: p.rid, do: what } });
+    if (out.isError) throw new Error(out.content?.[0]?.text ?? 'That could not be done.');
+    p.did = what;
+    root.replaceChildren();
+    renderThread(v);
+    tell(`the user pressed ${what === 'run' ? 'Run' : 'Skip'} on "${p.label}" in ${v.id}.`);
+    // A run takes a while: ask in the chat for how it went, so Claude follows it (the way Open all asks for the panel).
+    if (what === 'run') say(`I pressed Run on "${p.label}" in sua. Tell me how it goes.`);
+  } catch (err) {
+    root.replaceChildren();
+    renderThread(v, err instanceof Error ? err.message : 'That could not be done.');
+  } finally {
+    root.classList.remove('busy');
+  }
+}
+
+/** A line to sua, typed here: sent as your reply to the thread. Not a form: a host's frame may not allow one to submit. */
+function replyBox(v) {
+  const row = el('div', 'reply');
+  const box = el('textarea', '');
+  box.rows = 2;
+  box.maxLength = 2000;
+  box.placeholder = 'Reply to sua…';
+  box.setAttribute('aria-label', 'Reply to sua');
+  const sendIt = async () => {
+    const words = box.value.trim();
+    if (!words || send.disabled) return;
+    send.disabled = true;
+    box.disabled = true;
+    row.querySelector('.error')?.remove();
+    try {
+      const out = await app.callServerTool({ name: 'sua-reply', arguments: { id: v.id, reply: words } });
+      if (out.isError) throw new Error(out.content?.[0]?.text ?? 'It could not be sent.');
+      root.replaceChildren();
+      renderThread({ ...v, reply: false, proposed: [] }, `Sent: "${words}". sua answers in the thread.`);
+      tell(`the user replied to ${v.id} from the card: "${words}".`);
+      say('I replied to that sua thread from the card. What does sua say back?');
+    } catch (err) {
+      send.disabled = false;
+      box.disabled = false;
+      row.append(el('p', 'error', err instanceof Error ? err.message : 'It could not be sent.'));
+    }
+  };
+  const send = button('Send', false, sendIt);
+  // Cmd or Ctrl with Enter sends, as in sua.
+  box.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); sendIt(); } });
+  row.append(box, send);
+  root.append(row);
 }
 
 /** Suggested tags: each one a toggle, kept until pressed; only Apply saves. */
@@ -237,9 +305,10 @@ function undoRow(batchId, said) {
 }
 
 /** Open in sua, and Back when it came from a list: never more than two. */
-function actions(link) {
+function actions(link, quiet) {
   const row = el('div', 'actions');
-  if (link) row.append(openIn(link));
+  // One primary button a card: when an action's own Run leads, Open in sua steps back.
+  if (link) { const b = openIn(link); if (quiet) b.classList.remove('primary'); row.append(b); }
   if (back) { const list = back; row.append(button('← Back', false, () => { back = null; render(list); })); }
   root.append(row);
 }

@@ -101,10 +101,37 @@ describe('sua-reply: answer an inbox thread from Claude', () => {
     inbox.addResponse(thread, 'action', 'Apply the fix.', JSON.stringify({ kind: 'action', status: 'proposed', agentId: 'agent-editor', ctaLabel: 'Apply the fix', rationale: 'It raises the timeout.', effect: 'write', inputs: {} }));
     const said = (await call('sua-show', { id: `in:${thread}` })).content[0]!.text;
     expect(said).toContain('- Reply to sua in their own words (you send it with sua-reply)');
-    expect(said).toContain('- Run or skip the proposed action: that is their own press in sua');
+    expect(said).toContain('- Run or skip the proposed action: that is their own press, on the card shown with this (its Run and Skip buttons, if their app drew the card) or in sua at http');
+    expect(said).toContain("You can't press it.");
     expect(said).toContain('A reply saying "go ahead" doesn\'t press it either');
     expect(said).toContain('- A reply sets aside the actions waiting now');
     expect(said).toContain('> Apply the fix (changes something): It raises the timeout.');
     expect(said.indexOf('What the user can do from here')).toBeLessThan(said.indexOf(DATA_FENCE));
+  });
+
+  it("the card's Run and Skip queue the user's press for the dashboard; the model never sees that tool", async () => {
+    const tools = (await client.listTools()).tools;
+    expect((tools.find((t) => t.name === 'sua-app-act')!._meta as { ui: { visibility: string[] } }).ui.visibility).toEqual(['app']);
+    const action = inbox.addResponse(thread, 'action', 'Apply the fix.', JSON.stringify({ kind: 'action', status: 'proposed', agentId: 'agent-editor', ctaLabel: 'Apply the fix', rationale: 'It raises the timeout.', effect: 'write', inputs: {} }));
+    // The card gets what it needs to draw the buttons: the action's id, that it changes something, and that pressing is served.
+    const shown = (await call('sua-show', { id: `in:${thread}` })).structuredContent!;
+    expect(shown).toMatchObject({ act: true, reply: true, proposed: [{ label: 'Apply the fix', rid: action.id, writes: true }] });
+    const out = await call('sua-app-act', { id: `in:${thread}`, rid: action.id, do: 'run' });
+    expect(out.structuredContent).toMatchObject({ view: 'acted', did: 'run', label: 'Apply the fix' });
+    expect(batches.queuedActs().map((b) => b.payload)).toEqual([{ threadId: thread, responseId: action.id, do: 'run', state: 'queued' }]);
+    // Nothing is changed here: the action is still proposed until the dashboard carries the press out.
+    expect(JSON.parse(inbox.listResponses(thread).find((r) => r.id === action.id)!.metaJson!).status).toBe('proposed');
+    // A press can't be undone, and isn't taken for something that can.
+    expect((await call('sua-undo', { undoId: out.structuredContent!.batchId })).content[0]!.text).toContain("can't be undone here");
+  });
+
+  it("refuses a press on an action that's gone or no longer waiting, and when sua isn't running", async () => {
+    const done = inbox.addResponse(thread, 'action', 'Ran it.', JSON.stringify({ kind: 'action', status: 'completed', agentId: 'agent-editor', ctaLabel: 'Apply the fix', inputs: {} }));
+    expect((await call('sua-app-act', { id: `in:${thread}`, rid: done.id, do: 'run' })).content[0]!.text).toContain("no longer waiting (it's completed)");
+    expect((await call('sua-app-act', { id: `in:${thread}`, rid: 'nope', do: 'skip' })).content[0]!.text).toBe('That action is gone.');
+    const waiting = inbox.addResponse(thread, 'action', 'Apply the fix.', JSON.stringify({ kind: 'action', status: 'proposed', agentId: 'agent-editor', ctaLabel: 'Apply the fix', inputs: {} }));
+    db.exec('DELETE FROM notebook_request_watch');
+    expect((await call('sua-app-act', { id: `in:${thread}`, rid: waiting.id, do: 'run' })).content[0]!.text).toContain("sua isn't running");
+    expect(batches.queuedActs()).toEqual([]);
   });
 });

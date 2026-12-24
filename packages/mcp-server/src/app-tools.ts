@@ -15,7 +15,7 @@ import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
 import { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId } from './app-ids.js';
 import { registerAppChangeTools } from './app-changes.js';
 import { registerAskTool, requestState, showRequest } from './app-ask.js';
-import { registerReplyTool } from './app-reply.js';
+import { registerActTool, registerReplyTool } from './app-reply.js';
 
 export { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId };
 import {
@@ -147,7 +147,7 @@ export function appPage(name: 'card' | 'full'): string {
 /** Register sua-find and sua-show, the card they draw in, and (given a batch ledger) the tools that change things. */
 /** The longest sua-show waits for news before replying: under the minute most clients give a tool call. */
 export const SHOW_WAIT_MAX = 50;
-/** How long after a reply from Claude a thread is worth waiting on for sua's answer. */
+/** How long after a reply from Claude, or a press on its card, a thread is worth waiting on for what sua says. */
 export const REPLY_ANSWER_MS = 3 * 60 * 1000;
 
 /**
@@ -159,7 +159,7 @@ export const REPLY_ANSWER_MS = 3 * 60 * 1000;
 export function waitStamp(ref: { kind: string; id: string }, o: Pick<AppToolsOptions, 'notebooks' | 'requests' | 'inbox' | 'batches'>, now = Date.now()): string | undefined {
   // A thread just replied to from Claude: sua's answer is coming (its own words or an action, not the reply itself).
   if (ref.kind === 'inbox') {
-    if (!o.inbox?.get(ref.id) || !o.batches?.replyFor(ref.id, now - REPLY_ANSWER_MS)) return undefined;
+    if (!o.inbox?.get(ref.id) || !o.batches?.changeFor(ref.id, now - REPLY_ANSWER_MS)) return undefined;
     return `in:${String(o.inbox.listResponses(ref.id).filter((r) => r.role !== 'user' && r.role !== 'system').length)}`;
   }
   let nbId = ref.kind === 'answer' ? ref.id : undefined;
@@ -196,7 +196,7 @@ export async function waitForNews(ref: { kind: string; id: string }, o: Pick<App
   }
 }
 
-export function registerAppTools(server: McpServer, opts: AppToolsOptions): { apply?: RegisteredTool; suggest?: RegisteredTool; picture: RegisteredTool } {
+export function registerAppTools(server: McpServer, opts: AppToolsOptions): { apply?: RegisteredTool; suggest?: RegisteredTool; picture: RegisteredTool; act?: RegisteredTool } {
   const base = (opts.dashboardUrl ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
 
   /** One page of answers or threads, and the text that says it (sua-find and sua-open). */
@@ -449,7 +449,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         if (!r.metaJson) return [];
         try {
           const meta = JSON.parse(r.metaJson) as { kind?: string; status?: string; ctaLabel?: string; rationale?: string; effect?: string };
-          return meta.kind === 'action' && meta.status === 'proposed' ? [{ label: meta.ctaLabel ?? 'Run', why: meta.rationale ?? r.body, writes: meta.effect === 'write' }] : [];
+          return meta.kind === 'action' && meta.status === 'proposed' ? [{ rid: r.id, label: meta.ctaLabel ?? 'Run', why: meta.rationale ?? r.body, writes: meta.effect === 'write' }] : [];
         } catch { return []; }
       });
       const said = responses.filter((r) => r.role !== 'action').slice(-2).map((r) => r.body);
@@ -457,11 +457,13 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       const head = `Thread ${id}: ${inboxLine(m)}. ${proposed.length ? `sua proposes ${String(proposed.length)} ${proposed.length === 1 ? 'action' : 'actions'}, waiting for the user's press.` : 'No actions proposed.'} Open it: ${link}`;
       // What the person can do about it from where they are, said outright: left to guess, Claude offered a browser.
       const canReply = !!opts.batches;
+      // The card's own Run and Skip (and its reply box): only where the card's press can be served.
+      const canPress = !!opts.batches && !!opts.withApply;
       const can = [
         'What the user can do from here (tell them these, and nothing else as a way in):',
         ...(canReply ? [`- Reply to sua in their own words (you send it with sua-reply): answer what it asks, ask it something ("what would this change?"), or say what to do instead ("skip that and run it again"). sua answers in the thread, usually within a minute, and you read it back with sua-show ${id} wait: 45.`] : []),
         ...(proposed.length ? [
-          `- Run or skip ${proposed.length === 1 ? 'the proposed action' : 'a proposed action'}: that is their own press in sua, at ${link}. You can't press it.${canReply ? ' A reply saying "go ahead" doesn\'t press it either: sua answers, and runs it only if it is something their settings let sua run on its own; otherwise it puts the action back for their press.' : ''}`,
+          `- Run or skip ${proposed.length === 1 ? 'the proposed action' : 'a proposed action'}: that is their own press${canPress ? `, on the card shown with this (its Run and Skip buttons, if their app drew the card) or in sua at ${link}` : ` in sua, at ${link}`}. You can't press it.${canReply ? ' A reply saying "go ahead" doesn\'t press it either: sua answers, and runs it only if it is something their settings let sua run on its own; otherwise it puts the action back for their press.' : ''}`,
           ...(canReply ? ['- A reply sets aside the actions waiting now; sua proposes again whatever is still needed.'] : []),
         ] : []),
         ...(!canReply && !proposed.length ? [`- Open it in sua: ${link}`] : []),
@@ -478,7 +480,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           view: 'thread', ...(full ? { full: true } : {}), id, title: clip(m.title, 160), waiting: m.status === 'awaiting_user', priority: m.priority, link,
           says: clip(m.body.trim() || said[said.length - 1] || '', full ? 1500 : 400),
           ...(full ? { latest: said.map((x) => clip(x, 800)) } : {}),
-          proposed: proposed.slice(0, full ? 6 : 2).map((p) => ({ label: clip(p.label, 40), why: clip(p.why, full ? 400 : 200) })),
+          proposed: proposed.slice(0, full ? 6 : 2).map((p) => ({ label: clip(p.label, 40), why: clip(p.why, full ? 400 : 200), ...(canPress ? { rid: p.rid, ...(p.writes ? { writes: true } : {}) } : {}) })),
+          ...(canPress ? { act: true } : {}), ...(canReply ? { reply: true } : {}),
         },
       };
     },
@@ -505,6 +508,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
 
   if (opts.batches && opts.requests) registerAskTool(server, { notebooks: opts.notebooks, batches: opts.batches, requests: opts.requests, base, ...(opts.allowAsk ? { allow: opts.allowAsk } : {}) });
   if (opts.batches && opts.inbox) registerReplyTool(server, { inbox: opts.inbox, batches: opts.batches, base, ...(opts.requests ? { requests: opts.requests } : {}), ...(opts.allowReply ? { allow: opts.allowReply } : {}) });
+  // The card's Run and Skip on what a thread proposes: served only where Apply is (a client that draws the card).
+  const act = opts.batches && opts.inbox && opts.withApply ? registerActTool(server, { inbox: opts.inbox, batches: opts.batches, ...(opts.requests ? { requests: opts.requests } : {}) }) : undefined;
   const changes = opts.batches ? registerAppChangeTools(server, { notebooks: opts.notebooks, batches: opts.batches, ...(opts.requests ? { requests: opts.requests } : {}), ...(opts.withApply ? { withApply: true } : {}) }) : {};
-  return { ...changes, picture };
+  return { ...changes, picture, ...(act ? { act } : {}) };
 }
