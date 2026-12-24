@@ -113,6 +113,13 @@ nodes:
         role, better higher, range), title, company (org), location,
         remote, level, posted (when), posting_url. Products: price, rating
         (measure, better higher), store (org), in_stock, product_url, photo.
+        Things bought used or from many sellers (clothing, collectibles,
+        gear): the price field is the ASKING price ("label": "Asking
+        price"), with shipping (money) when it ships, size or
+        measurements, condition, and what shows it is what it claims
+        (maker's tag, era). Never a per-option "recent sold prices"
+        field: what similar ones sold for is price context the find step
+        gathers from its own pages, not a fact about one option.
         Accounts, leads or vendors to qualify (companies that match a
         profile): company (org), website (link), industry, location (place),
         revenue (money, range), employees (number, measure, range), and fit
@@ -194,10 +201,23 @@ nodes:
         prices to drop, new listings or openings, back in stock), it's a
         watch: a find step (with source or check only if a fact needs its
         own lookup), no decide or write, so it keeps searching and its
-        page says what changed each time. Add narrow before decide only when
+        page says what changed each time. When they ask sua to choose
+        for them ("recommend one to buy", "which should I get", "a buy
+        and a runner-up", "the best one for me"), it ends with write,
+        "shape": "writeup", titled for the pick ("Recommend a buy and a
+        runner-up"), and NO decide step after it: sua writes the
+        recommendation from what it found and checked, and nothing waits
+        on them. Its last done-when names it ("A buy and a runner-up
+        recommended"). Add narrow before decide only when
         the goal says to cut the list down first ("a shortlist to test
         drive", "which stay in the running"). Add source only when the facts to
-        note need their own lookup, and check only when there are checks
+        note need their own lookup AND one of their agents above reads
+        an option's own page for them: a source step with no agent can't
+        run, so with none that fits leave it out (the find step notes
+        each option's facts from its own page). Never a source step for
+        something that isn't a fact about one option (what similar ones
+        sold for, market prices): the find step looks that up alongside
+        the listings. Add check only when there are checks
         that need evidence. "title" is short and specific ("Find 10
         companies", "Source headcount and revenue", "Check value to
         customers", "Pick the final comp set"). "agent": an id from their
@@ -232,6 +252,16 @@ nodes:
         page of options to compare, or anything a search can find. Usually
         there are none: [].
 
+      - "assumed": only for something to find or buy whose words leave
+        out a limit a buyer has to settle before options can be compared
+        ("research vintage jerseys" gives no size, budget or era; "find
+        me a standing desk" gives no budget or size). Up to 3, each the
+        assumption you make in its place, a few words they can correct
+        ("any size", "no budget cap", "any era before the 2002
+        redesign"). Never one for a limit they gave. [] for a question,
+        a briefing, a meeting or a plan, and when their limits are
+        enough.
+
       - "about": only for a briefing on one named thing (see steps):
         {"name": "<the subject as they wrote it>", "kind": "organization" |
         "person" | "product" | "topic"}. Leave it out for anything else
@@ -253,6 +283,6 @@ nodes:
 
       Reply with only this, as valid JSON:
       <draft>
-      {"title": "", "statement": "", "params": [], "criteria": [], "fields": [], "checks": [], "stages": [], "pipeline": [], "steps": [], "cadence": "", "meeting": {"when": "", "goal": "", "notes": ""}, "why": "", "needs": [], "parts": []}
+      {"title": "", "statement": "", "params": [], "criteria": [], "fields": [], "checks": [], "stages": [], "pipeline": [], "steps": [], "cadence": "", "meeting": {"when": "", "goal": "", "notes": ""}, "why": "", "needs": [], "assumed": [], "parts": []}
       </draft>
       (add "about" only when it applies)

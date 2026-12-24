@@ -1210,6 +1210,18 @@ A find step with no agent of its own uses sua's finder (`notebook-finder`, a bui
 
 On the job notebook it found 6 new roles in about 3 minutes on the first try, where one search had come back empty.
 
+### "Find me X and recommend one": a recommendation
+
+Ask sua to choose ("find vintage jerseys in size M under $125 and recommend one to buy and a runner-up", "which standing desk should I get") and its plan ends with a write-up that picks, with no decide step waiting on you ([ADR-0119](adr/0119-recommendations.md)). Five things differ from a shortlist you pick from:
+
+1. **It states what it assumed.** When the ask leaves out a limit a buyer has to settle (size, budget, era), the draft says what it assumed in its place. Each one is kept as a limit that starts "Assumed:", so every step reads it, the page shows it, and sua's first message lists them and asks you to correct any that's wrong. From Claude, `sua-ask` is told to ask you for those limits first.
+2. **It searches by variant and doesn't stop at its count.** Every find try makes five searches, split by the variants of what you asked for (the players or models, the makers, the eras, the size written the ways sellers write it) before by site. Once it has its count it makes one more pass for better ones, by variants it hasn't searched, and another while a pass adds any that fit (three tries at most). A search for five jerseys once stopped at six, one search short of the cheapest.
+3. **Facts first, ranked once.** The searches note what each page shows and write a seller's "authentic" or "1990s" as the seller's claim. They never call one a pick or a runner-up: ranking happens once, in the write-up.
+4. **Sold prices come with the listings.** One of the searches looks for what ones like these sold for (sold or completed listings, auction results, price guides) and files each with its price and sale date, marked "Sold:". The write-up keeps them in a part of their own, apart from asking prices. When none were found it says so: "No sold prices were found, so the prices here are asking prices only."
+5. **The answer leads with the decision, and rates two things.** **The pick** comes first: Buy, Runner-up and Skip, each with a reason and what isn't confirmed about it. Then **Compared**, a table with price with shipping, size and measurements, condition, the evidence it's what it claims, and the date it was checked. The buy and the runner-up have to be options still in the running; code drops a pick that isn't. How sure it is comes in two parts: the recommendation's (the answer's own) and the facts', which the basis names apart. Code lowers the recommendation's from what's open about the buy: the notebook's checks it hasn't passed, and what the writer listed as unverified. One open thing is medium at most; two or more is low. An answer once said "fairly sure" with the pick's availability and era both unconfirmed.
+
+**A step that can't start is skipped, not waited on.** A look-up step with no agent, or a check with nothing to check, used to stop the notebook at a Continue card. Straight through, when a write-up comes later, sua now marks it skipped, files a note that starts "Not done:" (the writer reads notes, so the answer says what's missing), says so in the conversation, and starts the next step. A writer that fails or times out gets one more try before it stops. From Claude, `sua-show` on an answer that has stopped says so, with why, instead of offering to wait.
+
 ## Coming next
 
 - **Start any notebook from sua:** sua starts one from a template today; "start a notebook to research X" without one still opens **New notebook**.

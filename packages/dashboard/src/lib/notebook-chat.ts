@@ -526,8 +526,11 @@ export function notebookGreeting(nb: Notebook, hasOptions = false): string {
         ? "Tell me about any you've already seen, or ask me to search and I'll add what I find here."
         : 'Tell me what you think of the ones here, or ask me to look for more.';
   // The question first: a preview that cuts the message short still asks it.
+  const assumed = nb.params.filter((p) => /^assumed:/i.test(p)).map((p) => p.replace(/^assumed:\s*/i, ''));
   const lines = [
     `I've started **${nb.title}**. ${first}`,
+    // What the ask left out and it assumed, so a wrong guess is corrected before the work is done on it.
+    assumed.length ? `\nYou didn't say, so I assumed: ${assumed.join('; ')}. Tell me if any of that is wrong and I'll search again.` : '',
     '',
     "Here's how I'll keep it:",
     tracked.length ? `- **For each option** I'll note its ${list(tracked.slice(0, 7))}, so you can compare them side by side.` : `- **For each option** I'll note what matters for comparing them, once we've seen a few.`,

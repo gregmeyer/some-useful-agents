@@ -102,6 +102,13 @@ nodes:
         "why" must not claim it matches that, only what its page shows
         against what IS written above.
 
+      - "why", "quote" and "note" state what the page shows, never a
+        verdict: don't call a candidate a pick, a best buy, a winner or a
+        runner-up, and don't rank them (that happens once, after every
+        search is in and checked). What only the seller says about it
+        ("authentic", "vintage", "from the 1990s") is a claim: write
+        "the seller says…". Don't guess what the page doesn't show.
+
       If this is a LEARN search (kind: "{{inputs.KIND}}" is "learn"), skip
       candidates and the facts above: find up to 4 pages that explain what
       the notebook needs to know (how it works, the steps, what to weigh,
@@ -118,6 +125,15 @@ nodes:
       its own work, including one co-written with partners); otherwise
       "none". Include at least one page from someone with no stake in what
       it explains when there is one.
+      When its "why" asks for sold prices, the pages are sold or
+      completed listings, auction results or price records of the same
+      kind of thing (never something still for sale): each "takeaway"
+      starts "Sold:" and gives what sold, the price and the sale date as
+      the page shows them ("Sold: $48 on 2026-11-02, a size M Wilson
+      jersey, no. 80"), "quote" the page's own words with the price, and
+      "kind" is "community". A page that shows only an asking price
+      isn't one. None is the right answer when no sold price can be
+      read; say in "note" where you looked.
       When its "why" ({{inputs.WHY}}) asks for independent pages, every
       page is from someone with no stake in what it explains: never a
       page its maker publishes, however good. Fewer pages, or none, is

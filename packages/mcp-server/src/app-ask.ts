@@ -119,6 +119,7 @@ export function registerAskTool(server: McpServer, o: AskOptions): void {
         'Start a new sua answer: sua researches the question (finds and checks sources) and writes a checked answer, which takes a few minutes and spends from the question\'s budget. ' +
         'Use it when the user asks you to research something in sua, or to make a new answer. Don\'t use it for questions you can answer in the chat, and never without the user asking. ' +
         'If the user hasn\'t said what to research, ask them for the topic first. Pass the question in the user\'s words. ' +
+        'When they want something found to buy ("find me…", "research vintage jerseys") and haven\'t given the limits a buyer needs (size, budget, age or condition, where), ask once for those before calling; if they\'d rather not say, call anyway and tell them what sua assumed (sua-show lists it). When they want sua to choose, say so in the question ("recommend one to buy and a runner-up"). ' +
         'It returns at once with an ID (rq:…) and an undo ID. Then follow it: call sua-show on that ID with wait: 45, say what it has found so far, and repeat until it is written. If an answer already covers the question, nothing is started and the reply names it: use that, or call again with anyway: true.',
       inputSchema: {
         question: z.string().max(4000).describe(`The question, in the user's words (${String(ASK_MIN)} to ${String(ASK_MAX)} characters).`),

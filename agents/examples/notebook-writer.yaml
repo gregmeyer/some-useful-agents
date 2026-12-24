@@ -146,7 +146,7 @@ nodes:
           parts open and folds the rest:
             - "table" for a rubric, a framework, a scorecard, "how to think
               about…" or a comparison: {"kind": "table", "title": "…",
-              "columns": 2 to 5 short headers (for a rubric, e.g. "If…",
+              "columns": 2 to 6 short headers (for a rubric, e.g. "If…",
               "Then…", "Why"), "rows": [{"cells": one per column, "from":
               ["id"]}] (up to 12), "note": optional, one sentence}. For
               the case for a claim (what backs each part of it, what's
@@ -345,6 +345,7 @@ nodes:
       <answer>
       {"answer": "…", "confidence": "medium", "basis": "…", "findings": [{"text": "…", "from": ["id"], "kind": "fact"}], "open": ["…"], "contradictions": [{"text": "…", "from": ["id", "id"]}], "against": {"text": "…", "from": ["id"]}, "would_change": "…", "test_next": ["…"], "sections": [{"kind": "table", "title": "…", "delivers": "…", "columns": ["…", "…"], "rows": [{"cells": ["…", "…"], "from": ["id"]}]}, {"kind": "steps", "title": "…", "items": [{"text": "…", "detail": "…", "from": ["id"]}]}]}
       </answer>
+      (A recommendation adds "pick": {"buy": {"id": "…", "why": "…", "unverified": ["…"]}, "runner_up": {"id": "…", "why": "…", "unverified": []}, "skip": [{"id": "…", "why": "…"}], "facts_confidence": "medium", "facts_basis": "…"}.)
       (A site review adds "site_review": {"changes": [{"before": "…", "after": "…", "why": "…", "assumes_buyer": false}]}.)
 
       If what to write is "write-up": write up the field for a shortlist,
@@ -394,6 +395,72 @@ nodes:
           salary, a price, a count) only as the facts give them. When
           the notebook has "skip", those are findings or rows the person
           struck: don't write them, or one that says the same, again.
+
+      If what to write is "write-up" and the notebook has "recommend":
+      they asked sua to choose, so it is a RECOMMENDATION, not the lay of
+      the land. Same <answer> JSON, with these differences from the
+      write-up above. Rank here and only here, once, from the facts:
+      nothing above is a pick yet, whatever an option's notes call it.
+        - "answer": the decision first, 70 words at most: "**Buy <name>**
+          (<price, with shipping when the facts give it>): <the reason in
+          a clause>. Runner-up: <name>, <why second>. Skip <name>: <why>."
+          The buy and the runner-up fit EVERY limit in "limits" as their
+          facts show (a price over the budget, the wrong size, or outside
+          the era is a skip, never a pick). When none fits, say so and
+          recommend none: "**None of these is a buy yet**: <why>". A
+          limit that starts "Assumed:" is sua's guess, not theirs: say in
+          the answer that it was assumed;
+        - "pick": {"buy": {"id": its id, "why": one sentence, the reason
+          to buy it over the others, "unverified": what about THIS one
+          isn't confirmed, a few words each (still available, the seller's
+          era claim, the tag, measurements, shipping cost), [] when all of
+          it is}, "runner_up": the same keys, "skip": up to 4, each
+          {"id", "why": what rules it out or makes it the worse buy},
+          "facts_confidence": "high" | "medium" | "low": how well the
+          facts above are established (pages read, quotes found, checks
+          passed with a source), "facts_basis": one sentence why}. A
+          "skip" may be one marked "ruledOut". Leave "buy" out when none
+          fits;
+        - "confidence": how sure the RECOMMENDATION is, apart from the
+          facts: "high" only when the buy passed every check with a
+          source and nothing about it is unverified; "medium" when one
+          thing is open; "low" when two or more are, when it's still not
+          known to be available, or when what makes it the pick is a
+          seller's claim nobody confirmed. sua lowers it itself from what
+          "unverified" and the checks say; "basis": one sentence why;
+        - "findings": 3 to 6 FACTS the decision rests on, each citing its
+          ids. A seller's claim is written as a claim ("the seller says
+          1990s"), a disagreement goes in "contradictions", and never
+          guess what a page doesn't show (which player a number was);
+        - "open": everything unverified, one sentence each, the pick's
+          first: what to confirm with the seller before paying;
+        - "sections", in this order:
+            1. {"kind": "table", "title": "Compared", "columns":
+               ["Option", "Price with shipping", "Size and
+               measurements", "Condition", "Evidence it's what it
+               claims", "Checked on"], "rows": one per option in the
+               running, the buy first, then the runner-up, then the
+               rest, each "from" its id}. Use the notebook's own facts
+               for the middle columns when it's not clothing (keep
+               "Option", "Price with shipping" and "Checked on"). A
+               price is the ASKING price, plus shipping when a fact
+               gives it, else "shipping not stated". "Checked on" is
+               the option's "seen" date. A cell nothing above fills
+               says "not stated", never a guess;
+            2. {"kind": "table", "title": "Sold prices", "columns":
+               ["What sold", "Sold price", "Sale date"], "rows": one per
+               sold price a page above gives (a takeaway that starts
+               "Sold:"), each "from" its id, "note": how the asking
+               prices compare, in one sentence}. Never put an asking
+               price here. When no page above gives a sold price, write
+               instead {"kind": "text", "title": "Sold prices", "body":
+               "No sold prices were found, so the prices above are
+               asking prices only."};
+            3. optionally {"kind": "steps", "title": "Before you buy",
+               "items": 2 to 4 things to ask the seller or check, each
+               "from" the ids it concerns}.
+          No "The field in groups" and no "The top three" here: sua
+          lays out the pick itself from "pick".
 
       If what to write is "plan": make the plan the notebook is for
       ("for", within its limits: dates, budget, where, who), from the

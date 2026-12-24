@@ -14,7 +14,7 @@
 import { CARRIED_BY } from './notebook-carry.js';
 import { agentForCopy } from './experiment-copy-agent.js';
 import { notebookAffiliations, optionFacets } from './notebook-widgets.js';
-import { NotebookStore, BRIEFING_PARTS, asksForRunbook, answerSubjects, evidenceOrigin, subjectHost, optionLink, type BriefingRules, givenForStep, givenForSteps, openConflicts, cleanBriefing, cleanAnswer, notebookAmounts, cleanPlan, extractTaggedJson, notebookViewData, rankOptions, cleanSiteReview, siteReviewSections, siteNorm, SITE_READ_BY, type Notebook, type NotebookAnswer, type NotebookEntry, type NotebookStep } from '@some-useful-agents/core';
+import { NotebookStore, BRIEFING_PARTS, asksForPick, asksForRunbook, answerSubjects, evidenceOrigin, subjectHost, optionLink, type BriefingRules, givenForStep, givenForSteps, openConflicts, cleanBriefing, cleanAnswer, notebookAmounts, cleanPlan, extractTaggedJson, notebookViewData, rankOptions, cleanSiteReview, siteReviewSections, siteNorm, SITE_READ_BY, type Notebook, type NotebookAnswer, type NotebookEntry, type NotebookPick, type NotebookPickOne, type NotebookStep } from '@some-useful-agents/core';
 import { asksAboutOwnPage, readWithResearch, siteReadGiven } from './notebook-site-read.js';
 import type { getContext } from '../context.js';
 import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
@@ -86,6 +86,8 @@ export function writerInputs(nb: Notebook, entries: readonly NotebookEntry[], st
   // A briefing on a subject (ADR-0080): its sources are its own pages or someone else's.
   const ownHost = step.shape === 'answer' ? subjectHost(nb.briefOn) : undefined;
   const hostOf = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
+  const recommends = step.shape === 'writeup' && asksForPick(nb);
+  const seenOn = (id: string): string | undefined => { const e = entries.find((x) => x.id === id); return (e?.lastSeenAt ?? e?.createdAt)?.slice(0, 10); };
   const themes = options.map((o) => {
     const rest = Object.fromEntries(nb.fields.filter((f) => f !== quoteF && f !== askF && f.role !== 'link' && f.role !== 'image' && text(o.fields[f.key])).map((f) => [f.label, text(o.fields[f.key]).slice(0, 200)]));
     return {
@@ -96,6 +98,8 @@ export function writerInputs(nb: Notebook, entries: readonly NotebookEntry[], st
       // A briefing on a subject: whether the page is the subject's own or someone else's.
       ...(ownHost && o.link ? { whose: hostOf(o.link) === ownHost || hostOf(o.link).endsWith(`.${ownHost}`) ? 'its own site' : 'not its own' } : {}),
       ...(o.chosen ? { chosen: true } : {}), ...(o.checked.length ? { checked: o.checked } : {}),
+      // A recommendation says when each was last looked at: a listing can be gone a day later.
+      ...(recommends && seenOn(o.id) ? { seen: seenOn(o.id) } : {}),
       ...(Object.keys(rest).length ? { facts: rest } : {}),
       // A write-up also sees what failed, what ruled one out, and the short labels its facets give (ready-made groups).
       ...(failedF(o.id).length ? { failed: failedF(o.id) } : {}),
@@ -142,6 +146,8 @@ export function writerInputs(nb: Notebook, entries: readonly NotebookEntry[], st
       ...(meeting && Object.keys(meeting).length ? { meeting } : {}),
       // A site review (ADR-0107): how the page reads, from its read step; the answer is the verdict, with up to 3 changes.
       ...(nb.siteRead && step.shape === 'answer' ? { siteReview: siteReviewInput(nb) } : {}),
+      // They asked sua to choose: the write-up is a recommendation (buy, runner-up, skip), ranked once, here.
+      ...(recommends ? { recommend: true, today: new Date().toISOString().slice(0, 10), checks: nb.checks } : {}),
       // A question in parts (ADR-0106): the answer covers each, then concludes across them.
       ...(nb.parts?.length && step.shape === 'answer' ? { parts: nb.parts.map((p) => ({ part: p.id, question: p.question })) } : {}),
       // A runbook's page: its answer is written as one (steps with how, what you'll see and if not; something to copy).
@@ -224,8 +230,11 @@ export async function writeBriefing(ctx: Ctx, store: NotebookStore, notebookId: 
       const cleaned = cleanAnswer(raw, ids, nb.statement || nb.title, NOTEBOOK_WRITER_ID, undefined, { criteria: nb.criteria.map((c) => c.text), amounts: notebookAmounts(nb), ...(nb.briefOn && step.shape === 'answer' ? { briefing: briefingRules(nb, entries) } : {}) });
       if (!cleaned) return [`${NOTEBOOK_WRITER_ID}: no ${step.shape === 'writeup' ? 'write-up' : 'answer'} came back`];
       // A site review: its changes checked against the page, and its parts laid out in code from the read (ADR-0107).
-      const answer = nb.siteRead && step.shape === 'answer' ? withSiteReview(cleaned, raw, nb, entries) : cleaned;
+      const reviewed = nb.siteRead && step.shape === 'answer' ? withSiteReview(cleaned, raw, nb, entries) : cleaned;
+      // A recommendation: its picks checked against the notebook, and its confidence capped by what's open about the buy.
+      const answer = step.shape === 'writeup' && asksForPick(nb) ? withPick(reviewed, raw, nb, entries) : reviewed;
       store.setAnswer(nb.id, answer);
+      if (answer.pick) return [`wrote the recommendation (${answer.confidence} confidence; facts ${answer.pick.facts?.confidence ?? 'not rated'}): ${answer.pick.buy ? `buy ${answer.pick.buy.name}` : 'no buy'}${answer.pick.runnerUp ? `, runner-up ${answer.pick.runnerUp.name}` : ''}${answer.pick.skip?.length ? `, skip ${String(answer.pick.skip.length)}` : ''}`];
       const parts = (answer.sections ?? []).map((x) => x.title.toLowerCase());
       return [`wrote the ${step.shape === 'writeup' ? 'write-up' : 'answer'} (${answer.confidence} confidence) with ${String(answer.findings.length)} finding${answer.findings.length === 1 ? '' : 's'}${parts.length ? `, and ${parts.join(', ')}` : ''}`];
     }
@@ -295,6 +304,67 @@ export async function strikePoints(ctx: Ctx, store: NotebookStore, notebookId: s
     return [struck, `${NOTEBOOK_WRITER_ID}: ${err instanceof Error ? err.message.slice(0, 120) : 'it failed'}`];
   }
 }
+
+const LEVELS = ['low', 'medium', 'high'] as const;
+
+/**
+ * An answer as a recommendation: the writer's picks kept only where they
+ * name an option of the notebook (the buy and the runner-up ones still in
+ * the running, and different), its confidence capped by what isn't
+ * confirmed about the buy (the checks it hasn't passed, and what the writer
+ * listed as unverified), the facts' confidence kept apart from it, the pick
+ * laid out first as a part of its own, and a Sold prices part that says so
+ * when there are none. An answer once said "fairly sure" with the pick's
+ * availability and era both unconfirmed. Pure.
+ */
+export function withPick(answer: NotebookAnswer, raw: unknown, nb: Notebook, entries: readonly NotebookEntry[]): NotebookAnswer {
+  const v = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+  const p = (v.pick && typeof v.pick === 'object' ? v.pick : {}) as Record<string, unknown>;
+  const options = new Map(entries.filter((e) => e.kind === 'option').map((e) => [e.id, e]));
+  const view = new Map(notebookViewData(nb, entries).notebook.options.map((o) => [o.id, o]));
+  const one = (x: unknown, running: boolean): NotebookPickOne | undefined => {
+    const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    const e = typeof o.id === 'string' ? options.get(o.id) : undefined;
+    if (!e || (running && e.ruledOut)) return undefined;
+    const unverified = (Array.isArray(o.unverified) ? o.unverified : []).map(text).filter(Boolean).map((u) => u.slice(0, 120)).slice(0, 6);
+    return { id: e.id, name: e.title.slice(0, 120), why: text(o.why).slice(0, 300), ...(unverified.length ? { unverified } : {}) };
+  };
+  const buy = one(p.buy, true);
+  const second = one(p.runner_up ?? p.runnerUp, true);
+  const runnerUp = second && second.id !== buy?.id ? second : undefined;
+  const skip = (Array.isArray(p.skip) ? p.skip : []).map((x) => one(x, false)).filter((x): x is NotebookPickOne => !!x && x.id !== buy?.id && x.id !== runnerUp?.id).slice(0, 4);
+  const fc = LEVELS.find((c) => c === text(p.facts_confidence ?? p.factsConfidence).toLowerCase());
+  const factsBasis = text(p.facts_basis ?? p.factsBasis).slice(0, 240);
+  // What's open about the buy: the notebook's checks it hasn't passed, and what the writer says isn't confirmed.
+  const unpassed = buy ? nb.checks.filter((c) => !(view.get(buy.id)?.checked ?? []).includes(c)) : [];
+  const openAbout = buy ? [...new Set([...(buy.unverified ?? []), ...unpassed.map((c) => `not confirmed: ${c}`)])] : [];
+  const cap = !buy ? 'low' : openAbout.length >= 2 ? 'low' : openAbout.length === 1 ? 'medium' : 'high';
+  const confidence = LEVELS[Math.min(LEVELS.indexOf(answer.confidence), LEVELS.indexOf(cap))];
+  const capped = confidence !== answer.confidence
+    ? (buy ? `Lowered from ${answer.confidence}: ${String(openAbout.length)} thing${openAbout.length === 1 ? '' : 's'} about the buy ${openAbout.length === 1 ? 'isn’t' : 'aren’t'} confirmed.` : `Lowered from ${answer.confidence}: nothing is recommended to buy.`)
+    : undefined;
+  const pick: NotebookPick = {
+    ...(buy ? { buy: openAbout.length ? { ...buy, unverified: openAbout.slice(0, 8) } : buy } : {}),
+    ...(runnerUp ? { runnerUp } : {}), ...(skip.length ? { skip } : {}),
+    ...(fc ? { facts: { confidence: fc, ...(factsBasis ? { basis: factsBasis } : {}) } } : {}),
+    ...(capped ? { capped } : {}),
+  };
+  const line = (label: string, o: NotebookPickOne) => ({ text: `${label}: ${o.name}`, ...(o.why || o.unverified?.length ? { detail: [o.why, o.unverified?.length ? `Not confirmed: ${o.unverified.join('; ')}.` : ''].filter(Boolean).join(' ') } : {}), from: [o.id] });
+  const items = [...(buy ? [line('Buy', pick.buy!)] : []), ...(runnerUp ? [line('Runner-up', runnerUp)] : []), ...skip.map((o) => line('Skip', o))];
+  const writers = (answer.sections ?? []).filter((x) => x.key !== PICK_KEY && !/^the (?:pick|top three)\b/i.test(x.title));
+  // Sold prices or the plain statement that none were found: asking prices are never left to stand in for them.
+  const sold = writers.some((x) => /\bsold\b/i.test(x.title)) ? [] : [{ kind: 'text' as const, title: 'Sold prices', body: 'No sold prices were found, so the prices here are asking prices only.' }];
+  const sections = [
+    ...(items.length ? [{ kind: 'steps' as const, title: 'The pick', key: PICK_KEY, place: 'lead' as const, gist: buy ? `Buy ${buy.name}`.slice(0, 80) : 'None is a buy yet', items }] : []),
+    ...writers, ...sold,
+  ];
+  // The two ratings, each named: the recommendation's is the answer's own; the facts' rides in the basis.
+  const basis = [`Recommendation: ${answer.basis ?? ''}`.trim(), capped ?? '', fc ? `Facts: ${fc}${factsBasis ? ` (${factsBasis.replace(/\.$/, '')})` : ''}.` : ''].filter((x) => x && x !== 'Recommendation:').join(' ');
+  return { ...answer, confidence, ...(basis ? { basis } : {}), pick, sections };
+}
+
+/** The key of the part a recommendation's pick is laid out in. */
+export const PICK_KEY = 'pick';
 
 /** What the writer is told about the page a site review is of: the read, and the rules for its changes (ADR-0107). */
 export function siteReviewInput(nb: Notebook): Record<string, unknown> {
