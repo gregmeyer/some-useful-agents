@@ -124,12 +124,12 @@ mcpCommand
   .option('--print', "Change nothing: print the config entry and the command instead")
   .action(async (options: { client: string; name: string; print?: boolean }) => {
     const { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, realpathSync } = await import('node:fs');
-    const { dirname } = await import('node:path');
+    const { dirname, join } = await import('node:path');
     const { homedir } = await import('node:os');
     const { spawnSync } = await import('node:child_process');
     const { stdioDataDirProblem } = await import('@some-useful-agents/mcp-server');
     const { NotebookRequestStore } = await import('@some-useful-agents/core');
-    const { claudeCodeAddArgs, desktopConfigPath, mergeDesktopConfig, shellLine, stableNode, stdioEntry } = await import('../mcp-connect.js');
+    const { CLASH_NAME, claudeCodeAddArgs, desktopConfigPath, extensionWithName, mergeDesktopConfig, shellLine, stableNode, stdioEntry } = await import('../mcp-connect.js');
     if (!['desktop', 'code', 'both'].includes(options.client)) { ui.fail(`--client is desktop, code or both, not "${options.client}".`); process.exit(1); }
     const config = loadConfig();
     const dataDir = getDataRoot(config);
@@ -156,13 +156,18 @@ mcpCommand
         if (options.client === 'desktop') process.exit(1);
       } else {
         const current = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
-        const merged = mergeDesktopConfig(current, options.name, entry);
+        // An extension installed under this name (even turned off) makes Desktop refuse a config entry with it: use another.
+        const installs = join(dirname(path), 'extensions-installations.json');
+        const clash = extensionWithName(existsSync(installs) ? readFileSync(installs, 'utf8') : undefined, options.name);
+        const desktopName = clash ? (options.name === CLASH_NAME ? `${CLASH_NAME}-local` : CLASH_NAME) : options.name;
+        if (clash) ui.info(`Claude Desktop has an extension called "${options.name}" installed (${clash}), and refuses a second server by that name, so this one is called "${desktopName}". Turn the extension off in Settings → Extensions so its tools don't show twice.`);
+        const merged = mergeDesktopConfig(current, desktopName, entry);
         if ('error' in merged) {
           ui.fail(`Left ${path} alone: ${merged.error}. Add this to it by hand:`);
-          console.log(JSON.stringify({ mcpServers: { [options.name]: entry } }, null, 2));
+          console.log(JSON.stringify({ mcpServers: { [desktopName]: entry } }, null, 2));
           process.exit(1);
         }
-        if (merged.same) ui.ok(`Claude Desktop already has "${options.name}".`);
+        if (merged.same) ui.ok(`Claude Desktop already has "${desktopName}".`);
         else {
           if (current !== undefined) {
             const backup = `${path}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`;
@@ -170,7 +175,7 @@ mcpCommand
             ui.info(`Kept the old config at ${backup}.`);
           } else mkdirSync(dirname(path), { recursive: true });
           writeFileSync(path, merged.text);
-          ui.ok(`${merged.replaced ? 'Updated' : 'Added'} "${options.name}" in Claude Desktop. Quit and reopen Claude Desktop to load it.`);
+          ui.ok(`${merged.replaced ? 'Updated' : 'Added'} "${desktopName}" in Claude Desktop. Quit and reopen Claude Desktop to load it.`);
         }
         done.push('Claude Desktop');
       }
