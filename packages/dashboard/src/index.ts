@@ -64,6 +64,7 @@ import { attachChatSocket } from './lib/chat-socket.js';
 import { boardsRouter } from './routes/boards.js';
 import { reportInterruptedBoardBuilds, startQueuedBoardBuilds, watchQueuedBoardBuilds } from './lib/board-build.js';
 import { failInterruptedNotebookRequests, startQueuedNotebookRequests, watchQueuedNotebookRequests } from './lib/notebook-request.js';
+import { watchQueuedReplies } from './lib/mcp-replies.js';
 import { buildTryRouter } from './routes/build-try.js';
 import { metricsPlannerRouter } from './routes/metrics-planner.js';
 import { runMutationsRouter } from './routes/run-mutations.js';
@@ -312,6 +313,8 @@ export function buildDashboardApp(ctx: DashboardContext): Application {
   // Notebooks the MCP server's notebook-create queued: made here.
   failInterruptedNotebookRequests(ctx);
   if (ctx.live) { inBackground(ctx, 'startQueuedNotebookRequests', Promise.allSettled(startQueuedNotebookRequests(ctx))); (ctx.stopOnClose ??= []).push(watchQueuedNotebookRequests(ctx)); }
+  // Replies sent from Claude (sua-reply): put in their threads here, where sua can answer them.
+  if (ctx.live) (ctx.stopOnClose ??= []).push(watchQueuedReplies(ctx));
   app.use(buildTryRouter);
   app.use(metricsPlannerRouter);
   app.use(runMutationsRouter);

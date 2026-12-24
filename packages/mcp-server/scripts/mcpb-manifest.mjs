@@ -11,6 +11,7 @@ export const MANIFEST_TOOLS = [
   { name: 'sua-open', description: 'Open a panel on all your answers or threads, with one in full beside them.' },
   { name: 'sua-suggest-tags', description: 'Suggest tags for answers, each with a reason; nothing saves until you press Apply.' },
   { name: 'sua-ask', description: 'Start a new answer: sua researches your question and writes a checked answer (needs sua running).' },
+  { name: 'sua-reply', description: 'Reply to an inbox thread in your words; sua answers in the thread (needs sua running).' },
   { name: 'sua-add-note', description: 'Add your note to an answer, one undo away.' },
   { name: 'sua-undo', description: 'Undo one change made from Claude by its undo ID.' },
 ];

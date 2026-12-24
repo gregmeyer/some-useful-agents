@@ -9,7 +9,10 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 export type McpBatchStatus = 'proposed' | 'applied' | 'undone' | 'expired';
-export type McpBatchKind = 'tags' | 'note' | 'ask';
+export type McpBatchKind = 'tags' | 'note' | 'ask' | 'reply';
+
+/** How long a reply sent from Claude waits for the dashboard to deliver it before it's dropped. */
+export const MCP_REPLY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface McpBatch {
   id: string;
@@ -83,6 +86,34 @@ export class McpBatchStore {
   /** The undo batch of an answer asked for from Claude (sua-ask), by its request. */
   forRequest(requestId: string): McpBatch | undefined {
     const r = this.db.prepare("SELECT id FROM mcp_batches WHERE kind = 'ask' AND json_extract(payload_json, '$.requestId') = ? ORDER BY created_at DESC LIMIT 1").get(requestId) as { id: string } | undefined;
+    return r ? this.get(r.id) : undefined;
+  }
+
+  /**
+   * Replies sent from Claude (sua-reply) that the dashboard hasn't put in
+   * their threads yet, oldest first. The MCP server runs no agents, so a
+   * reply waits here for the dashboard, which adds it and has sua answer.
+   */
+  queuedReplies(): McpBatch[] {
+    const rows = this.db.prepare("SELECT id FROM mcp_batches WHERE kind = 'reply' AND status = 'applied' AND json_extract(payload_json, '$.state') = 'queued' ORDER BY created_at").all() as Array<{ id: string }>;
+    return rows.map((r) => this.get(r.id)).filter((b): b is McpBatch => !!b);
+  }
+
+  /** Mark a queued reply delivered (`sent`) or given up on (`dropped`, with why). False when it's no longer queued (undone, or settled already), so it's never delivered twice. */
+  settleReply(id: string, state: 'sent' | 'dropped', why?: string, now = Date.now()): boolean {
+    const r = this.db.prepare(`UPDATE mcp_batches SET payload_json = json_set(payload_json, '$.state', ?, '$.settledAt', ?, '$.why', ?)
+      WHERE id = ? AND kind = 'reply' AND status = 'applied' AND json_extract(payload_json, '$.state') = 'queued'`).run(state, now, why ?? null, id);
+    return Number(r.changes) === 1;
+  }
+
+  /** A reply marked sent that its thread then refused (the thread is gone): recorded as dropped, with why. */
+  dropSentReply(id: string, state: 'dropped', why: string): void {
+    this.db.prepare("UPDATE mcp_batches SET payload_json = json_set(payload_json, '$.state', ?, '$.why', ?) WHERE id = ? AND kind = 'reply'").run(state, why, id);
+  }
+
+  /** The latest reply sent from Claude to a thread since `since` (not undone), if any. */
+  replyFor(threadId: string, since = 0): McpBatch | undefined {
+    const r = this.db.prepare("SELECT id FROM mcp_batches WHERE kind = 'reply' AND status = 'applied' AND json_extract(payload_json, '$.threadId') = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 1").get(threadId, since) as { id: string } | undefined;
     return r ? this.get(r.id) : undefined;
   }
 
