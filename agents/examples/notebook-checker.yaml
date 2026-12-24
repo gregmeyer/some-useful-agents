@@ -7,7 +7,7 @@
 # notebook's check step (dashboard lib/notebook-steps.ts); never proposed in
 # triage.
 #
-#   judge (own facts, no web) ── pending ── web (research-fanout, 3 at once) ── verify ── look ── finish
+#   judge (own facts, no web) ── pending ── web (research-fanout, 5 at once) ── verify ── look ── finish
 #
 # A quote that isn't on the page as downloaded (a page that needs a browser
 # to show its text) gets a second look: a screenshot of the page, read by a
@@ -16,7 +16,7 @@
 #
 # Most checks are settled by an option's own facts and notes, so a model
 # judges those first with no tools. Only the checks still unknown go to the
-# web, one small research run per option, three at a time, each with its own
+# web, one small research run per option, five at a time, each with its own
 # time limit (one long node over every option used to time out).
 
 id: notebook-checker

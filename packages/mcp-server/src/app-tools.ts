@@ -166,7 +166,9 @@ export function waitStamp(ref: { kind: string; id: string }, o: Pick<AppToolsOpt
   // Just made, its first step about to start: still coming.
   const starting = state === 'not started' && now - Date.parse(nb.createdAt) < 120_000;
   if (state !== 'researching' && !starting) return undefined;
-  return `nb:${nb.id}:${(nb.steps ?? []).map((st) => `${st.status}/${String(st.tries)}/${st.note ?? ''}`).join('|')}:${notebookWritten(nb) ? 'w' : ''}`;
+  // What it has learned about who or what it's on counts as news too: the first facts land mid-step, a minute before the step ends.
+  const known = (nb.about?.person?.facts.length ?? 0) + (nb.about?.company?.facts.length ?? 0);
+  return `nb:${nb.id}:${(nb.steps ?? []).map((st) => `${st.status}/${String(st.tries)}/${st.note ?? ''}`).join('|')}:${String(known)}:${notebookWritten(nb) ? 'w' : ''}`;
 }
 
 /** Wait until an answer being made has news, it ends, or `seconds` pass. A state that looks ended is looked at twice: between two steps nothing runs for a moment. */

@@ -1,12 +1,12 @@
 # Research Fanout — research many things (companies, angles, questions)
 # without one long step timing out. Each thing is its own small
-# `research-one` run, three at a time, with its own time and turn limits;
+# `research-one` run, five at a time, with its own time and turn limits;
 # one that runs long or fails is marked "didn't finish" and the rest still
 # come back. Agents call this (agent-invoke) instead of one llm node over a
 # whole list, or copies of the same gather node (sibling nodes run one after
-# another; this runs three at once):
+# another; this runs five at once):
 #
-#   items ── plan (only with no ITEMS) ── pick ── research (loop, 3 at once) ── merge
+#   items ── plan (only with no ITEMS) ── pick ── research (loop, 5 at once) ── merge
 #
 # Run:
 #   sua workflow run research-fanout --input ITEMS="Ramp (ramp.com), Brex, Mercury" \
@@ -168,7 +168,7 @@ nodes:
       print(json.dumps({"items": items, "skipped": given.get("skipped") or []}))
       PY
 
-  # 4. Each item its own small run, three at a time. A failed one is null.
+  # 4. Each item its own small run, five at a time (five options to check used to take two rounds of three). A failed one is null.
   - id: research
     type: loop
     dependsOn: [pick]
@@ -176,7 +176,7 @@ nodes:
       over: items
       agentId: research-one
       maxIterations: 20
-      concurrency: 3
+      concurrency: 5
       inputMapping:
         SUBJECT: "$item.subject"
         CONTEXT: "$item.context"
