@@ -116,7 +116,7 @@ describe('who sees the tools that save', () => {
   };
 
   it('over stdio, a client that draws app pages gets Apply and suggestions; any other client gets neither', async () => {
-    expect(await names(createAppServer(stores()), UI)).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-app-picture', 'sua-reply', 'sua-suggest-tags', 'sua-app-apply', 'sua-undo', 'sua-add-note']);
+    expect(await names(createAppServer(stores()), UI)).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-app-picture', 'sua-reply', 'sua-app-act', 'sua-suggest-tags', 'sua-app-apply', 'sua-undo', 'sua-add-note']);
     expect(await names(createAppServer(stores()), {})).toEqual(['sua-find', 'sua-open', 'sua-show', 'sua-reply', 'sua-undo', 'sua-add-note']);
   });
 

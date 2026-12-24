@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 export type McpBatchStatus = 'proposed' | 'applied' | 'undone' | 'expired';
-export type McpBatchKind = 'tags' | 'note' | 'ask' | 'reply';
+export type McpBatchKind = 'tags' | 'note' | 'ask' | 'reply' | 'act';
 
 /** How long a reply sent from Claude waits for the dashboard to deliver it before it's dropped. */
 export const MCP_REPLY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -109,6 +109,29 @@ export class McpBatchStore {
   /** A reply marked sent that its thread then refused (the thread is gone): recorded as dropped, with why. */
   dropSentReply(id: string, state: 'dropped', why: string): void {
     this.db.prepare("UPDATE mcp_batches SET payload_json = json_set(payload_json, '$.state', ?, '$.why', ?) WHERE id = ? AND kind = 'reply'").run(state, why, id);
+  }
+
+  /**
+   * Presses on the thread card in Claude (Run or Skip on a proposed action)
+   * that the dashboard hasn't carried out yet, oldest first. Queued the same
+   * way a reply is: the dashboard is what runs things.
+   */
+  queuedActs(): McpBatch[] {
+    const rows = this.db.prepare("SELECT id FROM mcp_batches WHERE kind = 'act' AND status = 'applied' AND json_extract(payload_json, '$.state') = 'queued' ORDER BY created_at").all() as Array<{ id: string }>;
+    return rows.map((r) => this.get(r.id)).filter((b): b is McpBatch => !!b);
+  }
+
+  /** Mark a queued press carried out (`done`, with what happened) or given up on (`dropped`). False when it's no longer queued, so it's never carried out twice. */
+  settleAct(id: string, state: 'done' | 'dropped', why?: string, now = Date.now()): boolean {
+    const r = this.db.prepare(`UPDATE mcp_batches SET payload_json = json_set(payload_json, '$.state', ?, '$.settledAt', ?, '$.why', ?)
+      WHERE id = ? AND kind = 'act' AND status = 'applied' AND json_extract(payload_json, '$.state') = 'queued'`).run(state, now, why ?? null, id);
+    return Number(r.changes) === 1;
+  }
+
+  /** The latest thing done to a thread from Claude since `since` (a reply, or a press on its card), if any: sua's answer to it is worth waiting for. */
+  changeFor(threadId: string, since = 0): McpBatch | undefined {
+    const r = this.db.prepare("SELECT id FROM mcp_batches WHERE kind IN ('reply', 'act') AND status = 'applied' AND json_extract(payload_json, '$.threadId') = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 1").get(threadId, since) as { id: string } | undefined;
+    return r ? this.get(r.id) : undefined;
   }
 
   /** The latest reply sent from Claude to a thread since `since` (not undone), if any. */

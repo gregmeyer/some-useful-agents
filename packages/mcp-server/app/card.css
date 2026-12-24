@@ -123,3 +123,8 @@ body {
 .pic-tabs .btn.on { border-color: var(--sua-teal); color: var(--sua-teal); }
 /* What isn't met yet, on a draft. */
 .open-list { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+
+.proposed .actions { margin-top: 6px; flex-wrap: wrap; }
+.proposed .actions .btn { white-space: nowrap; }
+.reply { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; flex-wrap: wrap; }
+.reply textarea { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--color-border-primary, var(--sua-border)); border-radius: 6px; background: transparent; color: inherit; resize: vertical; }

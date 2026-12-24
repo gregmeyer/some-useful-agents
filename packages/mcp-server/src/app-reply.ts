@@ -14,9 +14,10 @@
  * settings, as it would had they typed it.
  */
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/server';
+import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
 import type { InboxStore, McpBatch, McpBatchStore, NotebookRequestStore } from '@some-useful-agents/core';
-import { DATA_FENCE, itemId, parseItemId } from './app-ids.js';
+import { CARD_URI, DATA_FENCE, itemId, parseItemId } from './app-ids.js';
 
 export const REPLY_MAX = 2000;
 /** The same words to the same thread within this long are one reply (a retried call). */
@@ -85,6 +86,45 @@ export function registerReplyTool(server: McpServer, o: ReplyOptions): void {
       if (again && String(again.payload.body ?? '') === words && again.payload.state !== 'dropped') return out(again, `Already sent to ${tid} (undo ${again.id}).`);
       const batch = o.batches.record('reply', { threadId: m.id, body: words, state: 'queued' });
       return out(batch, `Sent your reply to ${tid} (undo ${batch.id}).`);
+    },
+  );
+}
+
+/**
+ * sua-app-act: the thread card's Run and Skip (ADR-0118). Only the card
+ * calls it (visibility ["app"]), when the person presses a button on an
+ * action sua proposed, so the model never sees a tool that runs one. It
+ * queues the press; the dashboard carries it out as the same press in sua.
+ */
+export function registerActTool(server: McpServer, o: Pick<ReplyOptions, 'inbox' | 'batches' | 'requests'>): RegisteredTool {
+  return registerAppTool(server,
+    'sua-app-act',
+    {
+      title: 'Run or skip a proposed action',
+      description: 'The thread card\'s Run and Skip: the user\'s press on an action sua proposed. Only the card calls it.',
+      inputSchema: {
+        id: z.string().max(200),
+        rid: z.string().max(100),
+        do: z.enum(['run', 'skip']),
+      },
+      _meta: { ui: { resourceUri: CARD_URI, visibility: ['app'] } },
+    },
+    async ({ id, rid, do: what }) => {
+      const ref = parseItemId(id);
+      const m = ref?.kind === 'inbox' ? o.inbox.get(ref.id) : undefined;
+      if (!m) return fail('That thread is gone.');
+      const r = o.inbox.listResponses(m.id).find((x) => x.id === rid);
+      let meta: { kind?: string; status?: string; ctaLabel?: string } = {};
+      try { meta = r?.metaJson ? JSON.parse(r.metaJson) as typeof meta : {}; } catch { /* not an action */ }
+      if (!r || meta.kind !== 'action') return fail('That action is gone.');
+      if (meta.status !== 'proposed') return fail(`That action is no longer waiting (it's ${meta.status ?? 'done'}).`);
+      if (!(o.requests?.watched() ?? true)) return fail('sua isn\'t running, so it can\'t be done now. Open sua and press again.');
+      const batch = o.batches.record('act', { threadId: m.id, responseId: rid, do: what, state: 'queued' });
+      const label = clip(meta.ctaLabel ?? 'the action', 60);
+      return {
+        content: [text(`The user pressed ${what === 'run' ? 'Run' : 'Skip'} on "${label}" in ${itemId('inbox', m.id)}. sua ${what === 'run' ? 'is running it' : 'skipped it'}.`)],
+        structuredContent: { view: 'acted', id: itemId('inbox', m.id), did: what, label, batchId: batch.id },
+      };
     },
   );
 }

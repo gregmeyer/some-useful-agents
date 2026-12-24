@@ -1296,6 +1296,44 @@ inboxRouter.post('/inbox/:id/summarize', (req: Request, res: Response) => {
 // Sub-agent actions — run / skip a proposed action
 // ════════════════════════════════════════════════════════════════
 
+/**
+ * Your press of Run on a proposed action card: claims it (proposed →
+ * running, so two presses never start it twice) and starts it in the
+ * background. Shared by POST /inbox/:id/actions/:rid/run and a press on the
+ * thread card in Claude (lib/mcp-replies.ts).
+ */
+export function runActionCard(ctx: ReturnType<typeof getContext>, id: string, rid: string): 'started' | 'not-pending' | 'missing' {
+  const response = ctx.inboxStore?.getResponse(rid);
+  const meta = response ? parseActionMeta(response) : null;
+  if (!ctx.inboxStore || !response || response.messageId !== id || !meta) return 'missing';
+  if (meta.status !== 'proposed') return 'not-pending';
+  // Atomically claim the action: proposed → running. If a concurrent
+  // request beat us to it the UPDATE's status WHERE clause fails to match.
+  const startedAt = Date.now();
+  const runningMeta: InboxActionMeta = { ...meta, status: 'running', startedAt, approvedBy: 'operator' };
+  if (!ctx.inboxStore.transitionActionStatus(rid, 'proposed', JSON.stringify(runningMeta))) return 'not-pending';
+  publishInboxEvent(ctx, id, 'action:status', { responseId: rid, status: 'running', agentId: meta.agentId, startedAt });
+  // Fire-and-forget; the modal polls /fragment for state.
+  inBackground(ctx, 'runProposedAction', runProposedAction(ctx, id, response, runningMeta).catch((err) => {
+    process.stderr.write(`[inbox-triage] action ${rid} crashed: ${(err as Error)?.message ?? err}\n`);
+  }));
+  return 'started';
+}
+
+/** Your press of Skip on a proposed action card: the same claim, to skipped. No re-fire of triage. */
+export function skipActionCard(ctx: ReturnType<typeof getContext>, id: string, rid: string): 'skipped' | 'not-pending' | 'missing' {
+  const response = ctx.inboxStore?.getResponse(rid);
+  const meta = response ? parseActionMeta(response) : null;
+  if (!ctx.inboxStore || !response || response.messageId !== id || !meta) return 'missing';
+  if (meta.status !== 'proposed') return 'not-pending';
+  const skippedMeta: InboxActionMeta = { ...meta, status: 'skipped', skippedBy: 'operator', endedAt: Date.now() };
+  if (!ctx.inboxStore.transitionActionStatus(rid, 'proposed', JSON.stringify(skippedMeta))) return 'not-pending';
+  publishInboxEvent(ctx, id, 'action:status', { responseId: rid, status: 'skipped', agentId: meta.agentId, endedAt: skippedMeta.endedAt });
+  // Its last card skipped, a thread that asks nothing else stops waiting on you.
+  settleWaitingThread(ctx, id);
+  return 'skipped';
+}
+
 inboxRouter.post('/inbox/:id/actions/:rid/run', async (req: Request, res: Response) => {
   const ctx = getContext(req.app.locals);
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
@@ -1319,36 +1357,12 @@ inboxRouter.post('/inbox/:id/actions/:rid/run', async (req: Request, res: Respon
   // card reflects its current state. Returning 204/303 keeps the
   // operator experience forgiving: rage-clicking the Run button can't
   // fire the sub-agent twice and can't surface error toasts.
-  if (meta.status !== 'proposed') {
+  if (runActionCard(ctx, id, rid) !== 'started') {
     if (isAjax(req)) { res.status(204).end(); return; }
     res.redirect(303, `${detailUrl}?ok=${encodeURIComponent('Already in progress.')}`);
     return;
   }
-
-  // Atomically claim the action: proposed → running. If a concurrent
-  // request beat us to it the UPDATE's status WHERE clause fails to
-  // match — same idempotent treatment as the check above (the action
-  // is now running on someone else's behalf; we're done).
-  const startedAt = Date.now();
-  const runningMeta: InboxActionMeta = { ...meta, status: 'running', startedAt, approvedBy: 'operator' };
-  const claimed = ctx.inboxStore.transitionActionStatus(rid, 'proposed', JSON.stringify(runningMeta));
-  if (!claimed) {
-    if (isAjax(req)) { res.status(204).end(); return; }
-    res.redirect(303, `${detailUrl}?ok=${encodeURIComponent('Already in progress.')}`);
-    return;
-  }
-  publishInboxEvent(ctx, id, 'action:status', {
-    responseId: rid,
-    status: 'running',
-    agentId: meta.agentId,
-    startedAt,
-  });
-
   if (isAjax(req)) { res.status(204).end(); }
-  // Fire-and-forget; the modal polls /fragment for state.
-  inBackground(ctx, 'runProposedAction', runProposedAction(ctx, id, response, runningMeta).catch((err) => {
-    process.stderr.write(`[inbox-triage] action ${rid} crashed: ${(err as Error)?.message ?? err}\n`);
-  }));
   if (!isAjax(req)) {
     res.redirect(303, `${detailUrl}?ok=${encodeURIComponent('Action started.')}`);
   }
@@ -1381,27 +1395,11 @@ inboxRouter.post('/inbox/:id/actions/:rid/skip', (req: Request, res: Response) =
   // (running / completed / failed) → no-op, no error. Skipping a
   // running action is intentionally a no-op (would race with the
   // sub-agent); operator can dismiss the message instead.
-  if (meta.status !== 'proposed') {
+  if (skipActionCard(ctx, id, rid) !== 'skipped') {
     if (isAjax(req)) { res.status(204).end(); return; }
     res.redirect(303, `${detailUrl}?ok=${encodeURIComponent('Action is no longer pending.')}`);
     return;
   }
-  // Atomic claim — same race-free transition as /run uses.
-  const skippedMeta: InboxActionMeta = { ...meta, status: 'skipped', skippedBy: 'operator', endedAt: Date.now() };
-  const claimed = ctx.inboxStore.transitionActionStatus(rid, 'proposed', JSON.stringify(skippedMeta));
-  if (!claimed) {
-    if (isAjax(req)) { res.status(204).end(); return; }
-    res.redirect(303, `${detailUrl}?ok=${encodeURIComponent('Action is no longer pending.')}`);
-    return;
-  }
-  publishInboxEvent(ctx, id, 'action:status', {
-    responseId: rid,
-    status: 'skipped',
-    agentId: meta.agentId,
-    endedAt: skippedMeta.endedAt,
-  });
-  // Its last card skipped, a thread that asks nothing else stops waiting on you.
-  settleWaitingThread(ctx, id);
   if (isAjax(req)) { res.status(204).end(); return; }
   res.redirect(303, `${detailUrl}?ok=${encodeURIComponent('Skipped.')}`);
 });

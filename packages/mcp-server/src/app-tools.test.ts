@@ -181,7 +181,14 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
     const found = await call('sua-find', { kind: 'inbox', q: 'offline claim' });
     const id = (found.structuredContent!.items as Array<{ id: string }>)[0]!.id;
     const out = await call('sua-show', { id });
-    expect(out.content[0]!.text).toContain('sua proposes 1 action (shown only; run them in sua)');
+    const said = out.content[0]!.text;
+    expect(said).toContain("sua proposes 1 action, waiting for the user's press.");
+    // It says outright what the person can do from here, before the fenced data: reply through Claude, press in sua.
+    expect(said).toContain('What the user can do from here');
+    // This server has no way to save (no change ledger), so it offers no reply; app-reply.test.ts covers the one that does.
+    expect(said).not.toContain('sua-reply');
+    expect(said).toContain("- Run or skip the proposed action: that is their own press in sua, at http");
+    expect(said.indexOf('What the user can do from here')).toBeLessThan(said.indexOf(DATA_FENCE));
     expect(out.structuredContent).toMatchObject({ view: 'thread', proposed: [{ label: 'Look for a review' }] });
   });
 
