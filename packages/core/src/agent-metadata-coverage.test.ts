@@ -93,6 +93,7 @@ export const METADATA_EXEMPT_AGENT_IDS: Readonly<Record<string, string>> = {
   'notebook-checker': 'notebook only: checks options against the notebook\'s checks in a check step, never proposed',
   'notebook-finder': 'notebook only: a find step without its own agent, several narrow searches at once, never proposed',
   'notebook-find-one': 'notebook-finder only: one of its searches, never proposed',
+  'notebook-look-one': 'notebook-checker only: its second look at one page, never proposed',
   'research-one': 'research-fanout only: researches one item of its list, never proposed',
   'research-fanout': 'the shared research-many-things agent others call (agent-invoke); per-item findings, never an answer',
   'web-search-links': 'the shared web search other agents call (agent-invoke); returns links, never an answer',

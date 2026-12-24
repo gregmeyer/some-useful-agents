@@ -7,7 +7,7 @@
 # notebook's check step (dashboard lib/notebook-steps.ts); never proposed in
 # triage.
 #
-#   judge (own facts, no web) ── pending ── web (research-fanout, 5 at once) ── verify ── look ── finish
+#   judge (own facts, no web) ── pending ── web (research-fanout, 5 at once) ── verify ── look (notebook-look-one, 4 at once) ── finish
 #
 # A quote that isn't on the page as downloaded (a page that needs a browser
 # to show its text) gets a second look: a screenshot of the page, read by a
@@ -330,36 +330,21 @@ nodes:
 
   # 5. A second look at the pages whose quote code couldn't find in their
   #    downloaded text: a screenshot of each, read by a model that sees it.
+  #    One small run per page (notebook-look-one), all four at once: one
+  #    model looking at them in turn took 40 to 90 seconds of every try.
+  #    A look that fails is null: its check stays open.
   - id: look
-    type: llm-prompt
-    # A worker node: Claude's mid tier is enough here (ADR-0104). Other providers run it on their own model.
-    model: sonnet
+    type: loop
     dependsOn: [verify]
     onlyIf: { upstream: verify, field: any_second_look, equals: true }
-    tools: [web-screenshot]
-    maxTurns: 8
-    timeout: 300
-    prompt: |
-      Code couldn't find these quotes in the text of their pages (some pages
-      only show their text in a browser). Look at each page yourself:
-
-      {{upstream.verify.second_look}}
-
-      For each item, call web-screenshot once with its url and full_page true,
-      then look at the picture(s). "seen" is true only when the page shows
-      the quote's words, or plainly states the same fact. When it doesn't,
-      or you couldn't see a picture, "seen" is false. "blocked" is true when
-      the picture shows the site refusing a browser (an access-denied,
-      "verify you are human" or bot-check page) instead of the page itself.
-      "shown" is the words
-      on the page that show it, as they appear (empty when not seen).
-      "proof" is the address the tool gave for the picture, exactly as it
-      wrote it (/runs/…/files/….png).
-
-      Reply with only this, as valid JSON:
-      <seen>
-      [{"i": 0, "seen": true, "blocked": false, "shown": "", "proof": "/runs/…/files/….png"}]
-      </seen>
+    loopConfig:
+      over: second_look
+      agentId: notebook-look-one
+      maxIterations: 4
+      concurrency: 4
+      inputMapping:
+        URL: "$item.url"
+        QUOTE: "$item.quote"
 
   # 6. What's kept: verify's ticks and rulings, plus each check the second
   #    look saw on its page (ticked, with the screenshot as evidence).
@@ -377,7 +362,25 @@ nodes:
       facts = {f["id"]: f for f in v.get("facts") or [] if isinstance(f, dict) and f.get("id")}
       bits = list(v.get("bits") or [])
       second = v.get("second_look") or []
-      seen = [x for x in tagged_json(upstream("LOOK"), "seen") or [] if isinstance(x, dict)]
+      # Each look's answer, in the order of second_look: {"items": [answer or null, …]}.
+      # An answer that came back as text has its JSON picked out; one with none is skipped.
+      def answer(raw):
+          if isinstance(raw, dict):
+              return raw
+          for m in reversed(re.findall(r"\{[^{}]*\}", raw if isinstance(raw, str) else "")):
+              try:
+                  got = json.loads(m)
+              except Exception:
+                  continue
+              if isinstance(got, dict) and "seen" in got:
+                  return got
+          return None
+      try:
+          looked = json.loads(upstream("LOOK") or "{}")
+      except Exception:
+          looked = {}
+      looked = looked.get("items") if isinstance(looked, dict) else None
+      seen = [{**a, "i": i} for i, a in enumerate(answer(raw) for raw in (looked if isinstance(looked, list) else [])) if a]
       entries, by_shot = [], 0
       # Pages that refused the browser (a bot check): said, so it's clear why they stay open.
       # Blocked: the ones verify's download was refused by, and any the second look saw a bot check on.

@@ -52,11 +52,13 @@ describe('notebook-checker wiring', () => {
     const agent = parseAgent(yaml);
     expect(agent.nodes.map((n) => n.id)).toEqual(['judge', 'pending', 'web', 'verify', 'look', 'finish']);
     // The second look takes screenshots, only when verify has quotes it couldn't find; finish runs either way.
-    expect(agent.nodes.find((n) => n.id === 'look')).toMatchObject({ tools: ['web-screenshot'], onlyIf: { upstream: 'verify', field: 'any_second_look', equals: true } });
+    expect(agent.nodes.find((n) => n.id === 'look')).toMatchObject({ type: 'loop', loopConfig: { over: 'second_look', agentId: 'notebook-look-one', concurrency: 4, maxIterations: 4 }, onlyIf: { upstream: 'verify', field: 'any_second_look', equals: true } });
+    // One page a look, with the screenshot tool: the checker looks at up to four at once.
+    expect(parseAgent(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'agents', 'examples', 'notebook-look-one.yaml'), 'utf8')).nodes).toMatchObject([{ id: 'look', type: 'llm-prompt', tools: ['web-screenshot'] }]);
     expect(agent.nodes.find((n) => n.id === 'finish')).toMatchObject({ onlyIf: { upstream: 'verify', field: 'ok', equals: true } });
     expect(agent.nodes.find((n) => n.id === 'judge')).toMatchObject({ type: 'llm-prompt', maxTurns: 1 });
-    // Research goes through research-fanout; the only model step with a tool is the second look's screenshots.
-    expect(agent.nodes.filter((n) => n.type === 'llm-prompt' && n.tools?.length).map((n) => n.id)).toEqual(['look']);
+    // Research goes through research-fanout; no model step of its own has a tool (the second look's screenshots are notebook-look-one's).
+    expect(agent.nodes.filter((n) => n.type === 'llm-prompt' && n.tools?.length).map((n) => n.id)).toEqual([]);
     expect(agent.nodes.find((n) => n.id === 'web')).toMatchObject({ type: 'agent-invoke', optional: true, onlyIf: { upstream: 'pending', field: 'need_web', equals: true }, agentInvokeConfig: { agentId: 'research-fanout' } });
     expect(agent.nodes.find((n) => n.id === 'verify')).toMatchObject({ onlyIf: { upstream: 'pending', field: 'ok', equals: true } });
   });
@@ -209,14 +211,18 @@ describe.skipIf(!hasPython)('notebook-checker verify step', () => {
     expect(before.facts).toEqual([]);
     expect(before.summary).toBe('0 checks met with a quote; 0 ruled out; 2 quotes not found word for word, left open.');
     // Seen on its screenshot: ticked, with the picture as evidence; a made-up proof address doesn't count.
-    const seen = await verify([], options, checks, env, `<seen>${JSON.stringify([{ i: 0, seen: true, shown: 'They buy it to close the books in half the time', proof: '/runs/run-1/files/look-1.png' }])}</seen>`);
+    const seen = await verify([], options, checks, env, JSON.stringify({ items: [{ seen: true, shown: 'They buy it to close the books in half the time', proof: '/runs/run-1/files/look-1.png' }], count: 1 }));
     expect(seen.facts).toEqual([{ id: 'a', checked: ['Why people buy is quoted'] }]);
     expect(seen.entries).toEqual([{ kind: 'evidence', title: 'Seen on a screenshot: Why people buy is quoted', body: `They buy it to close the books in half the time — ${url} (screenshot: /runs/run-1/files/look-1.png)` }]);
     expect(seen.summary).toBe('0 checks met with a quote; 0 ruled out; 1 seen on a screenshot of the page; 1 quote not found word for word, left open.');
-    const fake = await verify([], options, checks, env, `<seen>${JSON.stringify([{ i: 0, seen: true, proof: 'https://evil.example/x.png' }])}</seen>`);
+    // A look that answered in text has its JSON picked out; one that failed (null) leaves its check open.
+    const wordy = await verify([], options, checks, env, JSON.stringify({ items: ['Here it is:\n{"seen": true, "blocked": false, "shown": "close the books in half the time", "proof": "/runs/run-2/files/look-1.png"}'], count: 1 }));
+    expect(wordy.facts).toEqual([{ id: 'a', checked: ['Why people buy is quoted'] }]);
+    expect((await verify([], options, checks, env, JSON.stringify({ items: [null], count: 1 }))).facts).toEqual([]);
+    const fake = await verify([], options, checks, env, JSON.stringify({ items: [{ seen: true, proof: 'https://evil.example/x.png' }], count: 1 }));
     expect(fake.facts).toEqual([]);
     // A site that refused the browser is named, so it's clear why its check stays open.
-    const refused = await verify([], options, checks, env, `<seen>${JSON.stringify([{ i: 0, seen: false, blocked: true, proof: '/runs/run-1/files/look-1.png' }])}</seen>`);
+    const refused = await verify([], options, checks, env, JSON.stringify({ items: [{ seen: false, blocked: true, proof: '/runs/run-1/files/look-1.png' }], count: 1 }));
     expect(refused.summary).toBe("0 checks met with a quote; 0 ruled out; 2 quotes not found word for word, left open; 127.0.0.1 refused automated reading, so its page couldn't be checked.");
   });
 
