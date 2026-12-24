@@ -196,4 +196,14 @@ describe('sua-ask: a new answer from Claude (ADR-0115)', () => {
     expect(Date.now() - t0).toBeLessThan(3000);
     expect(out.structuredContent?.status).toBe('queued');
   });
+  it('wait returns when the first facts about its subject land, before the step that learns them ends', async () => {
+    requests.beat();
+    const asked = await call('sua-ask', { question: Q });
+    const id = make(rqOf(asked));
+    const t0 = Date.now();
+    setTimeout(() => notebooks.setAbout(id, 'company', { name: 'Obsidian', facts: [{ key: 'what_they_do', label: 'What they do', value: 'A notes app that keeps files on your device.', source: 'https://obsidian.example/about' }] }), 300);
+    const out = await call('sua-show', { id: `nb:${id}`, wait: 20 });
+    expect(Date.now() - t0).toBeLessThan(8000);
+    expect(out.content[0]!.text).toContain('What they do: A notes app that keeps files on your device.');
+  }, 15000);
 });

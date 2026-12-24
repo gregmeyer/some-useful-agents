@@ -252,7 +252,7 @@ describe('web search goes through web-search-links', () => {
 
 /**
  * Research over a list lives in one place: `research-fanout`, which runs each
- * item as its own small `research-one` run, three at a time. One llm node over
+ * item as its own small `research-one` run, five at a time. One llm node over
  * ten companies timed out and returned nothing; copies of one gather node run
  * one after another.
  */
@@ -262,9 +262,9 @@ describe('research over a list goes through research-fanout', () => {
     .map((f) => parseAgent(readFileSync(join(EXAMPLES_DIR, f), 'utf8')));
   const byId = (id: string) => agents.find((x) => x.id === id)!;
 
-  it('fans out to research-one, three at a time, and research-one stays small', () => {
+  it('fans out to research-one, five at a time, and research-one stays small', () => {
     const loop = byId('research-fanout').nodes.find((n) => n.type === 'loop')!;
-    expect(loop.loopConfig).toMatchObject({ agentId: 'research-one', concurrency: 3, over: 'items' });
+    expect(loop.loopConfig).toMatchObject({ agentId: 'research-one', concurrency: 5, over: 'items' });
     const one = byId('research-one').nodes.find((n) => n.type === 'llm-prompt')!;
     expect(one.tools).toEqual(['web-search', 'web-fetch']);
     expect(one.maxTurns).toBeLessThanOrEqual(6);
