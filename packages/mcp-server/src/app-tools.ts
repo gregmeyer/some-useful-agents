@@ -305,7 +305,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       description:
         'Show one sua answer or inbox thread by the ID sua-find gave (nb:… or in:…). ' +
         'For an answer: what it concluded, how sure it is and why, its key facts, its top findings, how many sources it rests on, and its pictures (pictures: true returns them as images). ' +
-        'For a thread: what it asks of you and the actions sua proposes (shown only; nothing is run). ' +
+        'For a thread: what it asks of you, the actions sua proposes, and what the user can do about it from here (reply through you; running an action is their own press in sua). ' +
         'Use it to answer "what did that answer conclude?" or "what does this thread want?", for the one item the user picked or clearly meant. ' +
         'Don\'t call it for every item in a list: ask the user which one, or open them all with sua-open. Don\'t use it to search: use sua-find.',
       inputSchema: {
@@ -448,21 +448,32 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       const proposed = responses.flatMap((r) => {
         if (!r.metaJson) return [];
         try {
-          const meta = JSON.parse(r.metaJson) as { kind?: string; status?: string; ctaLabel?: string; rationale?: string };
-          return meta.kind === 'action' && meta.status === 'proposed' ? [{ label: meta.ctaLabel ?? 'Run', why: meta.rationale ?? r.body }] : [];
+          const meta = JSON.parse(r.metaJson) as { kind?: string; status?: string; ctaLabel?: string; rationale?: string; effect?: string };
+          return meta.kind === 'action' && meta.status === 'proposed' ? [{ label: meta.ctaLabel ?? 'Run', why: meta.rationale ?? r.body, writes: meta.effect === 'write' }] : [];
         } catch { return []; }
       });
       const said = responses.filter((r) => r.role !== 'action').slice(-2).map((r) => r.body);
       const link = `${base}/inbox/${encodeURIComponent(m.id)}`;
-      const head = `Thread ${id}: ${inboxLine(m)}. ${proposed.length ? `sua proposes ${String(proposed.length)} ${proposed.length === 1 ? 'action' : 'actions'} (shown only; run them in sua).` : 'No actions proposed.'} Open it: ${link}`;
+      const head = `Thread ${id}: ${inboxLine(m)}. ${proposed.length ? `sua proposes ${String(proposed.length)} ${proposed.length === 1 ? 'action' : 'actions'}, waiting for the user's press.` : 'No actions proposed.'} Open it: ${link}`;
+      // What the person can do about it from where they are, said outright: left to guess, Claude offered a browser.
+      const canReply = !!opts.batches;
+      const can = [
+        'What the user can do from here (tell them these, and nothing else as a way in):',
+        ...(canReply ? [`- Reply to sua in their own words (you send it with sua-reply): answer what it asks, ask it something ("what would this change?"), or say what to do instead ("skip that and run it again"). sua answers in the thread, usually within a minute, and you read it back with sua-show ${id} wait: 45.`] : []),
+        ...(proposed.length ? [
+          `- Run or skip ${proposed.length === 1 ? 'the proposed action' : 'a proposed action'}: that is their own press in sua, at ${link}. You can't press it.${canReply ? ' A reply saying "go ahead" doesn\'t press it either: sua answers, and runs it only if it is something their settings let sua run on its own; otherwise it puts the action back for their press.' : ''}`,
+          ...(canReply ? ['- A reply sets aside the actions waiting now; sua proposes again whatever is still needed.'] : []),
+        ] : []),
+        ...(!canReply && !proposed.length ? [`- Open it in sua: ${link}`] : []),
+      ];
       const body = [
         'Title:', quote(m.title, 200),
         ...(m.body.trim() ? ['Says:', quote(m.body, 600)] : []),
         ...(said.length ? ['Latest:', ...said.map((s) => quote(s, 500))] : []),
-        ...(proposed.length ? ['Proposed:', ...proposed.map((p) => quote(`${p.label}: ${p.why}`, 300))] : []),
+        ...(proposed.length ? ['Proposed:', ...proposed.map((p) => quote(`${p.label}${p.writes ? ' (changes something)' : ''}: ${p.why}`, 300))] : []),
       ];
       return {
-        content: [text([head, '', DATA_FENCE, ...body].join('\n'))],
+        content: [text([head, '', ...can, '', DATA_FENCE, ...body].join('\n'))],
         structuredContent: {
           view: 'thread', ...(full ? { full: true } : {}), id, title: clip(m.title, 160), waiting: m.status === 'awaiting_user', priority: m.priority, link,
           says: clip(m.body.trim() || said[said.length - 1] || '', full ? 1500 : 400),

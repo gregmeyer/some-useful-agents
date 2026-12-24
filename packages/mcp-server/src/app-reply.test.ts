@@ -96,4 +96,15 @@ describe('sua-reply: answer an inbox thread from Claude', () => {
     await call('sua-show', { id: `in:${quiet}`, wait: 20 });
     expect(Date.now() - t1).toBeLessThan(2000);
   }, 15000);
+
+  it('sua-show on a thread says what the user can do: reply through Claude, and press in sua to run what it proposes', async () => {
+    inbox.addResponse(thread, 'action', 'Apply the fix.', JSON.stringify({ kind: 'action', status: 'proposed', agentId: 'agent-editor', ctaLabel: 'Apply the fix', rationale: 'It raises the timeout.', effect: 'write', inputs: {} }));
+    const said = (await call('sua-show', { id: `in:${thread}` })).content[0]!.text;
+    expect(said).toContain('- Reply to sua in their own words (you send it with sua-reply)');
+    expect(said).toContain('- Run or skip the proposed action: that is their own press in sua');
+    expect(said).toContain('A reply saying "go ahead" doesn\'t press it either');
+    expect(said).toContain('- A reply sets aside the actions waiting now');
+    expect(said).toContain('> Apply the fix (changes something): It raises the timeout.');
+    expect(said.indexOf('What the user can do from here')).toBeLessThan(said.indexOf(DATA_FENCE));
+  });
 });
