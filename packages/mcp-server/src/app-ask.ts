@@ -19,6 +19,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import {
   MAX_USER_TAGS,
   answerStatus,
+  answerWaiting,
   askKey,
   askUndoBlocked,
   checkNotebookRequest,
@@ -68,7 +69,9 @@ export function requestState(req: NotebookRequest, notebooks: NotebookStore, wat
   if (!nb) return { status: 'gone', line: 'It was made, and has since been removed in sua.' };
   const status = answerStatus(nb);
   const kept = req.cancel?.outcome === 'kept' ? ` Undo kept it: ${req.cancel.note ?? ''}` : req.cancel ? ' Undo asked; sua will carry it out when it\'s running.' : '';
-  return { status, line: `Made as ${itemId('answer', nb.id)}: ${status}.${kept}`, notebookId: nb.id };
+  // Waiting on a choice: why, so it isn't taken for still running or for failed (sua-show on the answer has the choices and their thread).
+  const waiting = status === 'waiting on you' ? answerWaiting(nb) : undefined;
+  return { status, line: `Made as ${itemId('answer', nb.id)}: ${status}.${waiting ? ` ${waiting.step ? `It stopped at "${waiting.step.title}". ` : ''}${waiting.reason} It has not failed: it needs the user's choice.` : ''}${kept}`, notebookId: nb.id };
 }
 
 /** sua-show on rq:… — how an asked-for answer is going. */
