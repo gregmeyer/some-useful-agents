@@ -1063,6 +1063,10 @@ body.has-sua-panel .nb-toast { display: none; }
 .nbt-hand[open] > summary { margin-bottom: var(--space-3); }
 /* Beside a drawn side part the title row is narrow: the buttons take their own row, under the title. */
 .nb-hero--side .nb-hero__acts { grid-column: 1 / -1; justify-self: start; }
+/* That row starts at the page's left, so its menus open from the row's left edge: hung from their button's right, they ran off the window. */
+.nb-hero--side .nb-hero__acts .nb-acts { position: relative; }
+.nb-hero--side .nb-hero__acts .nb-act { position: static; }
+.nb-hero--side .nb-hero__acts .nb-act__panel { left: 0; right: auto; }
 
 /* How it looks (Edit): each look drawn small from its own page, picked like a brand in Appearance. */
 .nbe-looks { display: grid; gap: var(--space-1); }
