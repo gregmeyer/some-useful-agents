@@ -1232,6 +1232,8 @@ Ask sua to choose ("find vintage jerseys in size M under $125 and recommend one 
 
 **A step that can't start is skipped, not waited on.** A look-up step with no agent, or a check with nothing to check, used to stop the notebook at a Continue card. Straight through, when a write-up comes later, sua now marks it skipped, files a note that starts "Not done:" (the writer reads notes, so the answer says what's missing), says so in the conversation, and starts the next step. A writer that fails or times out gets one more try before it stops. From Claude, `sua-show` on an answer that has stopped says so, with why, instead of offering to wait.
 
+**Steps are checked before the run starts.** At a run's first step, sua looks at every later step for an agent that can do it. One that has none is said in the conversation then ("Before I start: step 3 can't run…"), not when the run gets there. A look-up or a check with steps after it is skipped when reached, with a "Not done:" note. Any other step is marked as unable to start, and the answer reads **waiting on you** with the reason once the run reaches it. Pressing **Next step** or **Continue** on a look-up or check that can't start skips it and goes on, where it used to answer "This step needs an agent" and stay put.
+
 ## Coming next
 
 - **Start any notebook from sua:** sua starts one from a template today; "start a notebook to research X" without one still opens **New notebook**.

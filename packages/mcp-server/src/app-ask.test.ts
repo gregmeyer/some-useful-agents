@@ -125,7 +125,8 @@ describe('sua-ask: a new answer from Claude (ADR-0115)', () => {
     requests.update(rqOf(asked), { phase: 'failed', detail: 'The answer wasn’t made.', error: 'sua couldn’t draft it.' });
     const shown = await call('sua-show', { id: String(asked.structuredContent?.id) });
     expect(shown.content[0]!.text).toMatch(/: failed\. sua couldn’t draft it\. Nothing was saved\./);
-    expect(core.answerStatus({ steps: [{ id: 's', title: 's', kind: 'find', status: 'stuck', tries: 1 }] } as never)).toBe('failed');
+    expect(core.answerStatus({ steps: [{ id: 's', title: 's', kind: 'find', status: 'stuck', tries: 1 }] } as never)).toBe('waiting on you');
+    expect(core.answerStatus({ status: 'stopped', steps: [{ id: 's', title: 's', kind: 'find', status: 'stuck', tries: 1 }] } as never)).toBe('failed');
     expect(core.answerStatus({ steps: [{ id: 's', title: 's', kind: 'find', status: 'todo', tries: 0 }] } as never)).toBe('not started');
   });
 
@@ -182,7 +183,7 @@ describe('sua-ask: a new answer from Claude (ADR-0115)', () => {
     expect(said).toMatch(/^Asked rq:\S+ was made as nb:\S+\. Answer nb:\S+ isn't written yet: researching/);
     expect(said).toContain('again with wait: 45 for the next news');
     expect(said).toContain('Steps:');
-    expect(said).toContain('Found so far (the latest 1; not checked yet):');
+    expect(said).toContain('Found so far (the latest 1; not checked yet;');
     expect(said).toContain('Obsidian forum: sync after Notion (https://forum.example/sync)');
     expect(said.indexOf(DATA_FENCE)).toBeLessThan(said.indexOf('Found so far'));
     expect(String(out.structuredContent?.id)).toMatch(/^nb:/);

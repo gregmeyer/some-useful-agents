@@ -39,14 +39,26 @@ const NOT_YET = {
   drafting: 'sua is working out how to answer it.',
   'not started': 'Not started yet.',
   researching: 'sua is researching it.',
-  'waiting on you': 'Waiting on you: its next step is yours, in sua.',
+  'waiting on you': 'Waiting on you: open it in sua to see what it needs.',
   answered: 'Done.',
   'answered with gaps': 'Done, with gaps: what isn\'t met yet is below.',
-  failed: 'Its research got stuck. Open it in sua to see why.',
+  failed: 'It ended with nothing written. Open it in sua to see why.',
   undone: 'Undone.',
   gone: 'It has been removed in sua.',
 };
 export const notYet = (v) => v.statusLine || NOT_YET[v.status] || 'Not answered yet.';
+
+/** One option an answer found: where it stands, its facts and its checks. */
+export function optionParts(v) {
+  const out = [...factSheet(v)];
+  if (v.checks?.length) {
+    const ul = el('ul', 'open-list');
+    for (const c of v.checks) ul.append(el('li', '', `${c.text}: ${c.state}`));
+    out.push(el('div', 'eyebrow', 'Checks'), ul);
+  }
+  if (v.page) out.push(el('p', 'muted', `Its own page: ${v.page}`));
+  return out;
+}
 
 /** An answer's key facts as a spec sheet, and who it competes with; nothing when it has none. */
 export function factSheet(v) {
@@ -120,8 +132,20 @@ export function pictureStrip(app, v, opts = {}) {
 }
 
 /** What an unwritten or draft answer adds: how far along it is, its talking points, and what isn't met yet. */
-export function draftParts(v) {
+export function draftParts(v, onThread) {
   const out = [];
+  // Stopped for a choice: why, the choices, and the way to the thread they are pressed in.
+  if (v.waiting) {
+    const box = el('div', 'proposed');
+    box.append(el('strong', '', v.waiting.step ? `Waiting on you at “${v.waiting.step}”` : 'Waiting on you'), el('p', '', v.waiting.reason));
+    if (v.waiting.options?.length) {
+      const ul = el('ul', 'open-list');
+      for (const o of v.waiting.options) { const li = el('li', ''); li.append(el('strong', '', o.label), document.createTextNode(`: ${o.what}`)); ul.append(li); }
+      box.append(ul);
+    }
+    if (v.waiting.thread && onThread) { const row = el('div', 'actions'); row.append(button(v.waiting.options?.length ? 'See the choices' : 'Open its thread', true, () => onThread(v.waiting.thread))); box.append(row); }
+    out.push(box);
+  }
   if (v.progress) {
     const at = new Date(v.progress.lastActivity);
     out.push(el('p', 'muted', `Step ${String(Math.min(v.progress.done + 1, v.progress.total))} of ${String(v.progress.total)}${v.progress.step ? `: ${v.progress.step}` : ''} · last activity ${at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`));
