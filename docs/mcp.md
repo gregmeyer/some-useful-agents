@@ -253,7 +253,10 @@ For example, to save a person briefing in a contacts tool: `background` is the n
 
 **Where an answer is.**
 - `sua-find` and `sua-show` say whether an answer is not started, researching (with the step it's on, how many are done, and when it last did something), or waiting on you.
-- Once nothing runs, an answer always ends as answered, answered with gaps (a done-when not met, each named with why), or failed.
+- **Waiting on you** means it stopped for a choice and has not failed. `sua-show` names the step, why it stopped, the choices sua left (such as Try again and Move on, or Continue) and the inbox thread they are in (`in:…`). Claude shows that thread's card for your press, or sends your reply with `sua-reply`. It covers a step that stopped short, a step no agent can do, a budget that is spent, and a step that is yours (Decide, Narrow). `wait` returns at once on a waiting answer. An answer with no step running and nothing changed for three minutes is reported the same way, with what sua last said it couldn't do.
+- Once nothing runs and nothing waits, an answer has ended as answered, answered with gaps (a done-when not met, each named with why), or failed (decided or stopped, or every step done, with nothing written).
+- **One option.** `sua-show` takes an option's ID (`op:<answer>/<option>`, listed beside each option an answer names) and returns what its page in sua shows: its own link, each fact with its source and whether it's an estimate, each check as passed, failed or not checked, whether it's still in the running, and its part in a recommendation.
+- **A pasted link.** `sua-show` also takes a link to an answer, an option or an inbox thread in sua (`…/notebooks/<id>`, `…/notebooks/<id>/entries/<entry>`, `…/inbox/<id>`). Only links on sua's own address are read.
 - A meeting's talking points, a plan or a decision count as written.
 - Done-whens its work already meets count as met, such as "role and company identified with sources", "several … found", or "a set … selected".
 

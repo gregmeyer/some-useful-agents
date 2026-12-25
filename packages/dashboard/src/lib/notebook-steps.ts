@@ -191,9 +191,11 @@ export function startNotebookStep(ctx: Ctx, notebookId: string, opts: { stepId?:
   }
   if (isYourStep(step)) return { started: false, reason: yoursReason(step), step };
   // An answer's Check has no checks of its own: it traces the answer's sources (ADR-0082), so it can start.
-  if (step.kind === 'check' && nb.checks.length === 0 && stepProgress(nb, store.entries(nb.id, 1000), step).unit !== 'sources traced') return { started: false, reason: 'The notebook has no checks yet. Add them under Edit, or tell sua what to check.', step };
+  if (step.kind === 'check' && nb.checks.length === 0 && stepProgress(nb, store.entries(nb.id, 1000), step).unit !== 'sources traced') return { started: false, reason: blockStep(store, nb.id, step, 'The notebook has no checks yet. Add them under Edit, or tell sua what to check.'), step };
   const resolved = stepAgent(ctx, step, nb.id);
-  if (!resolved.agentId) return { started: false, reason: resolved.reason, step };
+  if (!resolved.agentId) return { started: false, reason: blockStep(store, nb.id, step, resolved.reason), step };
+  // The run's first start: any later step that has no agent to do it is said now, not when the run reaches it.
+  if (!opts.auto && !met && !(nb.steps ?? []).some((x) => x.status !== 'todo' || x.tries > 0)) sayStepsThatCantStart(ctx, nb, step);
   if (met) nb = store.updateStep(nb.id, met.id, { status: 'done' });
   // Its agent came off (sua's does it): the step as it is now.
   if (resolved.note) { nb = store.get(nb.id)!; step = nb.steps?.find((x) => x.id === step!.id) ?? step; }
@@ -304,6 +306,50 @@ export function hasSomethingToWriteFrom(nb: Notebook, entries: readonly Notebook
   return entries.some((e) => (e.kind === 'option' && !e.ruledOut) || (shaped && e.kind === 'evidence' && !!e.fingerprint && (e.by !== CARRIED_BY || e.trace?.status === 'found')));
 }
 
+/** Keep why a step that hasn't started can't (the answer's status reads it: it's waiting on you, and why). The reason, back. */
+function blockStep<R extends string | undefined>(store: NotebookStore, notebookId: string, step: NotebookStep, reason: R): R {
+  if (reason && step.status === 'todo') { try { store.updateStep(notebookId, step.id, { blocked: reason }); } catch { /* the notebook is gone */ } }
+  return reason;
+}
+
+/** Why a step that's sua's has no agent that can do it, without setting anything up: none of its own and none of sua's for its kind, or its own isn't installed. */
+function noAgentReason(ctx: Ctx, step: NotebookStep): string | undefined {
+  if (isYourStep(step)) return undefined;
+  const agentId = step.agentId ?? suaStepAgent(step.kind);
+  if (!agentId) return 'This step needs an agent. Ask sua to pick or build one.';
+  if (!step.agentId) return undefined;
+  const agent = ctx.agentStore.getAgent(agentId);
+  return !agent || agent.status === 'archived' ? `Its agent, ${agentId}, isn't installed.` : undefined;
+}
+
+/**
+ * Before a run's first step: the later steps no agent can do. One that would
+ * be skipped anyway (a look-up or check with a write-up after it) is said;
+ * any other is marked as unable to start as well, so the answer's status
+ * carries it from the first minute instead of when the run gets there.
+ */
+export function stepsThatCantStart(ctx: Ctx, nb: Notebook, from?: NotebookStep): Array<{ step: NotebookStep; reason: string; skipped: boolean }> {
+  const steps = nb.steps ?? [];
+  const start = from ? steps.indexOf(from) + 1 : 0;
+  return steps.slice(start).flatMap((step, k) => {
+    if (step.status !== 'todo') return [];
+    const reason = noAgentReason(ctx, step);
+    if (!reason) return [];
+    const skipped = !ctx.notebookStepsWait && !nb.experimentRun && (step.kind === 'source' || step.kind === 'check') && steps.slice(start + k + 1).some((x) => x.status !== 'done');
+    return [{ step, reason, skipped }];
+  });
+}
+
+function sayStepsThatCantStart(ctx: Ctx, nb: Notebook, from: NotebookStep): void {
+  if (nb.experimentRun) return;
+  const cant = stepsThatCantStart(ctx, nb, from);
+  if (!cant.length) return;
+  const store = stores(ctx);
+  const no = (x: NotebookStep) => String((nb.steps ?? []).indexOf(x) + 1);
+  for (const c of cant) if (!c.skipped) blockStep(store, nb.id, c.step, c.reason);
+  sayInThread(ctx, nb, `Before I start: ${cant.map((c) => `step ${no(c.step)}, **${c.step.title}**, can't run (${c.reason.replace(/\.$/, '')}). ${c.skipped ? 'I\'ll skip it when I get there and say what\'s missing' : 'I\'ll stop there and ask'}`).join('; ')}. Tell me which agent should do it, or to drop it, and I'll change the plan.`);
+}
+
 /** Say something in the notebook's conversation (no card). */
 function sayInThread(ctx: Ctx, nb: Notebook, body: string): void {
   const threadId = ctx.inboxStore ? notebookThread(ctx, nb) : undefined;
@@ -325,14 +371,16 @@ export const SKIPPED_NOTE = 'Not done:';
  * for a step that's yours, or with no write-up to say what's missing. Up
  * to three in a row.
  */
-function skipStepThatCantStart(ctx: Ctx, notebookId: string, metId: string | undefined, nextId: string, reason: string, depth = 0): boolean {
+export function skipStepThatCantStart(ctx: Ctx, notebookId: string, metId: string | undefined, nextId: string, reason: string, depth = 0, /** Your own press (Next step, Continue): it goes on even where steps wait for one. */ pressed = false): boolean {
   const store = stores(ctx);
   const nb = store.get(notebookId);
   const steps = nb?.steps ?? [];
   const at = steps.findIndex((x) => x.id === nextId);
   const next = steps[at];
-  if (!nb || !next || ctx.notebookStepsWait || nb.experimentRun || nb.status !== 'active' || nb.archivedAt) return false;
-  if ((next.kind !== 'source' && next.kind !== 'check') || !steps.slice(at + 1).some((x) => x.status !== 'done' && x.kind === 'write')) return false;
+  if (!nb || !next || (ctx.notebookStepsWait && !pressed) || nb.experimentRun || nb.status !== 'active' || nb.archivedAt) return false;
+  // Only a look-up or a check, and only with a step after it: the last step's work can't be left out.
+  if ((next.kind !== 'source' && next.kind !== 'check') || !steps.slice(at + 1).some((x) => x.status !== 'done')) return false;
+  const writes = steps.slice(at + 1).some((x) => x.status !== 'done' && x.kind === 'write');
   if (metId) store.updateStep(nb.id, metId, { status: 'done' });
   const why = reason.replace(/\s*Ask sua to pick or build one\.?$/, '').replace(/\s*Add them under Edit, or tell sua what to check\.?$/, '').trim();
   store.updateStep(nb.id, next.id, { status: 'done', movedOn: true, note: 'skipped: it couldn’t start', why });
@@ -340,10 +388,10 @@ function skipStepThatCantStart(ctx: Ctx, notebookId: string, metId: string | und
   const facts = next.kind === 'source' && next.facts?.length ? ` (${next.facts.map((k) => nb.fields.find((f) => f.key === k)?.label.toLowerCase() ?? k.replace(/_/g, ' ')).join(', ')})` : '';
   store.addEntry(nb.id, { kind: 'note', title: `${SKIPPED_NOTE} ${next.title}${facts}. ${why} Nothing in the notebook comes from that step: say so wherever the answer would have used it.`.slice(0, 400), by: 'sua' });
   const after = steps.slice(at + 1).find((x) => x.status !== 'done');
-  sayInThread(ctx, nb, `I skipped **${next.title}**: ${why} The write-up will say that's missing.${after ? ` Going on to **${after.title}**.` : ''}`);
+  sayInThread(ctx, nb, `I skipped **${next.title}**: ${why} ${writes ? 'The write-up will say that\'s missing.' : 'Nothing in the answer comes from it; a note on its page says so.'}${after ? (isYourStep(after) ? ` Next is yours: **${after.title}**.` : ` Going on to **${after.title}**.`) : ''} To have it done, tell me which agent should do it and I'll add the step back.`);
   if (!after || isYourStep(after)) return true;
   const out = startNotebookStep(ctx, notebookId, { stepId: after.id, auto: true });
-  if (!out.started && out.reason && depth < 2 && skipStepThatCantStart(ctx, notebookId, undefined, after.id, out.reason, depth + 1)) return true;
+  if (!out.started && out.reason && depth < 2 && skipStepThatCantStart(ctx, notebookId, undefined, after.id, out.reason, depth + 1, pressed)) return true;
   if (!out.started && out.reason) sayInThread(ctx, nb, `I couldn't go on to **${after.title}**: ${out.reason}`);
   return true;
 }
@@ -368,6 +416,7 @@ function continueOnItsOwn(ctx: Ctx, notebookId: string, stepId: string): void {
     const spent = questionSpend(ctx, stores(ctx), notebookId);
     const budget = questionBudget(ctx);
     if (spent >= budget) {
+      blockStep(stores(ctx), notebookId, next, `This question has spent ${usd(spent)} of its ${usd(budget)} budget. Next step in sua goes on; the budget is in Settings, Usage.`);
       sayInThread(ctx, nb, `This question has spent ${usd(spent)} of its ${usd(budget)} budget, so I stopped before **${next.title}**. Press **Next step** to go on, or change the budget in Settings → Usage.`);
       return;
     }

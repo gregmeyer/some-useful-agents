@@ -8,7 +8,7 @@
 // a reply that isn't the latest asked for is dropped. Stored words are set as
 // text, never as HTML.
 import { App } from '@modelcontextprotocol/ext-apps';
-import { button, draftParts, el, factSheet, notYet, pictureStrip, openIn, rich, sureClass, tell, theme } from './shared.js';
+import { button, draftParts, el, factSheet, notYet, optionParts, pictureStrip, openIn, rich, sureClass, tell, theme } from './shared.js';
 
 const root = document.getElementById('full');
 const app = new App({ name: 'sua panel', version: '1' });
@@ -146,8 +146,8 @@ function drawDetail() {
     detail.append(eye, title);
     if (v.asked) detail.append(el('p', 'asked', `You asked: “${v.asked}”`));
     if (v.answer) detail.append(rich('p', 'lead', v.answer));
-    else detail.append(el('p', 'muted', notYet(v)));
-    detail.append(...draftParts(v));
+    else if (!v.waiting) detail.append(el('p', 'muted', notYet(v)));
+    detail.append(...draftParts(v, (thread) => openItem(thread)));
     detail.append(...pictureStrip(app, v));
     if (v.facts?.length || v.rivals?.length) { detail.append(el('h2', 'eyebrow', 'Key facts')); detail.append(...factSheet(v)); }
     if (v.answer) {
@@ -169,6 +169,10 @@ function drawDetail() {
     }
     const facts = [v.answer ? `Rests on ${String(v.sources)} ${v.sources === 1 ? 'source' : 'sources'}` : '', v.tags?.length ? `Tags: ${v.tags.join(', ')}` : ''].filter(Boolean).join(' · ');
     if (facts) detail.append(el('p', 'muted', facts));
+  } else if (v.view === 'option') {
+    const title = el('h1', 'title', v.title);
+    title.tabIndex = -1;
+    detail.append(el('div', 'eyebrow', `Option · ${v.status}${v.part ? ` · ${v.part}` : ''}`), title, ...optionParts(v));
   } else {
     const eye = el('div', 'eyebrow');
     eye.append(document.createTextNode(v.waiting ? 'Waiting on you' : 'Inbox'), document.createTextNode(' · '), el('span', v.priority === 'high' ? 'high' : '', v.priority));

@@ -7,7 +7,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { openStoreDb } from './sqlite-open.js';
-import { TEMPLATE_SUBJECT, type Notebook, type NotebookEntry, type NotebookStore, type NotebookTemplate } from './notebooks.js';
+import { TEMPLATE_SUBJECT, type Notebook, type NotebookEntry, type NotebookStep, type NotebookStore, type NotebookTemplate } from './notebooks.js';
 import { layoutPreset } from './notebook-layout.js';
 
 export type NotebookRequestPhase = 'queued' | 'drafting' | 'creating' | 'ready' | 'failed' | 'cancelled';
@@ -111,9 +111,11 @@ export function notebookWritten(nb: Pick<Notebook, 'answer' | 'briefing' | 'plan
 
 /**
  * Where an answer is. While work runs: not started, researching, or waiting
- * on you (its next step is yours to take). Once nothing runs, it always ends:
- * answered (written, every done-when met), answered with gaps (written, one
- * isn't: see criteriaReport), or failed (nothing written). Pure.
+ * on you (its next step is yours to take, a step stopped short and asks Try
+ * again or Move on, or the next step can't start by itself: see
+ * answerWaiting for which and why). Once nothing runs and nothing waits, it
+ * has ended: answered (written, every done-when met), answered with gaps
+ * (written, one isn't: see criteriaReport), or failed (nothing written). Pure.
  */
 export type AnswerStatus = 'not started' | 'researching' | 'waiting on you' | 'answered' | 'answered with gaps' | 'failed';
 export function answerStatus(nb: Pick<Notebook, 'answer' | 'briefing' | 'plan' | 'status' | 'steps' | 'criteria'>): AnswerStatus {
@@ -126,10 +128,70 @@ export function answerStatus(nb: Pick<Notebook, 'answer' | 'briefing' | 'plan' |
   const todo = steps.filter((s) => s.status === 'todo');
   const begun = steps.some((s) => s.status !== 'todo' || s.tries > 0);
   if (!steps.length) return written ? ended() : 'not started';
-  if (!todo.length || steps.some((s) => s.status === 'stuck')) return ended();
+  // A step that stopped short asks Try again or Move on: not written, it waits on that choice (ADR-0120).
+  if (steps.some((s) => s.status === 'stuck')) return written ? ended() : 'waiting on you';
+  if (!todo.length) return ended();
+  // The next step can't start by itself (no agent, the budget is spent): it waits on you.
+  if (todo[0]!.blocked) return 'waiting on you';
   if (!begun) return written ? ended() : 'not started';
   // A step is next but nothing runs: yours (a decision) waits on you; sua's starts on its own.
   return todo[0]!.kind === 'decide' || todo[0]!.kind === 'narrow' ? 'waiting on you' : 'researching';
+}
+
+/** A choice sua put in the answer's thread: its button's name and what pressing it does. */
+export interface AnswerWaitingOption { label: string; what: string }
+/** What an answer is waiting on you for: the step, why, the choices on offer and the thread they are in. */
+export interface AnswerWaiting {
+  step?: { id: string; title: string; kind: NotebookStep['kind'] };
+  reason: string;
+  options: AnswerWaitingOption[];
+  threadId?: string;
+  /** The choices are pressed on the answer's page in sua, not on a card in its thread. */
+  onPage?: boolean;
+}
+
+/** The agent behind a step's cards (Start, Continue, Try again, Move on) in its thread. */
+export const NOTEBOOK_STEP_CARD_AGENT = 'notebook-step';
+
+/** The step cards still waiting for a press in a thread's responses, for one notebook, oldest first. */
+export function proposedStepCards(notebookId: string, responses: ReadonlyArray<{ metaJson?: string | null; body: string }>): AnswerWaitingOption[] {
+  const out: AnswerWaitingOption[] = [];
+  for (const r of responses) {
+    if (!r.metaJson) continue;
+    try {
+      const m = JSON.parse(r.metaJson) as { kind?: string; status?: string; agentId?: string; ctaLabel?: string; rationale?: string; inputs?: Record<string, string> };
+      if (m.kind !== 'action' || m.status !== 'proposed' || m.agentId !== NOTEBOOK_STEP_CARD_AGENT || m.inputs?.NOTEBOOK !== notebookId) continue;
+      const label = (m.ctaLabel ?? 'Run').trim();
+      if (!out.some((o) => o.label === label)) out.push({ label, what: (m.rationale ?? r.body).replace(/\s+/g, ' ').trim() });
+    } catch { /* not a card */ }
+  }
+  return out;
+}
+
+/**
+ * What an answer waits on you for, or undefined when it isn't waiting: a step
+ * that stopped short (Try again / Move on), a next step that can't start by
+ * itself, a step that is yours, or a card sua left in its thread (Continue).
+ * `responses` are its thread's (nb.conversationId); without them the reason
+ * still comes from the steps, with no choices listed. Pure.
+ */
+export function answerWaiting(nb: Pick<Notebook, 'id' | 'answer' | 'briefing' | 'plan' | 'status' | 'steps' | 'criteria' | 'conversationId'>, responses?: ReadonlyArray<{ metaJson?: string | null; body: string }>): AnswerWaiting | undefined {
+  const steps = nb.steps ?? [];
+  if (steps.some((s) => s.status === 'running') || nb.status === 'decided' || nb.status === 'stopped') return undefined;
+  const state = answerStatus(nb);
+  const options = responses ? proposedStepCards(nb.id, responses) : [];
+  const thread = nb.conversationId ? { threadId: nb.conversationId } : {};
+  const of = (s: NotebookStep) => ({ id: s.id, title: s.title, kind: s.kind });
+  const stuck = steps.find((s) => s.status === 'stuck');
+  const next = steps.find((s) => s.status === 'todo');
+  if (state === 'waiting on you') {
+    if (stuck) return { step: of(stuck), reason: `It stopped short${stuck.note ? ` (${stuck.note})` : ''}${stuck.why ? `: ${stuck.why}` : '.'}`, options, ...thread };
+    if (next?.blocked) return { step: of(next), reason: `It can't start: ${next.blocked}`, options, ...thread };
+    if (next) return { step: of(next), reason: next.kind === 'decide' ? 'This step is the user\'s: choosing from what was found.' : 'This step is the user\'s: narrowing what was found.', options, ...thread };
+  }
+  // sua left a card and nothing runs (it waits between steps): the press is what it waits on.
+  if (state === 'researching' && options.length && next && steps.some((s) => s.status === 'met')) return { step: of(next), reason: 'It is waiting for a press before it goes on.', options, ...thread };
+  return undefined;
 }
 
 export class NotebookRequestStore {
