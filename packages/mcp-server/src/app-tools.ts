@@ -397,15 +397,27 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           ? `Answer ${id}: ${sure!.word}${sure!.why.length ? ` (${sure!.why.join('; ')})` : ''}. Rests on ${String(sources)} ${sources === 1 ? 'source' : 'sources'}. ${String(r.answer!.findings.length)} findings, top ${String(findings.length)} below. Open it: ${link}`
           : notebookWritten(nb)
             ? `Answer ${id}: ${state}${unmet.length ? ` (a draft: ${String(unmet.length)} of ${String(report.length)} done-whens not met, below)` : ''}. Written as ${points.length ? `${String(points.length)} talking points` : nb.plan?.items.length ? 'a plan' : 'a decision'}, below. Open it: ${link}`
-            : `Answer ${id} isn't written yet: ${state === 'failed' ? 'its research got stuck (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}.${coming ? ` Tell the user what it has so far (below), then call sua-show ${id} again with wait: 45 for the next news.` : ''} Open it: ${link}`;
+            : `Answer ${id} isn't written yet: ${state === 'failed' ? 'its research got stuck (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}.${coming ? ` Tell the user what it has so far (below), then call sua-show ${id} again with wait: 45 for the next news.` : current && state !== 'failed' ? ` Nothing is running: it stopped before "${clip(current.title, 80)}"${current.why ? ` (${clip(current.why, 160)})` : ''} and is waiting on the user, so calling again won't bring news. Tell them it stopped and why, and that Continue in sua (the link) starts it again.` : ''} Open it: ${link}`;
         // Not written yet: what its steps have got so far, and the pages found, so there's something to tell before the answer.
         const stepLines = !notebookWritten(nb) && busy ? steps.map((st, i) => `${String(i + 1)}. ${st.title}: ${st.status === 'running' ? 'running' : st.status === 'todo' ? 'to do' : st.status === 'stuck' ? 'stopped short' : 'done'}${st.note ? ` (${st.note})` : ''}`) : [];
         const soFar = !notebookWritten(nb) ? entries.filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut).slice(-SO_FAR) : [];
         const soFarLine = (e: NotebookEntry) => { const page = /^https?:\/\//i.test(e.fingerprint ?? '') ? e.fingerprint : undefined; return `${e.title}${page ? ` (${page})` : ''}${e.body.trim() ? `: ${e.body}` : ''}`; };
+        // Limits the ask left out and sua assumed, and a recommendation's picks with what isn't confirmed about each.
+        const assumed = nb.params.filter((x) => /^assumed:/i.test(x)).map((x) => x.replace(/^assumed:\s*/i, ''));
+        const pick = nb.answer?.pick;
+        const pickOne = (label: string, o: { name: string; why: string; unverified?: string[] }) => `${label}: ${o.name}${o.why ? `. ${o.why}` : ''}${o.unverified?.length ? ` Not confirmed: ${o.unverified.join('; ')}.` : ''}`;
+        const pickLines = pick ? [
+          ...(pick.buy ? [pickOne('Buy', pick.buy)] : ['Buy: none recommended']),
+          ...(pick.runnerUp ? [pickOne('Runner-up', pick.runnerUp)] : []),
+          ...(pick.skip ?? []).map((o) => pickOne('Skip', o)),
+          `How sure: the recommendation is ${nb.answer!.confidence}${pick.capped ? ` (${pick.capped})` : ''}; the facts are ${pick.facts?.confidence ?? 'not rated'}${pick.facts?.basis ? ` (${pick.facts.basis})` : ''}. Say both, separately.`,
+        ] : [];
         const body = [
           `Title:`, quote(nb.title, 200),
           ...(nb.asked ? ['Asked:', quote(nb.asked, 400)] : []),
+          ...(assumed.length ? ['Assumed (the user didn\'t say these; tell them, so a wrong one is corrected):', ...assumed.map((x) => quote(x, 120))] : []),
           ...(nb.answer?.text ? ['Answer:', quote(nb.answer.text, 900)] : []),
+          ...(pickLines.length ? ['Recommendation (lead with this):', ...pickLines.map((l) => quote(l, 420))] : []),
           ...(points.length ? ['Talking points:', ...points.slice(0, 6).map((pt) => quote(`${pt.text}${pt.why ? ` (why: ${pt.why})` : ''}`, 360))] : []),
           ...(!nb.answer?.text && nb.plan?.items.length ? ['Plan:', quote(nb.plan.summary, 400), ...nb.plan.items.slice(0, 8).map((it) => quote(`${it.when}: ${it.title}`, 200))] : []),
           ...(!nb.answer?.text && !points.length && !nb.plan?.items.length && nb.status === 'decided' ? ['Decided:', ...[...new Set(entries.filter((e) => e.kind === 'option' && e.chosenAt).map((e) => e.title))].slice(0, 8).map((t) => quote(`Chose ${t}`, 240)), ...(nb.decision && !/^chose\b/i.test(nb.decision.trim()) ? [quote(nb.decision, 400)] : [])] : []),

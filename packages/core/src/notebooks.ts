@@ -557,6 +557,8 @@ export interface NotebookAnswer {
   lesson?: NotebookRunbookLesson;
   /** A site review's changes (ADR-0107): each "before" in the page's own words, checked in code; the verdict is the answer itself. */
   siteReview?: NotebookSiteReview;
+  /** A recommendation's picks (a write-up that asks sua to choose): buy, runner-up, skip, and how sure the facts are. */
+  pick?: NotebookPick;
   at: string;
   by: string;
   /** The version a rewrite replaced (its point texts, one level back): what's new and what was dropped. */
@@ -802,6 +804,40 @@ export function answerSectionLines(s: NotebookAnswerSection): string[] {
 
 /** Asks to be taught or walked through doing something, not a question to answer ("how do I choose…" stays a question). */
 const RUNBOOK_ASK = /\b(?:runbook|how-to|primer|tutorial|step[- ]by[- ]step|walk (?:me|us|them|someone|a \w+) through|show (?:me|us|them|someone) how|teach (?:me|us|them|someone|a \w+|my \w+|\w+) (?:how )?to)\b|\bhow (?:do|can|would|should) (?:i|we|you|one) (?:make|build|set up|setup|install|deploy|cook|bake|brew|fix|repair|configure|create|write|file|run|start|launch|publish|ship|plant|grow|clean|replace|change|migrate|upgrade|connect|train)\b/i;
+
+/** Words that ask sua to choose: "recommend one", "which should I buy", "what's the best … for me", "pick one for me". */
+const PICK_ASK = /\b(?:recommend(?:ation|ed|s)?|which (?:one |of (?:them|these) )?(?:should|would|do) (?:i|we|you)|what should (?:i|we) (?:buy|get|choose|pick)|(?:pick|choose) (?:one|the best|a winner)\b[^.?!]{0,40}\bfor (?:me|us)|the best (?:one|buy|deal|value)|worth buying|a buy and a runner[- ]up)\b/i;
+
+/**
+ * A notebook that asks sua to choose for you: its shortlist gets written up
+ * (a write step, shape writeup) and what it's for asks for a recommendation
+ * ("recommend one to buy and a runner-up", "which should I get"). Its
+ * write-up leads with the pick rather than the lay of the land, and nothing
+ * waits on you to decide. A briefing on a subject never is. Pure.
+ */
+export function asksForPick(nb: Pick<Notebook, 'title' | 'statement' | 'steps' | 'briefOn'> & { asked?: string }): boolean {
+  if (nb.briefOn) return false;
+  if (!nb.steps?.some((s) => s.kind === 'write' && s.shape === 'writeup')) return false;
+  return PICK_ASK.test(`${nb.title}\n${nb.statement}\n${nb.asked ?? ''}`);
+}
+
+/** One option a recommendation names: which, why, and what about it isn't confirmed. */
+export interface NotebookPickOne { id: string; name: string; why: string; unverified?: string[] }
+
+/**
+ * A recommendation (a write-up that picks): what to buy, the runner-up and
+ * what to skip, each with a reason; and how sure the FACTS are, rated apart
+ * from the recommendation (the answer's own confidence is the
+ * recommendation's, capped by what's unconfirmed about the pick).
+ */
+export interface NotebookPick {
+  buy?: NotebookPickOne;
+  runnerUp?: NotebookPickOne;
+  skip?: NotebookPickOne[];
+  facts?: { confidence: 'high' | 'medium' | 'low'; basis?: string };
+  /** Why the recommendation's confidence is what it is, when code lowered it. */
+  capped?: string;
+}
 
 /**
  * A notebook that writes a runbook: it ends with writing the answer, and
@@ -5135,7 +5171,7 @@ function cleanAnswerSections(raw: unknown, ids: ReadonlySet<string>, criteria: r
       }).filter((i): i is NonNullable<typeof i> => !!i).slice(0, 10);
       if (items.length >= 2) out.push({ ...head, kind: 'steps', items });
     } else if (o.kind === 'table') {
-      const columns = (Array.isArray(o.columns) ? o.columns : []).map((c) => line(c, 40)).filter(Boolean).slice(0, 5);
+      const columns = (Array.isArray(o.columns) ? o.columns : []).map((c) => line(c, 40)).filter(Boolean).slice(0, 6);
       if (columns.length < 2) continue;
       const rows = (Array.isArray(o.rows) ? o.rows : []).map((row) => {
         const x = (Array.isArray(row) ? { cells: row } : row ?? {}) as Record<string, unknown>;

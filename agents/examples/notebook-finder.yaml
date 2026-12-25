@@ -133,6 +133,20 @@ nodes:
       rules), from regulators, official bodies and reputable guides, not
       options. The rest look for options as usual.
 
+      When the notebook says to "search by the obvious variants", split
+      by VARIANT before splitting by site: a search for each model,
+      player or name it comes in, each maker or brand, each year or era,
+      and the size written the other ways sellers write it, across the
+      marketplaces that carry it (one query may name two sites with OR).
+      The same words on five sites find the same few; a variant finds
+      the one nobody titled the obvious way.
+
+      When the notebook says "It needs price context", ONE of the
+      searches is for what ones like these SOLD for: "kind": "learn",
+      looking at sold or completed listings, auction results and price
+      guides (not what's for sale now). Say in its "why": "sold prices
+      with sale dates, for price context".
+
       When the notebook says "It needs independent sources", one of the
       learn searches is that one: "kind": "learn", "independent": true,
       looking for pages by someone OTHER than what it's about (third-party

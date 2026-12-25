@@ -128,6 +128,9 @@ function draftLimits(v: Record<string, unknown>): string[] {
   return phrases(v.params, 10, 80).filter((p) => !fillerLimit(p, about));
 }
 
+/** How a limit sua assumed (the ask didn't give it) starts. */
+export const ASSUMED = 'Assumed:';
+
 /** The drafter's <draft> as a clean draft, or why it isn't one. Pure. */
 export function parseNotebookDraft(raw: string, agentIds: ReadonlySet<string>): NotebookDraft | { error: string } {
   const block = extractTaggedJson(raw, 'draft');
@@ -141,7 +144,8 @@ export function parseNotebookDraft(raw: string, agentIds: ReadonlySet<string>): 
   return {
     title,
     statement: typeof v.statement === 'string' ? v.statement.replace(/\s+/g, ' ').trim().slice(0, 400) : '',
-    params: draftLimits(v),
+    // What it assumed where the ask left a limit out is kept as a limit that says so: every step reads it, the page shows it, and you can change it.
+    params: [...draftLimits(v), ...phrases(v.assumed, 3, 70).map((x) => `${ASSUMED} ${x.replace(/^assum(?:ed|ing|e)\b[:,]?\s*/i, '')}`)].slice(0, 10),
     criteria: phrases(v.criteria, 6, 120),
     fields: cleanFields(Array.isArray(v.fields) ? v.fields : []).slice(0, 10),
     checks: phrases(v.checks, 5, CHECK_MAX),

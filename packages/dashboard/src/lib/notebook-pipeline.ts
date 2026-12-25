@@ -15,7 +15,7 @@ import { subjectHost,
   type Agent, type Notebook, type NotebookEntry, type NotebookField, type NotebookStep, type NotebookEntryKind, type NotebookPassKind,
   trackedFacts, stepFacts,
 } from '@some-useful-agents/core';
-import { ANSWER_OUTSIDE_PUBLISHERS, answerSubjects, evidenceOrigin, sourceSpread, givenBrief, givenWaitingReason, notebookClosedReason } from '@some-useful-agents/core';
+import { ANSWER_OUTSIDE_PUBLISHERS, asksForPick, answerSubjects, evidenceOrigin, sourceSpread, givenBrief, givenWaitingReason, notebookClosedReason } from '@some-useful-agents/core';
 import { givenReadingReason } from './notebook-given-read.js';
 import { parseJsonFromOutput } from '../views/output-widgets.js';
 import type { getContext } from '../context.js';
@@ -199,11 +199,29 @@ export function notebookBrief(nb: Notebook, entries?: readonly NotebookEntry[], 
         : '',
     // An answer's sources: who they're from so far, and an independent search when too few are from outside its subjects.
     ...(entries ? answerSourcesBrief(nb, entries, !job || job.step.kind === 'find') : []),
+    // A recommendation: facts first and ranked once at the end, searched by variant, with what ones like these sold for.
+    ...(asksForPick(nb) && (!job || job.step.kind === 'find') ? pickBrief(nb) : []),
     entries ? notebookGaps(nb, entries) : '',
     entries ? carriedBrief(entries) : '',
     namedPageBrief(nb),
     partsBrief(nb),
   ].filter(Boolean).join('\n');
+}
+
+/**
+ * What a recommendation's find step is told beyond the search itself: note
+ * facts and leave ranking to the end (a first search once called three
+ * options "buy picks" before any had been checked), search the variants of
+ * what's asked, and bring back what ones like these sold for, apart from
+ * what's being asked. Pure.
+ */
+export function pickBrief(nb: Pick<Notebook, 'fields'>): string[] {
+  const priced = nb.fields.some((f) => f.role === 'price');
+  return [
+    'They want a recommendation, written once everything is found and checked. Note facts only, as each page gives them: never call one a pick, a best buy, a winner or a runner-up, and never rank them. What a seller says about it ("authentic", "vintage", "1990s") is the seller\'s claim: write it as one.',
+    'Search by the obvious variants of what they asked for, a search each, not only the same words on different sites: the models, players or names it comes in; its makers or brands; its years or eras; the size written the ways sellers write it (M, Medium, the number).',
+    ...(priced ? ['It needs price context: make ONE of the searches a learn search ("kind": "learn") for what ones like these SOLD for recently (sold or completed listings, auction results, price guides), and say in its "why" that it wants sold prices with sale dates. A sold price is never an option, and an asking price is never a sold price.'] : []),
+  ];
 }
 
 /**
@@ -225,7 +243,8 @@ export function pipelineInputs(agent: Pick<Agent, 'inputs'>, nb: Notebook, entri
     else if (n === 'STEP' && job) out[name] = stepLine(nb, job);
     else if (n === 'CHECKS') out[name] = JSON.stringify(nb.checks);
     // A find try sized to what's still needed: a top-up of 2 makes 2 searches, not 5.
-    else if (n === 'SEARCHES' && job?.step.kind === 'find') out[name] = String(findSearches(job.want - job.have));
+    // A recommendation searches as widely as it can each try: the best one is often under a variant (a player, a maker) a narrow try never searches.
+    else if (n === 'SEARCHES' && job?.step.kind === 'find') out[name] = String(asksForPick(nb) ? 5 : findSearches(job.want - job.have));
     else if (n === 'OPTIONS' && entries) out[name] = optionsInput(nb, entries, job?.step.kind === 'check', job?.step.top);
     // An agent that files directly needs the notebook's field keys and roles.
     else if (n === 'FIELDS' || n === 'NOTEBOOK_FIELDS') out[name] = JSON.stringify(nb.fields.map((f) => ({ key: f.key, label: f.label, type: f.type, ...(f.role ? { role: f.role } : {}), ...(f.unit ? { unit: f.unit } : {}), ...(f.weight !== undefined ? { weight: f.weight, ...(f.anchors ? { anchors: f.anchors } : {}), ...(f.axis ? { axis: f.axis } : {}) } : {}) })));

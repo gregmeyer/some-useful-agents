@@ -15,7 +15,7 @@ import { inBackground } from './background.js';
 import { stepWhy, perItemWhy, type StepTry } from './notebook-step-why.js';
 import { reconcileAbout } from './notebook-reconcile.js';
 import { randomUUID } from 'node:crypto';
-import { NotebookStore, answerTracePages, checksLeft, perQuestionBudget, siteSpread, givenNewSince, givenWaitingReason, notebookClosedReason, notebookViewData, rankOptions, sourceJobs, stepProgress, writesUp, type Agent, type InboxActionMeta, type Notebook, type NotebookEntry, type NotebookGiven, type NotebookStep, type NotebookStepProgress } from '@some-useful-agents/core';
+import { NotebookStore, asksForPick, answerTracePages, checksLeft, perQuestionBudget, siteSpread, givenNewSince, givenWaitingReason, notebookClosedReason, notebookViewData, rankOptions, sourceJobs, stepProgress, writesUp, type Agent, type InboxActionMeta, type Notebook, type NotebookEntry, type NotebookGiven, type NotebookStep, type NotebookStepProgress } from '@some-useful-agents/core';
 import { givenReadingReason } from './notebook-given-read.js';
 import type { getContext } from '../context.js';
 import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
@@ -312,6 +312,42 @@ function sayInThread(ctx: Ctx, nb: Notebook, body: string): void {
   publishInboxEvent(ctx, threadId, 'message:created', { responseId: msg.id, role: 'triage', body: msg.body, createdAt: msg.createdAt });
 }
 
+/** What the notebook keeps about a step it skipped (a note the write-up reads): starts with this. */
+export const SKIPPED_NOTE = 'Not done:';
+
+/**
+ * The next step can't start (a source step with no agent, a check with no
+ * checks, an agent that isn't installed) and a write-up comes later: the
+ * step is skipped, a note says what wasn't done and why (the writer reads
+ * notes, so the answer states the gap), and the step after it starts. A
+ * shortlist once sat at "to do" for ten minutes on a look-up step no agent
+ * could do, with nothing said where it was asked from. Not when steps wait,
+ * for a step that's yours, or with no write-up to say what's missing. Up
+ * to three in a row.
+ */
+function skipStepThatCantStart(ctx: Ctx, notebookId: string, metId: string | undefined, nextId: string, reason: string, depth = 0): boolean {
+  const store = stores(ctx);
+  const nb = store.get(notebookId);
+  const steps = nb?.steps ?? [];
+  const at = steps.findIndex((x) => x.id === nextId);
+  const next = steps[at];
+  if (!nb || !next || ctx.notebookStepsWait || nb.experimentRun || nb.status !== 'active' || nb.archivedAt) return false;
+  if ((next.kind !== 'source' && next.kind !== 'check') || !steps.slice(at + 1).some((x) => x.status !== 'done' && x.kind === 'write')) return false;
+  if (metId) store.updateStep(nb.id, metId, { status: 'done' });
+  const why = reason.replace(/\s*Ask sua to pick or build one\.?$/, '').replace(/\s*Add them under Edit, or tell sua what to check\.?$/, '').trim();
+  store.updateStep(nb.id, next.id, { status: 'done', movedOn: true, note: 'skipped: it couldn’t start', why });
+  store.noteRun(nb.id, `${next.title}: skipped (${why})`);
+  const facts = next.kind === 'source' && next.facts?.length ? ` (${next.facts.map((k) => nb.fields.find((f) => f.key === k)?.label.toLowerCase() ?? k.replace(/_/g, ' ')).join(', ')})` : '';
+  store.addEntry(nb.id, { kind: 'note', title: `${SKIPPED_NOTE} ${next.title}${facts}. ${why} Nothing in the notebook comes from that step: say so wherever the answer would have used it.`.slice(0, 400), by: 'sua' });
+  const after = steps.slice(at + 1).find((x) => x.status !== 'done');
+  sayInThread(ctx, nb, `I skipped **${next.title}**: ${why} The write-up will say that's missing.${after ? ` Going on to **${after.title}**.` : ''}`);
+  if (!after || isYourStep(after)) return true;
+  const out = startNotebookStep(ctx, notebookId, { stepId: after.id, auto: true });
+  if (!out.started && out.reason && depth < 2 && skipStepThatCantStart(ctx, notebookId, undefined, after.id, out.reason, depth + 1)) return true;
+  if (!out.started && out.reason) sayInThread(ctx, nb, `I couldn't go on to **${after.title}**: ${out.reason}`);
+  return true;
+}
+
 /** A step that just met its goal: start the next one when it's sua's; when that can't start, say why (its Continue card follows). */
 function continueOnItsOwn(ctx: Ctx, notebookId: string, stepId: string): void {
   const nb = stores(ctx).get(notebookId);
@@ -319,6 +355,8 @@ function continueOnItsOwn(ctx: Ctx, notebookId: string, stepId: string): void {
   // A check that stopped short, with a write-up next: it goes on with what it confirmed (the write-up marks the rest unconfirmed).
   if (nb && step?.status === 'stuck' && goesOnShort(ctx, nb, step, stores(ctx).entries(nb.id, 1000))) {
     const out = moveOnFromStep(ctx, notebookId, { stepId, auto: true });
+    // The step it went on to can't start: skipped too, when a write-up comes later.
+    if (out.moved && out.next && !out.next.started && out.next.reason && out.next.step && skipStepThatCantStart(ctx, notebookId, undefined, out.next.step.id, out.next.reason)) return;
     if (!out.moved || (out.next && !out.next.started && out.next.reason)) sayInThread(ctx, nb, `I couldn't go on past **${step.title}**: ${out.reason ?? out.next?.reason ?? 'it can’t move on yet'}`);
     return;
   }
@@ -335,6 +373,8 @@ function continueOnItsOwn(ctx: Ctx, notebookId: string, stepId: string): void {
     }
   }
   const out = startNotebookStep(ctx, notebookId, { stepId, expect: 'met', auto: true });
+  // It can't start (no agent does it), and a write-up comes later: it's skipped, and the write-up says what's missing, rather than wait for a press.
+  if (!out.started && out.reason && skipStepThatCantStart(ctx, notebookId, step.id, next.id, out.reason)) return;
   if (out.started || !out.reason || !ctx.inboxStore) return;
   const threadId = notebookThread(ctx, nb);
   if (!threadId) return;
@@ -903,13 +943,24 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
   if (before.met && step.kind !== 'profile' && step.kind !== 'read' && step.kind !== 'write') return finish(ctx, store, notebookId, step, before, ['its goal was already met']);
   // A write step: sua's writer writes the talking points from what the notebook has (lib/notebook-write.ts); like a profile step, it runs whenever it's started (to write them again).
   if (step.kind === 'write') {
-    const tries = step.tries + 1;
+    let tries = step.tries + 1;
     // Its run is a pass of its own (How it was made shows it under the step).
     const passId = store.startPass(nb.id, 'pipeline', undefined, { stepId: step.id });
-    const wrote = await writeBriefing(ctx, store, notebookId, step, (runId) => store.addRunToPass(passId, runId));
+    let wrote = await writeBriefing(ctx, store, notebookId, step, (runId) => store.addRunToPass(passId, runId));
     store.finishPass(passId, `${NOTEBOOK_WRITER_ID}: ${sentenceOf(wrote) || 'wrote'}`);
     nb = store.get(notebookId)!;
-    const now = stepProgress(nb, store.entries(nb.id, 1000), step);
+    let now = stepProgress(nb, store.entries(nb.id, 1000), step);
+    // Its writer failed (timed out, or came back with nothing readable): one more try before it stops and asks. Not when there was nothing to write from.
+    if (!now.met && !ctx.notebookStepsWait && !ctx.notebookPipelines?.get(notebookId)?.stopped && wrote.some((w) => w.startsWith(`${NOTEBOOK_WRITER_ID}:`))) {
+      tries++;
+      const again = store.startPass(nb.id, 'pipeline', undefined, { stepId: step.id });
+      const first = sentenceOf(wrote);
+      wrote = await writeBriefing(ctx, store, notebookId, step, (runId) => store.addRunToPass(again, runId));
+      store.finishPass(again, `${NOTEBOOK_WRITER_ID}: ${sentenceOf(wrote) || 'wrote'}`);
+      wrote = [...wrote, `second try, after ${first ?? 'the first failed'}`];
+      nb = store.get(notebookId)!;
+      now = stepProgress(nb, store.entries(nb.id, 1000), step);
+    }
     store.updateStep(nb.id, step.id, { tries, note: progressWords(step, now) });
     return finish(ctx, store, notebookId, { ...step, tries }, now, wrote, !now.met, sentenceOf(wrote));
   }
@@ -969,6 +1020,9 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
   let spreadNote = '';
   let spreadHad = 0;
   let overBudget = '';
+  // A find step for a recommendation that has its count looks once more for better ones (other variants), and again while a pass adds any.
+  let betterTries = 0;
+  let betterHad = 0;
   // A find step that got no closer gets one wider try (no site or publisher limits, broader words) before it stops and asks.
   let widened = false;
   for (let i = 0; i < MAX_TRIES; i++) {
@@ -1019,6 +1073,18 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
       // Enough, but from one site with a check still to come: one more try elsewhere before going on (a check that can't read that site confirms nothing).
       const spread = step.kind === 'find' && !spreadTried && i < MAX_TRIES - 1 ? findSpread(nb, store.entries(nb.id, 1000), step) : undefined;
       if (!spread) {
+        // A recommendation doesn't stop at its count: the best one may be a search it hasn't made (another player, maker or era).
+        const lookForBetter = step.kind === 'find' && i < MAX_TRIES - 1 && asksForPick(nb) && !ctx.notebookStepsWait && (betterTries === 0 || now.have > betterHad);
+        if (lookForBetter) {
+          if (betterTries) notes.push(`${String(now.have - betterHad)} more that fit: one more pass`);
+          else notes.push('it has its count: one more pass for better ones');
+          betterTries++;
+          betterHad = now.have;
+          before = { ...now, met: false, missing: [BETTER_SEARCH] };
+          gained = true;
+          continue;
+        }
+        if (betterTries) notes.push(now.have > betterHad ? `${String(now.have - betterHad)} more that fit from the last pass` : 'the last pass found none better, so it stopped looking');
         if (spreadNote && step.kind === 'find') notes.push(spreadWords(now.have - spreadHad, spreadNote, findSpread(nb, store.entries(nb.id, 1000), step, true)));
         return finish(ctx, store, notebookId, { ...step, tries }, now, notes);
       }
@@ -1062,8 +1128,9 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
     }
   }
   // The try elsewhere didn't finish: it already had enough, so it goes on with those.
-  if (spreadNote && !stopped) {
+  if ((spreadNote || betterTries) && !stopped) {
     const now = stepProgress(store.get(notebookId)!, store.entries(notebookId, 1000), step);
+    if (now.met && !spreadNote) return finish(ctx, store, notebookId, { ...step, tries }, now, [...notes, now.have > betterHad ? `${String(now.have - betterHad)} more that fit from the last pass` : 'the pass for better ones added none']);
     if (now.met) return finish(ctx, store, notebookId, { ...step, tries }, now, [...notes, spreadWords(now.have - spreadHad, spreadNote, findSpread(store.get(notebookId)!, store.entries(notebookId, 1000), step, true))]);
   }
   // You stopped it, or no run got it closer: Move on comes first.
@@ -1076,6 +1143,13 @@ async function runStep(ctx: Ctx, store: NotebookStore, notebookId: string, step:
  * drop the limits it searched within and use broader words, but stay on the
  * question (a different thing with the same name doesn't count).
  */
+/**
+ * What a find step for a recommendation is told once it has its count: look
+ * for better ones by the variants it hasn't searched, and bring back only
+ * those that beat what it has.
+ */
+export const BETTER_SEARCH = 'It has enough, so this pass looks for BETTER ones, not more of the same: search the obvious variants not searched yet (other models, players or names; other makers or brands; other years or eras; the size written the other ways sellers write it; other sellers and marketplaces), a search each. Bring back only ones that fit every limit and are cheaper, in better condition or better evidenced than the ones it has. None is a fine answer.';
+
 export const WIDER_SEARCH = 'Search wider than the last try: drop any limit to particular sites or publishers, use broader and different words, and look for independent sources. Stay on what the notebook is about: something else with the same name doesn’t count.';
 
 /** A check try must settle this share of the open option-by-check pairs (or check one option through) to earn another try. */

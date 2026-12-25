@@ -125,6 +125,7 @@ This directory captures the **why** behind architectural choices in
 | [0116](0116-handoff-packet.md) | An answer as a packet another tool saves as it is; every answer ends in a final status | Accepted |
 | [0117](0117-mcp-reply.md) | Claude may reply to an inbox thread: queued for the dashboard, said in the thread, undo until it's read | Accepted |
 | [0118](0118-mcp-act-on-thread-card.md) | Run and Skip on the thread card in Claude: the person's press, queued for the dashboard | Accepted |
+| [0119](0119-recommendations.md) | A recommendation: a write-up that picks, with nothing waiting on the person | Accepted |
 
 ## Template
 
