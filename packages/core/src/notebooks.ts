@@ -1230,6 +1230,12 @@ export interface NotebookStep {
    * on, gone when it runs again.
    */
   why?: string;
+  /**
+   * Not started yet because it can't start by itself ("This step needs an
+   * agent", the budget is spent): set when sua tries to go on to it and
+   * can't, gone when it starts. An answer with one is waiting on you.
+   */
+  blocked?: string;
   doneAt?: string;
 }
 export const MAX_STEPS = 6;
@@ -2736,7 +2742,7 @@ export class NotebookStore {
   }
 
   /** Change one step's status, tries or note. */
-  updateStep(id: string, stepId: string, patch: Partial<Pick<NotebookStep, 'status' | 'tries' | 'note' | 'agentId' | 'stalled' | 'movedOn' | 'top' | 'why'>>, now = new Date().toISOString()): Notebook {
+  updateStep(id: string, stepId: string, patch: Partial<Pick<NotebookStep, 'status' | 'tries' | 'note' | 'agentId' | 'stalled' | 'movedOn' | 'top' | 'why' | 'blocked'>>, now = new Date().toISOString()): Notebook {
     const nb = this.mustGet(id);
     const steps = (nb.steps ?? []).map((s) => {
       if (s.id !== stepId) return s;
@@ -2748,6 +2754,8 @@ export class NotebookStore {
       if (patch.status && patch.movedOn === undefined) delete next.movedOn;
       // Why it came out short stays while it's stuck or moved on from; it goes when it runs again.
       if (patch.status && patch.why === undefined && !(patch.status === 'done' && next.movedOn)) delete next.why;
+      // Why it couldn't start goes once it does anything else (or when the patch empties it).
+      if ((patch.status && patch.blocked === undefined) || patch.blocked === '') delete next.blocked;
       return next;
     });
     if (!steps.some((s) => s.id === stepId)) throw new Error(`No step "${stepId}".`);
@@ -4824,6 +4832,7 @@ export function cleanSteps(list: readonly unknown[], prior: readonly NotebookSte
     const stalled = typeof x.stalled === 'boolean' ? x.stalled : was?.status === status ? was?.stalled : undefined;
     const movedOn = typeof x.movedOn === 'boolean' ? x.movedOn : was?.status === status ? was?.movedOn : undefined;
     const why = typeof x.why === 'string' && x.why.trim() ? x.why.replace(/\s+/g, ' ').trim().slice(0, 300) : was?.status === status ? was?.why : undefined;
+    const blocked = typeof x.blocked === 'string' ? x.blocked.replace(/\s+/g, ' ').trim().slice(0, 300) : was?.status === status ? was?.blocked : undefined;
     const facts = kind === 'source' && Array.isArray(x.facts)
       ? [...new Set(x.facts.filter((f): f is string => typeof f === 'string').map((f) => f.trim()).filter(Boolean))].slice(0, 12)
       : [];
@@ -4840,6 +4849,7 @@ export function cleanSteps(list: readonly unknown[], prior: readonly NotebookSte
       ...(status === 'stuck' && stalled ? { stalled: true } : {}),
       ...(status === 'done' && movedOn ? { movedOn: true } : {}),
       ...(why && (status === 'stuck' || (status === 'done' && movedOn)) ? { why } : {}),
+      ...(blocked && status === 'todo' ? { blocked } : {}),
       ...(status === 'done' && doneAt ? { doneAt } : {}),
     });
     if (out.length === MAX_STEPS) break;

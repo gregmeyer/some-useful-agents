@@ -4,7 +4,8 @@
  *
  * IDs are stable and say what they point at: `nb:<notebook id>` for an
  * answer, `in:<thread id>` for an inbox thread, `rq:<request id>` for an
- * answer asked for from Claude (sua-ask) that sua is still making.
+ * answer asked for from Claude (sua-ask) that sua is still making,
+ * `op:<notebook id>/<entry id>` for one option an answer found (a listing).
  */
 
 /** The line every result that quotes stored words starts its data with. */
@@ -16,8 +17,9 @@ export const CARD_URI = 'ui://sua/card.html';
 /** The larger panel: a whole list to page and search, one item in full beside it. */
 export const FULL_URI = 'ui://sua/full.html';
 
-export type ItemKind = 'answer' | 'inbox' | 'request';
-const PREFIX: Record<ItemKind, string> = { answer: 'nb', inbox: 'in', request: 'rq' };
+export type ItemKind = 'answer' | 'inbox' | 'request' | 'option';
+const PREFIX: Record<ItemKind, string> = { answer: 'nb', inbox: 'in', request: 'rq', option: 'op' };
+const KIND: Record<string, ItemKind> = { nb: 'answer', in: 'inbox', rq: 'request', op: 'option' };
 
 /** An answer's id, its thread's, or an asked-for answer's request's. */
 export function itemId(kind: ItemKind, id: string): string {
@@ -26,8 +28,38 @@ export function itemId(kind: ItemKind, id: string): string {
 
 /** What an item id points at; undefined when it isn't one. */
 export function parseItemId(id: string): { kind: ItemKind; id: string } | undefined {
-  const m = /^(nb|in|rq):(.+)$/.exec(id.trim());
-  return m ? { kind: m[1] === 'nb' ? 'answer' : m[1] === 'in' ? 'inbox' : 'request', id: m[2]! } : undefined;
+  const m = /^(nb|in|rq|op):(.+)$/.exec(id.trim());
+  if (!m) return undefined;
+  if (m[1] === 'op' && !/^[^/]+\/[^/]+$/.test(m[2]!)) return undefined;
+  return { kind: KIND[m[1]!]!, id: m[2]! };
+}
+
+/** One option's id: its answer's and its own. */
+export function optionId(notebookId: string, entryId: string): string {
+  return `${PREFIX.option}:${notebookId}/${entryId}`;
+}
+
+/** The two halves of an option's id (after `op:`). */
+export function optionParts(id: string): { notebookId: string; entryId: string } {
+  const at = id.indexOf('/');
+  return { notebookId: id.slice(0, at), entryId: id.slice(at + 1) };
+}
+
+/**
+ * A link to a page in sua (pasted from the browser) as the ID of what it
+ * shows: an answer, one of its options, or an inbox thread. Only a link on
+ * sua's own address (`base`), so no other site's link is read as one.
+ */
+export function itemIdFromLink(link: string, base: string): string | undefined {
+  let u: URL; let b: URL;
+  try { u = new URL(link.trim()); b = new URL(base); } catch { return undefined; }
+  const local = (h: string) => (h === 'localhost' || h === '[::1]' ? '127.0.0.1' : h);
+  if (u.protocol !== b.protocol || local(u.hostname) !== local(b.hostname) || u.port !== b.port) return undefined;
+  const part = (x: string) => { try { return decodeURIComponent(x); } catch { return ''; } };
+  const m = /^\/notebooks\/([^/]+)(?:\/entries\/([^/]+))?\/?$/.exec(u.pathname);
+  if (m) { const nb = part(m[1]!); const e = m[2] ? part(m[2]) : ''; return nb ? (e ? optionId(nb, e) : itemId('answer', nb)) : undefined; }
+  const t = /^\/inbox\/([^/]+)\/?$/.exec(u.pathname);
+  return t && part(t[1]!) ? itemId('inbox', part(t[1]!)) : undefined;
 }
 
 /**

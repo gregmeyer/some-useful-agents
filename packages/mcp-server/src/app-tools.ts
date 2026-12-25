@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
-import { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId } from './app-ids.js';
+import { CARD_URI, DATA_FENCE, FULL_URI, itemId, itemIdFromLink, optionId, optionParts, parseItemId } from './app-ids.js';
 import { registerAppChangeTools } from './app-changes.js';
 import { registerAskTool, requestState, showRequest } from './app-ask.js';
 import { registerActTool, registerReplyTool } from './app-reply.js';
@@ -28,8 +28,13 @@ import {
   answerPictureBytes,
   answerPictures,
   answerStatus,
+  answerWaiting,
+  formatFieldValue,
   notebookReadoutJson,
+  notebookViewData,
+  rankOptions,
   notebookTags,
+  type AnswerWaiting,
   type InboxMessage,
   type InboxStore,
   type McpBatchStore,
@@ -147,6 +152,37 @@ export function appPage(name: 'card' | 'full'): string {
 /** Register sua-find and sua-show, the card they draw in, and (given a batch ledger) the tools that change things. */
 /** The longest sua-show waits for news before replying: under the minute most clients give a tool call. */
 export const SHOW_WAIT_MAX = 50;
+/** How long an answer can sit between steps with nothing running before it counts as stopped rather than about to go on. */
+export const STALLED_MS = 3 * 60 * 1000;
+
+/**
+ * What an answer waits on the person for, with the choices sua left in its
+ * thread (when this server reads the inbox). Also an answer that reads as
+ * researching but has had nothing running for a while: it stopped between
+ * steps (a press that was refused, sua restarted), and says so rather than
+ * be waited on. Its reason is what sua last said it couldn't do, when it did.
+ */
+export function waitingOf(nb: Notebook, inbox?: InboxStore, now = Date.now()): AnswerWaiting | undefined {
+  const thread = nb.conversationId && inbox?.get(nb.conversationId) ? inbox.listResponses(nb.conversationId) : undefined;
+  const w = answerWaiting(nb, thread);
+  // A thread this server can't read isn't one to point at.
+  if (w && !thread) delete w.threadId;
+  if (w) return w;
+  const steps = nb.steps ?? [];
+  const next = steps.find((st) => st.status === 'todo');
+  if (!next || notebookWritten(nb) || answerStatus(nb) !== 'researching' || steps.some((st) => st.status === 'running')) return undefined;
+  const last = Math.max(Date.parse(nb.updatedAt), ...steps.map((st) => Date.parse(st.doneAt ?? '')).filter(Number.isFinite));
+  if (!(now - last > STALLED_MS)) return undefined;
+  const said = [...(thread ?? [])].reverse().find((r) => r.role !== 'action' && r.role !== 'user' && /^I couldn['’]t go on/i.test(r.body))?.body.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  return {
+    step: { id: next.id, title: next.title, kind: next.kind },
+    reason: said ? `Nothing is running. sua said: "${said}"` : 'Nothing is running and it has not gone on by itself. Next step in sua starts it.',
+    options: [{ label: 'Next step', what: `Start "${next.title}" from the answer in sua; a look-up or check that can't start is skipped with a note.` }],
+    ...(thread ? { threadId: nb.conversationId! } : {}),
+    onPage: true,
+  };
+}
+
 /** How long after a reply from Claude, or a press on its card, a thread is worth waiting on for what sua says. */
 export const REPLY_ANSWER_MS = 3 * 60 * 1000;
 
@@ -176,6 +212,8 @@ export function waitStamp(ref: { kind: string; id: string }, o: Pick<AppToolsOpt
   // Just made, its first step about to start: still coming.
   const starting = state === 'not started' && now - Date.parse(nb.createdAt) < 120_000;
   if (state !== 'researching' && !starting) return undefined;
+  // It left a card and waits for the press: nothing more comes by itself.
+  if (waitingOf(nb, o.inbox, now)) return undefined;
   // What it has learned about who or what it's on counts as news too: the first facts land mid-step, a minute before the step ends.
   const known = (nb.about?.person?.facts.length ?? 0) + (nb.about?.company?.facts.length ?? 0);
   return `nb:${nb.id}:${(nb.steps ?? []).map((st) => `${st.status}/${String(st.tries)}/${st.note ?? ''}`).join('|')}:${String(known)}:${notebookWritten(nb) ? 'w' : ''}`;
@@ -194,6 +232,60 @@ export async function waitForNews(ref: { kind: string; id: string }, o: Pick<App
     ended = 0;
     if (now !== first) return;
   }
+}
+
+/**
+ * One option an answer found, as its page in sua shows it: what it is, its
+ * own link, every fact with where it came from, each check, whether it is
+ * still in the running, and its part in the answer's recommendation.
+ */
+function showOption(nb: Notebook, entries: readonly NotebookEntry[], entry: NotebookEntry, base: string, full: boolean) {
+  const id = optionId(nb.id, entry.id);
+  const answer = itemId('answer', nb.id);
+  const link = `${base}/notebooks/${encodeURIComponent(nb.id)}/entries/${encodeURIComponent(entry.id)}`;
+  const all = notebookViewData(nb, entries).notebook.options;
+  const view = all.find((o) => o.id === entry.id);
+  const ranked = rankOptions(nb, all.filter((o) => !o.ruledOut));
+  const rank = ranked.findIndex((o) => o.id === entry.id);
+  const pick = nb.answer?.pick;
+  const part = pick?.buy?.id === entry.id ? { role: 'the buy', why: pick.buy.why, unverified: pick.buy.unverified }
+    : pick?.runnerUp?.id === entry.id ? { role: 'the runner-up', why: pick.runnerUp.why, unverified: pick.runnerUp.unverified }
+    : (() => { const k = pick?.skip?.find((o) => o.id === entry.id); return k ? { role: 'a skip', why: k.why, unverified: k.unverified } : undefined; })();
+  const status = entry.ruledOut ? (entry.ruledOut.gone ? 'no longer available' : 'ruled out') : entry.chosenAt ? 'chosen' : rank >= 0 ? `in the running, ${String(rank + 1)} of ${String(ranked.length)}` : 'in the running';
+  const page = view?.link ?? (/^https?:\/\//i.test(entry.fingerprint ?? '') ? entry.fingerprint : undefined);
+  const facts = nb.fields.flatMap((f) => {
+    const v = entry.data?.[f.key];
+    if (v === undefined || v === null || v === '') return [];
+    const m = entry.factMeta?.[f.key];
+    const from = [m?.source ? `from ${m.source}` : '', m?.estimate ? 'an estimate' : '', m?.quote ? `quote${m.checked ? ', found on the page' : ''}: "${m.quote}"` : ''].filter(Boolean);
+    return [{ label: f.label, value: typeof v === 'boolean' ? (v ? 'yes' : 'no') : formatFieldValue(f, v), from }];
+  });
+  const checked = new Set(entry.checked ?? []);
+  const checks = nb.checks.map((c) => ({ text: c, state: checked.has(c) ? 'passed' : entry.failedChecks?.[c] !== undefined ? 'failed' : 'not checked', why: checked.has(c) ? '' : entry.failedChecks?.[c] ?? '' }));
+  const seen = (iso?: string) => (iso && Number.isFinite(Date.parse(iso)) ? new Date(Date.parse(iso)).toISOString().slice(0, 10) : '');
+  const prices = view?.priceHistory ?? [];
+  const head = `Option ${id} of ${answer}: ${status}${part ? `; ${part.role} in its recommendation` : ''}. ${String(facts.length)} ${facts.length === 1 ? 'fact' : 'facts'}${checks.length ? `, ${String(checks.filter((c) => c.state === 'passed').length)} of ${String(checks.length)} checks passed` : ''}. What sellers and pages say are their claims unless a check passed. Open it: ${link}`;
+  const body = [
+    'Name:', quote(view?.name ?? entry.title, 200),
+    `In answer ${answer}:`, quote(nb.title, 200),
+    ...(page ? ['Its own page:', quote(page, 500)] : []),
+    ...(entry.body.trim() ? ['About:', quote(entry.body, full ? 1200 : 500)] : []),
+    ...(part ? [`In the recommendation (${part.role}):`, quote(`${part.why}${part.unverified?.length ? ` Not confirmed: ${part.unverified.join('; ')}.` : ''}`, 420)] : []),
+    ...(entry.ruledOut ? ['Ruled out:', quote(`${entry.ruledOut.reason || 'no reason given'} (${seen(entry.ruledOut.at)})`, 300)] : []),
+    ...(facts.length ? ['Facts:', ...facts.map((f) => quote(`${f.label}: ${f.value}${f.from.length ? ` (${f.from.join('; ')})` : ''}`, full ? 600 : 320))] : []),
+    ...(checks.length ? ['Checks:', ...checks.map((c) => quote(`${c.text}: ${c.state}${c.why ? ` (${c.why})` : ''}`, 300))] : []),
+    ...(prices.length > 1 ? ['Price over time:', quote(prices.map((x) => `${seen(x.at)} ${String(x.value)}`).join(', '), 400)] : []),
+    `Found ${seen(entry.createdAt)}${entry.lastSeenAt ? `, last seen ${seen(entry.lastSeenAt)}` : ''}${view?.notSeenLately ? ' (not seen in recent searches)' : ''}.`,
+  ];
+  return {
+    content: [text([head, '', DATA_FENCE, ...body].join('\n'))],
+    structuredContent: {
+      view: 'option', ...(full ? { full: true } : {}), id, answer, title: clip(view?.name ?? entry.title, 160), link, status, ...(page ? { page: clip(page, 500) } : {}),
+      ...(part ? { part: part.role } : {}),
+      facts: facts.slice(0, full ? 16 : 6).map((f) => ({ label: clip(f.label, 30), value: clip(f.value, full ? 300 : 120) })),
+      checks: checks.slice(0, full ? 12 : 4).map((c) => ({ text: clip(c.text, 120), state: c.state })),
+    },
+  };
 }
 
 export function registerAppTools(server: McpServer, opts: AppToolsOptions): { apply?: RegisteredTool; suggest?: RegisteredTool; picture: RegisteredTool; act?: RegisteredTool } {
@@ -303,13 +395,14 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
     {
       title: 'Show one answer or inbox thread',
       description:
-        'Show one sua answer or inbox thread by the ID sua-find gave (nb:… or in:…). ' +
+        'Show one sua answer or inbox thread by the ID sua-find gave (nb:… or in:…), one option an answer found by its op:… ID (a listing: its facts with sources, checks, link), or any of them by a link to its page in sua the user pasted. ' +
+        'An answer that says "waiting on you" has not failed: it names why it stopped, the choices (such as Try again or Move on) and the thread they are in; show that thread or relay the user\'s reply, and don\'t keep waiting on the answer. ' +
         'For an answer: what it concluded, how sure it is and why, its key facts, its top findings, how many sources it rests on, and its pictures (pictures: true returns them as images). ' +
         'For a thread: what it asks of you, the actions sua proposes, and what the user can do about it from here (reply through you; running an action is their own press in sua). ' +
         'Use it to answer "what did that answer conclude?" or "what does this thread want?", for the one item the user picked or clearly meant. ' +
         'Don\'t call it for every item in a list: ask the user which one, or open them all with sua-open. Don\'t use it to search: use sua-find.',
       inputSchema: {
-        id: z.string().max(200).describe('An ID from sua-find: nb:<id> or in:<id>.'),
+        id: z.string().max(600).describe('An ID from sua-find: nb:<id> or in:<id>; an option\'s op:<id> from an answer; or a link to an answer, option or thread page in sua.'),
         full: z.boolean().optional().describe('The whole of it, for the sua panel: every finding, what is still open, the question as asked, the latest from the thread. Default: the short version.'),
         format: z.enum(['handoff']).optional().describe('Answers only: "handoff" returns it as one packet to save in another tool as it is (a CRM, contacts app or notes): its status, a summary or background that stands alone, facts each with the pages behind them, what wasn\'t found, and every source. A person briefing comes as person-briefing/v1 (with role, identity and talking points); any other answer as answer/v1. Use it when the user wants to save or send a finished answer elsewhere: put background (or summary) in the note\'s body, sources in its sources, role in a title field. Leave it out to read the answer.'),
         wait: z.number().min(0).max(SHOW_WAIT_MAX).optional().describe(`For an answer still being made or researched (nb:… or rq:…), or a thread you just sent a reply to (in:…): wait up to this many seconds for news (the answer was made, a step finished, it was written; or sua answered the reply) before replying, instead of replying at once. Pass 45 after sua-ask and call again until it is written, telling the user what it has found so far each time. It replies at once when nothing more is coming.`),
@@ -320,8 +413,25 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
     },
     async ({ id: askedId, full, format, pictures: withPictures, wait }, extra) => {
       let id = askedId.trim();
+      // A link to a page in sua, pasted: the ID of what that page shows.
+      if (/^https?:\/\//i.test(id)) {
+        const from = itemIdFromLink(id, base);
+        if (!from) return fail(`"${clip(id, 120)}" isn't a link to an answer, one of its options, or an inbox thread in sua (${base}). Use sua-find to look it up.`);
+        id = from;
+      }
       let ref = parseItemId(id);
-      if (!ref) return fail(`"${id}" isn't an ID sua-find gave. IDs start with nb: (answers), in: (inbox) or rq: (an answer being made).`);
+      if (!ref) return fail(`"${id}" isn't an ID sua-find gave. IDs start with nb: (answers), in: (inbox), rq: (an answer being made) or op: (one option of an answer).`);
+      if (ref.kind === 'option') {
+        const { notebookId, entryId } = optionParts(ref.id);
+        const nb = opts.notebooks.get(notebookId);
+        if (!nb) return fail(`No answer ${itemId('answer', notebookId)}. Use sua-find to look it up again.`);
+        const entries = opts.notebooks.entries(nb.id, 1000);
+        const entry = entries.find((e) => e.id === entryId);
+        if (!entry) return fail(`No such option in ${itemId('answer', nb.id)}. Call sua-show ${itemId('answer', nb.id)} for the ones it has.`);
+        // A note or a decision has no page of its own: its answer is where it is.
+        if (entry.kind !== 'option') return { content: [text([`That is a ${entry.kind} in ${itemId('answer', nb.id)}, not an option. Call sua-show ${itemId('answer', nb.id)} for the answer it belongs to.`, '', DATA_FENCE, quote(entry.title, 300)].join('\n'))] };
+        return showOption(nb, entries, entry, base, !!full);
+      }
       if (wait) await waitForNews(ref, opts, wait, (extra as { signal?: AbortSignal } | undefined)?.signal);
       // What an asked-for answer became, when followed with wait: the answer itself, so no second call is needed to read it.
       let madeFrom = '';
@@ -350,8 +460,11 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         // Where it is: its done-whens (met by the work, or why not), its status, and while it runs, how far along.
         const report = criteriaReport(nb, entries);
         const unmet = report.filter((c) => !c.met);
-        const state = answerStatus({ ...nb, criteria: report.map((c) => ({ text: c.text, met: c.met })) });
+        const state0 = answerStatus({ ...nb, criteria: report.map((c) => ({ text: c.text, met: c.met })) });
         const steps = nb.steps ?? [];
+        // Waiting on a choice: why, the choices, and the thread they are in (the answer's own status can't see a card left in its thread).
+        const waiting = !notebookWritten(nb) ? waitingOf(nb, opts.inbox) : undefined;
+        const state = waiting ? 'waiting on you' : state0;
         const busy = state === 'researching' || state === 'waiting on you';
         const current = steps.find((st) => st.status === 'running') ?? steps.find((st) => st.status === 'todo');
         const doneSteps = steps.filter((st) => st.status === 'done' || st.status === 'met').length;
@@ -393,19 +506,23 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const tags = notebookTags(nb);
         // Still coming on its own (a step runs or is about to): worth following.
         const coming = !notebookWritten(nb) && waitStamp(ref, opts) !== undefined;
+        const waitStep = waiting?.step ? steps.findIndex((st) => st.id === waiting.step!.id) : -1;
+        const waitingHead = waiting ? `${waitStep >= 0 ? `It stopped at step ${String(waitStep + 1)} of ${String(steps.length)}, "${clip(waiting.step!.title, 80)}". ` : ''}${clip(waiting.reason, 320)}${waiting.options.length ? ` The choices: ${waiting.options.map((o) => `${o.label} (${clip(o.what, 160)})`).join('; ')}.` : ''}` : '';
         const head = nb.answer?.text
           ? `Answer ${id}: ${sure!.word}${sure!.why.length ? ` (${sure!.why.join('; ')})` : ''}. Rests on ${String(sources)} ${sources === 1 ? 'source' : 'sources'}. ${String(r.answer!.findings.length)} findings, top ${String(findings.length)} below. Open it: ${link}`
           : notebookWritten(nb)
             ? `Answer ${id}: ${state}${unmet.length ? ` (a draft: ${String(unmet.length)} of ${String(report.length)} done-whens not met, below)` : ''}. Written as ${points.length ? `${String(points.length)} talking points` : nb.plan?.items.length ? 'a plan' : 'a decision'}, below. Open it: ${link}`
-            : `Answer ${id} isn't written yet: ${state === 'failed' ? 'its research got stuck (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}.${coming ? ` Tell the user what it has so far (below), then call sua-show ${id} again with wait: 45 for the next news.` : current && state !== 'failed' ? ` Nothing is running: it stopped before "${clip(current.title, 80)}"${current.why ? ` (${clip(current.why, 160)})` : ''} and is waiting on the user, so calling again won't bring news. Tell them it stopped and why, and that Continue in sua (the link) starts it again.` : ''} Open it: ${link}`;
+            : waiting
+              ? `Answer ${id} isn't written yet: waiting on the user (it has not failed). ${waitingHead}${waiting.threadId && !waiting.onPage ? ` The choice is in thread ${itemId('inbox', waiting.threadId)}: call sua-show ${itemId('inbox', waiting.threadId)} to show its card, where the user presses the one they want (you can't press it), or send what they say with sua-reply.` : ` They go on from the answer in sua (the link)${waiting.threadId ? `, or tell sua what to do instead: send their words with sua-reply to ${itemId('inbox', waiting.threadId)}` : ''}.`} Nothing more comes until they choose, so calling again with wait won't bring news. Tell them what it has so far (below), why it stopped, and the choices. Open it: ${link}`
+              : `Answer ${id} isn't written yet: ${state === 'failed' ? 'it ended with nothing written (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}.${coming ? ` Tell the user what it has so far (below), then call sua-show ${id} again with wait: 45 for the next news.` : ''} Open it: ${link}`;
         // Not written yet: what its steps have got so far, and the pages found, so there's something to tell before the answer.
-        const stepLines = !notebookWritten(nb) && busy ? steps.map((st, i) => `${String(i + 1)}. ${st.title}: ${st.status === 'running' ? 'running' : st.status === 'todo' ? 'to do' : st.status === 'stuck' ? 'stopped short' : 'done'}${st.note ? ` (${st.note})` : ''}`) : [];
+        const stepLines = !notebookWritten(nb) && busy ? steps.map((st, i) => `${String(i + 1)}. ${st.title}: ${st.status === 'running' ? 'running' : st.status === 'todo' ? 'to do' : st.status === 'stuck' ? 'stopped short' : 'done'}${st.note ? ` (${st.note})` : ''}${st.status === 'todo' && st.blocked ? ` (can't start: ${st.blocked})` : ''}`) : [];
         const soFar = !notebookWritten(nb) ? entries.filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut).slice(-SO_FAR) : [];
-        const soFarLine = (e: NotebookEntry) => { const page = /^https?:\/\//i.test(e.fingerprint ?? '') ? e.fingerprint : undefined; return `${e.title}${page ? ` (${page})` : ''}${e.body.trim() ? `: ${e.body}` : ''}`; };
+        const soFarLine = (e: NotebookEntry) => { const page = /^https?:\/\//i.test(e.fingerprint ?? '') ? e.fingerprint : undefined; return `${e.title}${page ? ` (${page})` : ''}${e.kind === 'option' ? ` [${optionId(nb.id, e.id)}]` : ''}${e.body.trim() ? `: ${e.body}` : ''}`; };
         // Limits the ask left out and sua assumed, and a recommendation's picks with what isn't confirmed about each.
         const assumed = nb.params.filter((x) => /^assumed:/i.test(x)).map((x) => x.replace(/^assumed:\s*/i, ''));
         const pick = nb.answer?.pick;
-        const pickOne = (label: string, o: { name: string; why: string; unverified?: string[] }) => `${label}: ${o.name}${o.why ? `. ${o.why}` : ''}${o.unverified?.length ? ` Not confirmed: ${o.unverified.join('; ')}.` : ''}`;
+        const pickOne = (label: string, o: { id?: string; name: string; why: string; unverified?: string[] }) => `${label}: ${o.name}${o.id && entries.some((e) => e.id === o.id) ? ` [${optionId(nb.id, o.id)}]` : ''}${o.why ? `. ${o.why}` : ''}${o.unverified?.length ? ` Not confirmed: ${o.unverified.join('; ')}.` : ''}`;
         const pickLines = pick ? [
           ...(pick.buy ? [pickOne('Buy', pick.buy)] : ['Buy: none recommended']),
           ...(pick.runnerUp ? [pickOne('Runner-up', pick.runnerUp)] : []),
@@ -421,8 +538,9 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           ...(points.length ? ['Talking points:', ...points.slice(0, 6).map((pt) => quote(`${pt.text}${pt.why ? ` (why: ${pt.why})` : ''}`, 360))] : []),
           ...(!nb.answer?.text && nb.plan?.items.length ? ['Plan:', quote(nb.plan.summary, 400), ...nb.plan.items.slice(0, 8).map((it) => quote(`${it.when}: ${it.title}`, 200))] : []),
           ...(!nb.answer?.text && !points.length && !nb.plan?.items.length && nb.status === 'decided' ? ['Decided:', ...[...new Set(entries.filter((e) => e.kind === 'option' && e.chosenAt).map((e) => e.title))].slice(0, 8).map((t) => quote(`Chose ${t}`, 240)), ...(nb.decision && !/^chose\b/i.test(nb.decision.trim()) ? [quote(nb.decision, 400)] : [])] : []),
+          ...(waiting ? ['Waiting on the user:', quote(waiting.reason, 400), ...waiting.options.map((o) => quote(`${o.label}: ${o.what}`, 300))] : []),
           ...(stepLines.length ? ['Steps:', ...stepLines.map((l) => quote(l, 200))] : []),
-          ...(soFar.length ? [`Found so far (the latest ${String(soFar.length)}; not checked yet):`, ...soFar.map((e) => quote(soFarLine(e), 320))] : []),
+          ...(soFar.length ? [`Found so far (the latest ${String(soFar.length)}; not checked yet; sua-show an op: ID for one's page):`, ...soFar.map((e) => quote(soFarLine(e), 320))] : []),
           ...(unmet.length && (notebookWritten(nb) || !busy) ? ['Not met yet:', ...unmet.map((c) => quote(`${c.text}: ${c.why ?? 'not met yet'}`, 300))] : []),
           ...(facts.length ? ['Key facts:', ...facts.slice(0, 10).map((f) => quote(`${f.label}: ${f.value}${full ? (sourcesOf(f).length ? ` (${sourcesOf(f).join(', ')})` : ' (no page for it)') : ''}`, full ? 600 : 240))] : []),
           ...(rivals.length ? ['Competes with:', quote(rivals.slice(0, 8).join(', '), 240)] : []),
@@ -438,14 +556,14 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           // `full` (the panel): every finding, what's open, the question, the tags; still clipped, never unbounded.
           structuredContent: full ? {
             view: 'answer', full: true, id, title: clip(nb.title, 200), link, ...(nb.answer?.text ? {} : { status: state }), ...(nb.asked ? { asked: clip(nb.asked, 600) } : {}), tags: tags.slice(0, 16),
-            ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.map((c) => ({ text: clip(c.text, 200), why: clip(c.why ?? '', 200) })) } : {}),
+            ...(waiting ? { waiting: { ...(waiting.step ? { step: clip(waiting.step.title, 80) } : {}), reason: clip(waiting.reason, 300), ...(waiting.threadId ? { thread: itemId('inbox', waiting.threadId) } : {}), options: waiting.options.slice(0, 4).map((o) => ({ label: clip(o.label, 40), what: clip(o.what, 200) })) } } : {}), ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.map((c) => ({ text: clip(c.text, 200), why: clip(c.why ?? '', 200) })) } : {}),
             ...(points.length ? { points: points.slice(0, 8).map((pt) => clip(pt.text, 300)) } : {}),
             ...(facts.length ? { facts: facts.slice(0, 16).map((f) => ({ label: clip(f.label, 40), value: clip(f.value, 300), sources: sourcesOf(f).slice(0, 3) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 12).map((x) => clip(x, 60)) } : {}),
             ...(pics.length ? { pictures: picRows(12) } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 2000), sure: sure!.word, why: sure!.why.slice(0, 5).map((w) => clip(w, 200)), findings: r.answer!.findings.slice(0, 20).map((f) => clip(f, 400)), findingCount: r.answer!.findings.length, open: r.answer!.open.slice(0, 10).map((o) => clip(o, 300)), sources } : {}),
           } : {
             view: 'answer', id, title: clip(nb.title, 160), link, ...(nb.answer?.text ? {} : { status: state }),
-            ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.slice(0, 3).map((c) => ({ text: clip(c.text, 120), why: clip(c.why ?? '', 120) })) } : {}),
+            ...(waiting ? { waiting: { ...(waiting.step ? { step: clip(waiting.step.title, 80) } : {}), reason: clip(waiting.reason, 300), ...(waiting.threadId ? { thread: itemId('inbox', waiting.threadId) } : {}), options: waiting.options.slice(0, 4).map((o) => ({ label: clip(o.label, 40), what: clip(o.what, 200) })) } } : {}), ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.slice(0, 3).map((c) => ({ text: clip(c.text, 120), why: clip(c.why ?? '', 120) })) } : {}),
             ...(points.length ? { points: points.slice(0, 3).map((pt) => clip(pt.text, 160)) } : {}),
             ...(facts.length ? { facts: facts.slice(0, 6).map((f) => ({ label: clip(f.label, 30), value: clip(f.value, 120) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 5).map((x) => clip(x, 40)) } : {}),
             ...(pics.length ? { pictures: picRows(4) } : {}),
