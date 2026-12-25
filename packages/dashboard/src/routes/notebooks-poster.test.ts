@@ -37,7 +37,7 @@ describe('Make a poster', () => {
     expect(from.inputs).toMatchObject({ PAGE_URL: 'https://rooms.example/', PAGE_TEXT: 'Rooms\n\nGive your coding agents room to build.', TITLE: 'Position the rebrand', STYLE: 'Fonts: Charter.' });
     expect(JSON.parse(from.inputs.ANSWER)).toMatchObject({ text: expect.stringContaining('42% to 65%'), findings: [{ text: 'Sonar: 65% of committed code.' }, { text: 'Jellyfish: 84% peak at one or two.' }] });
     const unanswered = store.create({ title: 'Nothing yet' });
-    expect(posterInputs(unanswered)).toEqual({ reason: 'There is no written answer to make a poster of yet.' });
+    expect(posterInputs(unanswered)).toEqual({ reason: 'There is nothing in it to make a poster of yet. Run its first step, or add an option.' });
     const { nb: noPage } = await answered(false);
     // No page named: no screenshot; the agent shows a photo (or a drawing) of what the answer is about.
     const none = posterInputs(noPage);
@@ -78,10 +78,45 @@ describe('Make a poster', () => {
       for (let i = 0; i < 100 && ctx.notebookPosters?.get(nb.id)?.status === 'working'; i++) await new Promise((r) => setTimeout(r, 20));
       expect(ran).toBe('');
     } finally { ctx.notebookPosterRun = undefined; }
-    // Not answered yet: no poster pill, and a typed ask says why.
+    // Nothing in it yet: no poster pill, and a typed ask says why.
     const bare = store.create({ title: 'Nothing written yet' } as never);
     expect(await get(app, `/notebooks/${bare.id}/tldr`)).not.toContain('Illustrated poster');
-    expect(decodeURIComponent((await post(app, `/notebooks/${bare.id}/tldr/redraw`, { ask: 'Make it an illustrated poster' })).headers.location)).toContain('There is no written answer to make a poster of yet.');
+    expect(decodeURIComponent((await post(app, `/notebooks/${bare.id}/tldr/redraw`, { ask: 'Make it an illustrated poster' })).headers.location)).toContain('There is nothing in it to make a poster of yet.');
+  });
+
+  it('every kind of notebook can have one: a shortlist, a decision, a plan, talking points; drawn from what it holds', async () => {
+    const { posterAnswerOf, posterInputs } = await import('../lib/notebook-poster.js');
+    const { app, store, ctx } = await answered();
+    // A shortlist that ends in a step of yours: nothing is written, so it is drawn from its options.
+    const list = store.create({ title: 'Clock radios', statement: 'Find a split-flap clock radio under $100.' });
+    store.setFields(list.id, [{ key: 'asking_price', label: 'Asking price', type: 'money', role: 'price' }, { key: 'listing_url', label: 'Listing', type: 'link' }]);
+    store.upsertOption(list.id, { title: 'GE 7-4305', by: 'you', fingerprint: 'https://a.example/1', data: { asking_price: 38.33, listing_url: 'https://a.example/1' } });
+    store.upsertOption(list.id, { title: 'Sony 8FC-59W', by: 'you', fingerprint: 'https://b.example/2', data: { asking_price: 64 } });
+    const made = posterAnswerOf(store.get(list.id)!, store.entries(list.id, 100))!;
+    expect(made).toMatchObject({ question: 'Find a split-flap clock radio under $100.', confidence: 'low', basis: 'A shortlist still being worked on: nothing is chosen yet.' });
+    expect(made.text).toMatch(/^2 options are in the running\. Nothing is chosen yet; the first is /);
+    // Each option with its facts, in the notebook's own words and numbers; a link isn't a fact to draw.
+    expect(made.findings).toEqual(expect.arrayContaining(['GE 7-4305: Asking price $38.33', 'Sony 8FC-59W: Asking price $64']));
+    const from = posterInputs(store.get(list.id)!, undefined, store.entries(list.id, 100));
+    if ('reason' in from) throw new Error(from.reason);
+    expect(JSON.parse(from.inputs.ANSWER)).toMatchObject({ text: made.text, findings: made.findings.map((f) => ({ text: f })) });
+    // Its TL;DR page offers the poster, and the ask starts one.
+    expect(await get(app, `/notebooks/${list.id}/tldr`)).toContain('Illustrated poster');
+    let got = '';
+    ctx.notebookPosterRun = async (inputs: Record<string, string>) => { got = inputs.ANSWER ?? ''; return { runId: 'r-list', status: 'failed', error: 'stopped for the test' }; };
+    try {
+      expect((await post(app, `/notebooks/${list.id}/tldr/redraw`, { ask: 'Make it an illustrated poster' })).headers.location).toBe(`/notebooks/${list.id}/tldr`);
+      for (let i = 0; i < 100 && ctx.notebookPosters?.get(list.id)?.status === 'working'; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(JSON.parse(got)).toMatchObject({ findings: made.findings.map((f) => ({ text: f })) });
+    } finally { ctx.notebookPosterRun = undefined; }
+
+    // A plan and a meeting's talking points: from their own parts.
+    const plan = posterAnswerOf({ ...store.get(list.id)!, plan: { summary: 'Three days in Lisbon.', items: [{ when: 'Day 1', title: 'Alfama on foot' }, { when: 'Day 2', title: 'Sintra by train' }], before: [], open: ['Book the train'] } } as never, []);
+    expect(plan).toMatchObject({ text: 'Three days in Lisbon.', findings: ['Day 1: Alfama on foot', 'Day 2: Sintra by train'], open: ['Book the train'], basis: 'A plan in order, not a researched answer.' });
+    const talk = posterAnswerOf({ ...store.get(list.id)!, briefing: { points: [{ text: 'Ask about the Q3 roadmap', why: 'it slipped twice' }], questions: ['Who owns pricing?'], watch: [] } } as never, []);
+    expect(talk).toMatchObject({ text: '1 talking point for Clock radios. First: Ask about the Q3 roadmap', findings: ['Ask about the Q3 roadmap (it slipped twice)'], open: ['Who owns pricing?'] });
+    // Nothing in it: nothing to draw.
+    expect(posterAnswerOf(store.create({ title: 'Empty' }), [])).toBeUndefined();
   });
 
   it('from the TL;DR page: it works in the background, files the picture, and the poster becomes the whole card', async () => {

@@ -720,7 +720,7 @@ export function tldrCard(t: TldrData, o: { now?: Date; spec?: TldrSpec } = {}): 
   if (poster && t.photos?.[0] === poster) {
     return html`<article class="tl tl--poster" aria-label="${t.title}, in short">
   <img class="tl__poster" src="${poster.src}" alt="${poster.name}">
-  <footer class="tl__foot"><span>${creditLine(poster)} from the written answer, ${date}</span></footer>
+  <footer class="tl__foot"><span>${creditLine(poster)}, ${date}</span></footer>
 </article>`;
   }
   const layout = composed ? 'stack' : tldrLayoutFor(t, spec);
