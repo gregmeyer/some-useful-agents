@@ -8,7 +8,7 @@
  * the run counts toward that budget. The picture is filed with the answer's
  * pictures, and the newest one leads the TL;DR as the whole card.
  */
-import { NotebookStore, loadBrandTheme, perQuestionBudget, type Notebook } from '@some-useful-agents/core';
+import { NotebookStore, loadBrandTheme, notebookReadoutJson, perQuestionBudget, type Notebook, type NotebookEntry } from '@some-useful-agents/core';
 import { pictureStyle } from './brief-theme.js';
 import type { getContext } from '../context.js';
 import { inBackground } from './background.js';
@@ -46,11 +46,56 @@ export function posterReview(nb: Notebook): string {
   return JSON.stringify({ changes: changes.map((c) => ({ before: c.before, after: c.after, why: c.why, ...(c.needsProof?.length ? { needsProof: c.needsProof } : {}), ...(c.section ? { section: c.section } : {}) })) });
 }
 
-/** What a poster is drawn from: the answer, and the page its question named when there is one. Or why there can't be one. */
-export function posterInputs(nb: Notebook, style?: string): { inputs: Record<string, string>; page?: string } | { reason: string } {
-  if (!nb.answer?.text) return { reason: 'There is no written answer to make a poster of yet.' };
+/** What a poster is drawn from when nothing is written as an answer, in an answer's shape. */
+export interface PosterAnswer { question: string; text: string; confidence: 'high' | 'medium' | 'low'; basis: string; findings: string[]; open: string[] }
+
+/**
+ * A notebook with no written answer, as something a poster can be drawn
+ * from: a meeting's talking points, a plan, a decision, a shortlist still
+ * being worked on, or what it learned about who or what it's on. Every word
+ * and number is the notebook's own (the poster's code checks them against
+ * this). Undefined when it has nothing yet. Pure.
+ */
+export function posterAnswerOf(nb: Notebook, entries: readonly NotebookEntry[]): PosterAnswer | undefined {
+  const r = notebookReadoutJson(nb, entries, 'all');
+  const question = (nb.asked ?? nb.statement ?? nb.title).trim() || nb.title;
+  const unmet = r.doneWhen.filter((c) => !c.met).map((c) => c.text).slice(0, 4);
+  const n = (k: number, one: string, many: string) => `${String(k)} ${k === 1 ? one : many}`;
+  if (r.briefing?.points.length) {
+    const pts = r.briefing.points;
+    return { question, text: `${n(pts.length, 'talking point', 'talking points')} for ${nb.title}. First: ${pts[0]!.text}`, confidence: 'medium', basis: 'Talking points for a meeting, not a researched answer.', findings: pts.slice(0, 6).map((p) => `${p.text}${p.why ? ` (${p.why})` : ''}`), open: [...r.briefing.questions, ...r.briefing.watch].slice(0, 4) };
+  }
+  if (r.plan?.items.length) {
+    return { question, text: r.plan.summary || `A plan in ${n(r.plan.items.length, 'step', 'steps')} for ${nb.title}.`, confidence: 'medium', basis: 'A plan in order, not a researched answer.', findings: r.plan.items.slice(0, 8).map((it) => `${it.when}: ${it.title}`), open: r.plan.open.slice(0, 4) };
+  }
+  const running = r.options?.inTheRunning ?? [];
+  if (running.length) {
+    const line = (o: (typeof running)[number]) => { const facts = Object.entries(o.facts).filter(([, v]) => v && !/^https?:\/\//i.test(v)).slice(0, 4).map(([k, v]) => `${k} ${v}`); return `${o.title}${facts.length ? `: ${facts.join('; ')}` : ''}`; };
+    const picked = running.filter((o) => o.picked);
+    if (nb.status === 'decided' && picked.length) {
+      return { question, text: `Chose ${picked.map((o) => o.title).join(' and ')}.${r.decision && !/^chose\b/i.test(r.decision.trim()) ? ` ${r.decision.trim()}` : ''}`, confidence: 'medium', basis: 'A decision made from the shortlist.', findings: [...picked, ...running.filter((o) => !o.picked)].slice(0, 5).map(line), open: unmet };
+    }
+    const all = (r.options?.more ?? 0) + running.length;
+    return { question, text: `${n(all, 'option is', 'options are')} in the running. Nothing is chosen yet; the first is ${running[0]!.title}.`, confidence: 'low', basis: 'A shortlist still being worked on: nothing is chosen yet.', findings: running.slice(0, 5).map(line), open: unmet };
+  }
+  const one = r.about?.company ?? r.about?.person;
+  if (one && (one.summary || one.facts.length)) {
+    return { question, text: one.summary || `What sua found about ${one.name}.`, confidence: 'medium', basis: 'What was found about who or what it is on, not a researched answer.', findings: one.facts.slice(0, 6).map((f) => `${f.label}: ${f.value}`), open: one.open.slice(0, 4) };
+  }
+  return undefined;
+}
+
+/**
+ * What a poster is drawn from: the written answer, or for any other kind of
+ * notebook what it holds (see posterAnswerOf, which needs its `entries`),
+ * and the page its question named when there is one. Or why there can't be one.
+ */
+export function posterInputs(nb: Notebook, style?: string, entries: readonly NotebookEntry[] = []): { inputs: Record<string, string>; page?: string } | { reason: string } {
+  const made = nb.answer?.text ? undefined : posterAnswerOf(nb, entries);
+  if (!nb.answer?.text && !made) return { reason: 'There is nothing in it to make a poster of yet. Run its first step, or add an option.' };
   const page = posterPage(nb);
-  const { question, text, confidence, basis, findings, open, contradictions, against, wouldChange, testNext, sections } = nb.answer;
+  // In a written answer's shape: each finding a line of its own.
+  const { question, text, confidence, basis, findings, open, contradictions, against, wouldChange, testNext, sections } = nb.answer?.text ? nb.answer : { ...made!, findings: made!.findings.map((f) => ({ text: f })), contradictions: undefined, against: undefined, wouldChange: undefined, testNext: undefined, sections: undefined };
   return {
     inputs: {
       ANSWER: JSON.stringify({ question, text, confidence, basis, findings, open, contradictions, against, wouldChange, testNext, sections }),
@@ -92,7 +137,7 @@ export function startAnswerPoster(ctx: Ctx, notebookId: string, onDone?: (p: Pro
   if (!nb) return { started: false, reason: 'No such notebook.' };
   if (posterState(ctx, notebookId)?.status === 'working') return { started: false, reason: 'sua is already drawing a poster for it.' };
   // In the answer page's look: its fonts and colours, the brand theme's when there is one.
-  const from = posterInputs(nb, pictureStyle(ctx.dataDir ? loadBrandTheme(ctx.dataDir) : undefined));
+  const from = posterInputs(nb, pictureStyle(ctx.dataDir ? loadBrandTheme(ctx.dataDir) : undefined), store.entries(nb.id, 1000));
   if ('reason' in from) return { started: false, reason: from.reason };
   const spent = questionSpend(ctx, store, notebookId);
   const budget = perQuestionBudget(ctx.llmSettingsStore?.get().spendLimits);
@@ -138,6 +183,6 @@ function filePoster(ctx: Ctx, store: NotebookStore, nb: Notebook, run: { runId: 
   const pic = pictures[0];
   const read = pic ? readRunPicture(pic) : { error: 'It finished without a picture.' };
   if ('error' in read) return { since, status: 'failed', error: read.error };
-  store.addPicture(nb.id, { title: `Poster: ${nb.title}`, body: 'Drawn by Answer poster from the written answer and the page the question named.', by: `agent:${ANSWER_POSTER_ID}`, runId: run.runId, contentType: read.contentType, bytes: read.bytes });
+  store.addPicture(nb.id, { title: `Poster: ${nb.title}`, body: nb.answer?.text ? 'Drawn by Answer poster from the written answer and the page the question named.' : 'Drawn by Answer poster from what the notebook held when it was drawn.', by: `agent:${ANSWER_POSTER_ID}`, runId: run.runId, contentType: read.contentType, bytes: read.bytes });
   return { since, status: 'done' };
 }

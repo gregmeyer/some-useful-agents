@@ -379,6 +379,16 @@ An answer written before it read its page shows **Read <host> too**. That adds t
 
 It takes about the time and cost of an artboard: on the AgentVision answer, about four minutes and $1.64. You start it from an answer's TL;DR page, with **Illustrated poster** (see [The TL;DR picture](#the-tldr-picture)).
 
+**Every kind of notebook can have one.** A notebook with no written answer gets its poster from what it holds, in its own words and numbers, so the same checks apply:
+
+- **A shortlist** (one that ends in Decide, with nothing written): how many options are in the running, then up to five of them, each with its first few facts. It is drawn as unsure, since nothing is chosen yet.
+- **A decision:** what was chosen and why, then the options it was chosen from.
+- **A plan:** its summary, then its items in order.
+- **A meeting's talking points:** the points, and the questions to ask.
+- **A person or company looked up:** the summary and key facts.
+
+A notebook with nothing in it yet has no poster, and the TL;DR page doesn't offer one.
+
 **What it shows when no page was named.** A screenshot only when the question named a page. With none, it shows what the answer is about, with its parts ringed (for "is a hot dog a sandwich?", the split roll and the filling):
 
 - **A free photo of it,** from [free-photo](tools/free-photo.md), with the photographer's credit under it. The check makes sure the credit is on the poster word for word.

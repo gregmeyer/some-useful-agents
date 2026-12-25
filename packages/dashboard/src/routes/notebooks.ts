@@ -1629,7 +1629,7 @@ notebooksRouter.get('/notebooks/:id/tldr', (req: Request, res: Response) => {
   clearTldrRedraw(ctx, nb.id);
   clearPosterState(ctx, nb.id);
   const prefer = tldrPreferenceWords(tldrPreferenceFor(nb, redrawCard(ctx, s, nb)));
-  const can = posterInputs(nb);
+  const can = posterInputs(nb, undefined, s.entries(nb.id, 1000));
   // The poster that's the picture now (the newest picture, leading the card), and when it was drawn.
   const lead = redrawCard(ctx, s, nb).photos?.[0];
   const leads = lead?.poster && lead.at ? new Date(lead.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : undefined;

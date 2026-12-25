@@ -24,7 +24,7 @@ export const TLDR_STARTERS = [
   { label: 'Just the numbers', ask: 'Simpler: just the numbers and the bars' },
 ] as const;
 
-/** The poster, as one more way to draw it (an answer's only): it sends an ask the redraw routes to the answer poster. */
+/** The poster, as one more way to draw it (any notebook with something in it): it sends an ask the redraw routes to the answer poster. */
 export const POSTER_STARTER = { label: 'Illustrated poster', ask: 'Make it an illustrated poster' } as const;
 
 /** How a spec is drawn, in a line ("Landscape 1200×627 · editorial · words beside the bars"). */
