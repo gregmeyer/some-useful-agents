@@ -316,6 +316,12 @@ export class NotebookRequestStore {
       .run(next.phase, next.detail, next.error ?? null, next.notebookId ?? null, Date.now(), id);
   }
 
+  /** The request an answer was made from, when it was asked for (the latest, if asked twice). */
+  forNotebook(notebookId: string): NotebookRequest | undefined {
+    const r = this.db.prepare('SELECT * FROM notebook_requests WHERE notebook_id = ? ORDER BY created_at DESC LIMIT 1').get(notebookId) as Record<string, unknown> | undefined;
+    return r ? this.row(r) : undefined;
+  }
+
   get(id: string): NotebookRequest | undefined {
     const r = this.db.prepare('SELECT * FROM notebook_requests WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     return r ? this.row(r) : undefined;

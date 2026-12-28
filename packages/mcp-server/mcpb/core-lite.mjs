@@ -7,6 +7,7 @@ export { notebookTags, MAX_USER_TAGS, cleanTag, NotebookStore, aboutFactSources,
 export { InboxStore } from '../../core/dist/inbox-store.js';
 export { McpBatchStore } from '../../core/dist/mcp-batches.js';
 export { NotebookRequestStore, answerStatus, answerWaiting, askKey, askUndoBlocked, checkNotebookRequest, notebookWritten } from '../../core/dist/notebook-request.js';
+export { answerTiming, leftWords, spanWords, stepTimeRanges } from '../../core/dist/notebook-timing.js';
 export { formatFieldValue } from '../../core/dist/notebook-field-format.js';
 export { similarNotebooks } from '../../core/dist/notebook-similar.js';
 export { answerPictures, answerPictureBytes } from '../../core/dist/notebook-pictures.js';

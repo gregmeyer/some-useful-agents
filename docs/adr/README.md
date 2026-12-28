@@ -127,6 +127,7 @@ This directory captures the **why** behind architectural choices in
 | [0118](0118-mcp-act-on-thread-card.md) | Run and Skip on the thread card in Claude: the person's press, queued for the dashboard | Accepted |
 | [0119](0119-recommendations.md) | A recommendation: a write-up that picks, with nothing waiting on the person | Accepted |
 | [0120](0120-waiting-on-a-choice.md) | An answer waiting on a choice says so, with why and where to choose | Accepted |
+| [0121](0121-still-working.md) | A follow-up with no news says "still working", with the time | Accepted |
 
 ## Template
 
