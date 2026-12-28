@@ -4,7 +4,7 @@
 // two actions, no inner scrolling: a list shows five, the rest are Claude's
 // to page through. Stored words are set as text, never as HTML.
 import { App } from '@modelcontextprotocol/ext-apps';
-import { button, draftParts, el, factSheet, notYet, optionParts, pictureStrip, openIn as openInSua, plural, rich, sureClass, tell as tellClaude, theme } from './shared.js';
+import { button, draftParts, el, factSheet, notYet, optionParts, pictureStrip, workingParts, openIn as openInSua, plural, rich, sureClass, tell as tellClaude, theme } from './shared.js';
 
 const ROWS = 5;
 const root = document.getElementById('card');
@@ -23,6 +23,7 @@ function render(view) {
   if (view.view === 'answer') return renderAnswer(view);
   if (view.view === 'thread') return renderThread(view);
   if (view.view === 'option') return renderOption(view);
+  if (view.view === 'working') return renderWorking(view);
   if (view.view === 'suggest-tags') return renderSuggest(view);
   if (view.view === 'applied') return renderApplied(view);
   if (view.view === 'note') return renderNote(view);
@@ -103,6 +104,12 @@ function renderOption(v) {
   const eye = el('div', 'eyebrow');
   eye.append(document.createTextNode(`Option · ${v.status}${v.part ? ` · ${v.part}` : ''}`));
   root.append(eye, el('h1', 'title', v.title), ...optionParts(v));
+  actions(v.link);
+}
+
+/** Still being made, nothing new since the last look: where it is and how long it's been. */
+function renderWorking(v) {
+  root.append(el('div', 'eyebrow', 'sua · still working'), el('h1', 'title', v.title), ...workingParts(v));
   actions(v.link);
 }
 

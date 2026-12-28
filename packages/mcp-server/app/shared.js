@@ -131,6 +131,64 @@ export function pictureStrip(app, v, opts = {}) {
   return [box];
 }
 
+/** "3m 10s", "40s", "1h 5m". */
+export const span = (ms) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${String(s)}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${String(m)}m ${String(s % 60)}s` : `${String(m)}m`;
+  return m % 60 ? `${String(Math.floor(m / 60))}h ${String(m % 60)}m` : `${String(Math.floor(m / 60))}h`;
+};
+/** What's left, as a range in whole minutes. */
+export const leftText = (left) => {
+  const lo = Math.round(left.lowMs / 60000);
+  const hi = Math.max(1, Math.ceil(left.highMs / 60000));
+  if (hi <= 1) return 'under a minute left';
+  return lo >= hi || lo < 1 ? `about ${String(hi)} min left at most` : `about ${String(lo)}–${String(hi)} min left`;
+};
+/** Time so far and what's left, in a line; "so far" from when it began, so it can be redrawn as time passes. */
+export const timeLine = (t, now = Date.now()) => {
+  const began = Date.parse(t.startedAt);
+  const sofar = Number.isFinite(began) ? Math.max(0, now - began) : t.elapsedMs;
+  return `${span(sofar)} so far · ${t.left ? leftText(t.left) : t.over ? 'this step is taking longer than usual' : 'no estimate of what\'s left'}`;
+};
+
+const STEP_MARK = { done: '✓', running: '●', stopped: '!', yours: '○', todo: '○' };
+/** An answer still being made, looked at again with nothing new: its steps, a bar, the time so far and about how long is left. */
+export function workingParts(v) {
+  const out = [];
+  if (v.steps?.length) {
+    const ol = el('ol', 'steps');
+    for (const st of v.steps) {
+      const li = el('li', `step ${st.state}`);
+      li.append(el('span', 'step-mark', STEP_MARK[st.state] ?? '○'), document.createTextNode(` ${st.title}${st.state === 'yours' ? ' (yours)' : ''}`));
+      ol.append(li);
+    }
+    out.push(ol);
+  } else out.push(el('p', 'muted', notYet(v)));
+  const t = v.timing;
+  if (!t) return out;
+  if (t.left) {
+    // How far through: time so far over that plus the middle of what's left.
+    const mid = (t.left.lowMs + t.left.highMs) / 2;
+    const bar = el('div', 'bar');
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-label', 'How far along it is');
+    const share = Math.round(Math.min(97, Math.max(3, (100 * t.elapsedMs) / Math.max(1, t.elapsedMs + mid))));
+    bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-valuenow', String(share));
+    const fill = el('div', 'bar-fill');
+    fill.style.width = `${String(share)}%`;
+    bar.append(fill);
+    out.push(bar);
+  }
+  const line = el('p', 'times', timeLine(t));
+  // The clock goes on while the card is on the page.
+  const tick = setInterval(() => { if (!line.isConnected) clearInterval(tick); else line.textContent = timeLine(t); }, 1000);
+  out.push(line);
+  if (t.step) out.push(el('p', 'muted step-at', `Step ${String(t.step)} of ${String(v.steps.length)}${t.stepElapsedMs > 0 ? ` · running ${span(t.stepElapsedMs)}` : ' · about to start'}`));
+  return out;
+}
+
 /** What an unwritten or draft answer adds: how far along it is, its talking points, and what isn't met yet. */
 export function draftParts(v, onThread) {
   const out = [];
@@ -149,6 +207,7 @@ export function draftParts(v, onThread) {
   if (v.progress) {
     const at = new Date(v.progress.lastActivity);
     out.push(el('p', 'muted', `Step ${String(Math.min(v.progress.done + 1, v.progress.total))} of ${String(v.progress.total)}${v.progress.step ? `: ${v.progress.step}` : ''} · last activity ${at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`));
+    if (v.progress.startedAt && !v.waiting) out.push(el('p', 'muted', timeLine(v.progress)));
   }
   if (v.points?.length) {
     const ol = el('ol', 'findings');

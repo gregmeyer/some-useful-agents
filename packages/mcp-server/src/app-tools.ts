@@ -28,13 +28,19 @@ import {
   answerPictureBytes,
   answerPictures,
   answerStatus,
+  answerTiming,
   answerWaiting,
   formatFieldValue,
+  leftWords,
+  spanWords,
+  stepTimeRanges,
   notebookReadoutJson,
   notebookViewData,
   rankOptions,
   notebookTags,
+  type AnswerTiming,
   type AnswerWaiting,
+  type StepTimeRanges,
   type InboxMessage,
   type InboxStore,
   type McpBatchStore,
@@ -154,6 +160,19 @@ export function appPage(name: 'card' | 'full'): string {
 export const SHOW_WAIT_MAX = 50;
 /** How long an answer can sit between steps with nothing running before it counts as stopped rather than about to go on. */
 export const STALLED_MS = 3 * 60 * 1000;
+/** How many items a server remembers having sent, across its clients. */
+const LAST_SENT_MAX = 400;
+
+/** How long an answer being made has taken and about how long is left, in a sentence or two. */
+export function timingWords(t: AnswerTiming, total: number): string {
+  const st = t.step;
+  const usual = st ? leftWords(st.usual) : '';
+  const at = !st ? ''
+    : st.elapsedMs <= 0 ? `Step ${String(st.index + 1)} of ${String(total)}, "${clip(st.title, 80)}", is about to start. `
+      : st.over ? `Step ${String(st.index + 1)} of ${String(total)}, "${clip(st.title, 80)}", has run ${spanWords(st.elapsedMs)}, longer than steps like it usually take (${usual}), so there is no estimate of what's left. `
+        : `Step ${String(st.index + 1)} of ${String(total)}, "${clip(st.title, 80)}", running ${spanWords(st.elapsedMs)} (steps like it take ${usual}). `;
+  return `${at}${spanWords(t.elapsedMs)} so far${t.left ? `; ${leftWords(t.left)} left (an estimate from past answers here)` : ''}.`;
+}
 
 /**
  * What an answer waits on the person for, with the choices sua left in its
@@ -226,7 +245,7 @@ export async function waitForNews(ref: { kind: string; id: string }, o: Pick<App
   const until = Date.now() + Math.min(SHOW_WAIT_MAX, Math.max(0, seconds)) * 1000;
   let ended = 0;
   while (Date.now() < until && !signal?.aborted) {
-    await new Promise((r) => setTimeout(r, everyMs));
+    await new Promise((r) => setTimeout(r, Math.min(everyMs, Math.max(1, until - Date.now()))));
     const now = waitStamp(ref, o);
     if (now === undefined) { if (++ended >= 2) return; continue; }
     ended = 0;
@@ -290,6 +309,22 @@ function showOption(nb: Notebook, entries: readonly NotebookEntry[], entry: Note
 
 export function registerAppTools(server: McpServer, opts: AppToolsOptions): { apply?: RegisteredTool; suggest?: RegisteredTool; picture: RegisteredTool; act?: RegisteredTool } {
   const base = (opts.dashboardUrl ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
+  // What each client was last sent in whole, by item: a look that finds the same again gets "still working", not the same view twice.
+  const lastSent = new Map<string, string>();
+  const sentBefore = (session: string | undefined, id: string, stamp: string | undefined): boolean => {
+    const key = `${session ?? 'stdio'}:${id}`;
+    if (stamp !== undefined && lastSent.get(key) === stamp) return true;
+    lastSent.delete(key);
+    if (stamp !== undefined) lastSent.set(key, stamp);
+    if (lastSent.size > LAST_SENT_MAX) lastSent.delete(lastSent.keys().next().value!);
+    return false;
+  };
+  // What each kind of step usually takes here, from past answers; read again every ten minutes.
+  let ranges: { at: number; of: StepTimeRanges } | undefined;
+  const stepRanges = (): StepTimeRanges => {
+    if (!ranges || Date.now() - ranges.at > 10 * 60 * 1000) ranges = { at: Date.now(), of: stepTimeRanges(opts.notebooks.stepRunTimes()) };
+    return ranges.of;
+  };
 
   /** One page of answers or threads, and the text that says it (sua-find and sua-open). */
   const findPage = (a: { kind: 'answers' | 'inbox'; q?: string; tag?: string; needsMe?: boolean; cursor?: string }): { items: FoundItem[]; next?: string; text: string } | { error: string } => {
@@ -405,13 +440,14 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         id: z.string().max(600).describe('An ID from sua-find: nb:<id> or in:<id>; an option\'s op:<id> from an answer; or a link to an answer, option or thread page in sua.'),
         full: z.boolean().optional().describe('The whole of it, for the sua panel: every finding, what is still open, the question as asked, the latest from the thread. Default: the short version.'),
         format: z.enum(['handoff']).optional().describe('Answers only: "handoff" returns it as one packet to save in another tool as it is (a CRM, contacts app or notes): its status, a summary or background that stands alone, facts each with the pages behind them, what wasn\'t found, and every source. A person briefing comes as person-briefing/v1 (with role, identity and talking points); any other answer as answer/v1. Use it when the user wants to save or send a finished answer elsewhere: put background (or summary) in the note\'s body, sources in its sources, role in a title field. Leave it out to read the answer.'),
-        wait: z.number().min(0).max(SHOW_WAIT_MAX).optional().describe(`For an answer still being made or researched (nb:… or rq:…), or a thread you just sent a reply to (in:…): wait up to this many seconds for news (the answer was made, a step finished, it was written; or sua answered the reply) before replying, instead of replying at once. Pass 45 after sua-ask and call again until it is written, telling the user what it has found so far each time. It replies at once when nothing more is coming.`),
+        wait: z.number().min(0).max(SHOW_WAIT_MAX).optional().describe(`For an answer still being made or researched (nb:… or rq:…), or a thread you just sent a reply to (in:…): wait up to this many seconds for news (the answer was made, a step finished, it was written; or sua answered the reply) before replying, instead of replying at once. Pass 45 after sua-ask and call again until it is written, telling the user what it has found so far each time. It replies at once when nothing more is coming. When nothing is new since your last look it says so in a line, with the time so far and about how long is left: pass that on in one line and don't retell what you already said.`),
         pictures: z.boolean().optional().describe(`Answers only: also return its pictures as images (its TL;DR picture, poster, illustrations; the first ${String(SHOW_PICTURES)}), to show the user. Use it when they ask to see the picture, poster, graphics or TL;DR. Default: just their titles.`),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD_URI } },
     },
     async ({ id: askedId, full, format, pictures: withPictures, wait }, extra) => {
+      const session = (extra as { sessionId?: string } | undefined)?.sessionId;
       let id = askedId.trim();
       // A link to a page in sua, pasted: the ID of what that page shows.
       if (/^https?:\/\//i.test(id)) {
@@ -438,7 +474,11 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       if (ref.kind === 'request') {
         const req = opts.requests?.get(ref.id);
         if (!req || !opts.requests) return fail(`No asked-for answer ${id}.`);
-        if (!(wait && req.notebookId && !req.cancel && opts.notebooks.get(req.notebookId))) return showRequest(req, { notebooks: opts.notebooks, requests: opts.requests, base });
+        if (!(wait && req.notebookId && !req.cancel && opts.notebooks.get(req.notebookId))) {
+          // Not made yet and nothing new since the last look: say so, with how long it's been.
+          const again = sentBefore(session, id, waitStamp(ref, opts)) && !!wait && !req.notebookId && !full && !format;
+          return showRequest(req, { notebooks: opts.notebooks, requests: opts.requests, base }, again);
+        }
         madeFrom = `Asked ${id} was made as ${itemId('answer', req.notebookId)}. `;
         ref = { kind: 'answer', id: req.notebookId };
         id = itemId('answer', req.notebookId);
@@ -470,7 +510,24 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const doneSteps = steps.filter((st) => st.status === 'done' || st.status === 'met').length;
         const lastAt = Math.max(Date.parse(nb.updatedAt), ...steps.map((st) => Date.parse(st.doneAt ?? '')).filter(Number.isFinite), ...entries.slice(-50).map((e) => Date.parse(e.createdAt)).filter(Number.isFinite));
         const when = (ms: number) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-        const progress = busy && steps.length ? { step: current?.title ?? '', done: doneSteps, total: steps.length, lastActivity: new Date(lastAt).toISOString() } : undefined;
+        // Still coming on its own (a step runs or is about to): how long it's been, and about how long is left.
+        const stamp = !notebookWritten(nb) ? waitStamp(ref, opts) : undefined;
+        const timing = stamp !== undefined ? answerTiming(nb, opts.notebooks.passes(nb.id, 60), stepRanges(), Date.now(), opts.requests?.forNotebook(nb.id)?.createdAt) : undefined;
+        const timed = timing ? { startedAt: timing.startedAt, elapsedMs: timing.elapsedMs, ...(timing.step ? { stepElapsedMs: timing.step.elapsedMs, ...(timing.step.over ? { over: true } : {}) } : {}), ...(timing.left ? { left: timing.left } : {}) } : {};
+        const progress = busy && steps.length ? { step: current?.title ?? '', done: doneSteps, total: steps.length, lastActivity: new Date(lastAt).toISOString(), ...timed } : undefined;
+        // Followed with wait, and nothing new since this client last looked (no step news, nothing more found): a short "still working" with the time, not the same view again.
+        if (sentBefore(session, id, stamp === undefined ? undefined : `${stamp}:${String(entries.length)}`) && !!wait && !full && !withPictures) {
+          const link = `${base}/notebooks/${encodeURIComponent(nb.id)}`;
+          const words = timing ? timingWords(timing, steps.length) : '';
+          return {
+            content: [text(`${madeFrom}Answer ${id} is still ${state === 'researching' ? 'being researched' : 'starting'}: nothing new since the last look. ${words} Tell the user it's still working in one line, with the time; don't repeat what you already told them. Then call sua-show ${id} again with wait: 45 (without wait, it gives the whole view again). Open it: ${link}`)],
+            structuredContent: {
+              view: 'working', id, title: clip(nb.title, 160), link, status: state,
+              steps: steps.map((st) => ({ title: clip(st.title, 60), state: st.status === 'running' ? 'running' : st.status === 'done' || st.status === 'met' ? 'done' : st.status === 'stuck' ? 'stopped' : st.kind === 'decide' || st.kind === 'narrow' ? 'yours' : 'todo' })),
+              ...(timing ? { timing: { ...timed, ...(timing.step ? { step: timing.step.index + 1, usual: timing.step.usual } : {}) } } : {}),
+            },
+          };
+        }
         // Written as something other than an answer (a meeting's talking points, a plan): shown as it is, a draft while a done-when is unmet.
         const points = !nb.answer?.text ? (nb.briefing?.points ?? []) : [];
         const r = notebookReadoutJson(nb, entries, 'written');
@@ -505,7 +562,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const link = `${base}/notebooks/${encodeURIComponent(nb.id)}`;
         const tags = notebookTags(nb);
         // Still coming on its own (a step runs or is about to): worth following.
-        const coming = !notebookWritten(nb) && waitStamp(ref, opts) !== undefined;
+        const coming = stamp !== undefined;
         const waitStep = waiting?.step ? steps.findIndex((st) => st.id === waiting.step!.id) : -1;
         const waitingHead = waiting ? `${waitStep >= 0 ? `It stopped at step ${String(waitStep + 1)} of ${String(steps.length)}, "${clip(waiting.step!.title, 80)}". ` : ''}${clip(waiting.reason, 320)}${waiting.options.length ? ` The choices: ${waiting.options.map((o) => `${o.label} (${clip(o.what, 160)})`).join('; ')}.` : ''}` : '';
         const head = nb.answer?.text
@@ -514,7 +571,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
             ? `Answer ${id}: ${state}${unmet.length ? ` (a draft: ${String(unmet.length)} of ${String(report.length)} done-whens not met, below)` : ''}. Written as ${points.length ? `${String(points.length)} talking points` : nb.plan?.items.length ? 'a plan' : 'a decision'}, below. Open it: ${link}`
             : waiting
               ? `Answer ${id} isn't written yet: waiting on the user (it has not failed). ${waitingHead}${waiting.threadId && !waiting.onPage ? ` The choice is in thread ${itemId('inbox', waiting.threadId)}: call sua-show ${itemId('inbox', waiting.threadId)} to show its card, where the user presses the one they want (you can't press it), or send what they say with sua-reply.` : ` They go on from the answer in sua (the link)${waiting.threadId ? `, or tell sua what to do instead: send their words with sua-reply to ${itemId('inbox', waiting.threadId)}` : ''}.`} Nothing more comes until they choose, so calling again with wait won't bring news. Tell them what it has so far (below), why it stopped, and the choices. Open it: ${link}`
-              : `Answer ${id} isn't written yet: ${state === 'failed' ? 'it ended with nothing written (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}.${coming ? ` Tell the user what it has so far (below), then call sua-show ${id} again with wait: 45 for the next news.` : ''} Open it: ${link}`;
+              : `Answer ${id} isn't written yet: ${state === 'failed' ? 'it ended with nothing written (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}.${timing ? ` ${spanWords(timing.elapsedMs)} so far${timing.left ? `; ${leftWords(timing.left)} left (an estimate from past answers here)` : timing.step?.over ? '; this step is taking longer than usual' : ''}.` : ''}${coming ? ` Tell the user what it has so far (below), then call sua-show ${id} again with wait: 45 for the next news.` : ''} Open it: ${link}`;
         // Not written yet: what its steps have got so far, and the pages found, so there's something to tell before the answer.
         const stepLines = !notebookWritten(nb) && busy ? steps.map((st, i) => `${String(i + 1)}. ${st.title}: ${st.status === 'running' ? 'running' : st.status === 'todo' ? 'to do' : st.status === 'stuck' ? 'stopped short' : 'done'}${st.note ? ` (${st.note})` : ''}${st.status === 'todo' && st.blocked ? ` (can't start: ${st.blocked})` : ''}`) : [];
         const soFar = !notebookWritten(nb) ? entries.filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut).slice(-SO_FAR) : [];

@@ -2404,6 +2404,32 @@ export class NotebookStore {
     this.db.prepare('UPDATE notebook_passes SET finished_at = ?, note = ? WHERE id = ?').run(at, note ? note.slice(0, 300) : null, passId);
   }
 
+  /**
+   * How long steps took in past answers: the latest finished step runs, a
+   * step's tries added up, each with its step's kind. A run over half an
+   * hour is left out (sua was stopped under it). For estimating what's left.
+   */
+  stepRunTimes(limit = 600): Array<{ kind: NotebookStepKind; ms: number }> {
+    const rows = this.db.prepare('SELECT p.notebook_id AS nb, p.step_id AS step, p.started_at AS a, p.finished_at AS b, n.steps_json AS steps FROM notebook_passes p JOIN notebooks n ON n.id = p.notebook_id WHERE p.step_id IS NOT NULL AND p.finished_at IS NOT NULL ORDER BY p.started_at DESC LIMIT ?').all(limit) as Array<{ nb: string; step: string; a: string; b: string; steps: string | null }>;
+    const kinds = new Map<string, Map<string, NotebookStepKind>>();
+    const sums = new Map<string, { kind: NotebookStepKind; ms: number }>();
+    for (const r of rows) {
+      if (!kinds.has(r.nb)) {
+        const m = new Map<string, NotebookStepKind>();
+        try { for (const st of JSON.parse(r.steps ?? '[]') as Array<{ id?: unknown; kind?: unknown }>) if (typeof st.id === 'string' && typeof st.kind === 'string') m.set(st.id, st.kind as NotebookStepKind); } catch { /* no steps to read */ }
+        kinds.set(r.nb, m);
+      }
+      const kind = kinds.get(r.nb)!.get(r.step);
+      const ms = Date.parse(r.b) - Date.parse(r.a);
+      if (!kind || !(ms > 0) || ms > 30 * 60 * 1000) continue;
+      const key = `${r.nb}\u0000${r.step}`;
+      const sum = sums.get(key) ?? { kind, ms: 0 };
+      sum.ms += ms;
+      sums.set(key, sum);
+    }
+    return [...sums.values()];
+  }
+
   /** The notebook's passes, newest first. */
   passes(notebookId: string, limit = 30): NotebookPass[] {
     return (this.db.prepare('SELECT * FROM notebook_passes WHERE notebook_id = ? ORDER BY started_at DESC LIMIT ?').all(notebookId, limit) as Array<Record<string, unknown>>).map((r) => ({

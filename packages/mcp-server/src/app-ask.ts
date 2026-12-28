@@ -18,6 +18,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
   MAX_USER_TAGS,
+  spanWords,
   answerStatus,
   answerWaiting,
   askKey,
@@ -75,11 +76,19 @@ export function requestState(req: NotebookRequest, notebooks: NotebookStore, wat
 }
 
 /** sua-show on rq:… — how an asked-for answer is going. */
-export function showRequest(req: NotebookRequest, o: Pick<AskOptions, 'notebooks' | 'requests' | 'base'>) {
+export function showRequest(req: NotebookRequest, o: Pick<AskOptions, 'notebooks' | 'requests' | 'base'>, again = false) {
   const id = itemId('request', req.id);
   const s = requestState(req, o.notebooks, o.requests.watched());
   const link = s.notebookId ? `${o.base}/notebooks/${encodeURIComponent(s.notebookId)}` : o.base;
   const asked = req.input.ask ?? '';
+  // Looked at again with nothing new: how long it's been, not the same words twice.
+  if (again) {
+    const elapsedMs = Math.max(0, Date.now() - req.createdAt);
+    return {
+      content: [text(`Asked ${id} is still ${s.status}: nothing new since the last look. ${spanWords(elapsedMs)} so far; ${s.status === 'queued' ? 'sua picks an ask up within seconds when it is running' : 'working out how to answer usually takes about a minute'}. Tell the user it's still working in one line; don't repeat what you already told them. Then call sua-show ${id} again with wait: 45.`)],
+      structuredContent: { view: 'working', id, title: clip(req.input.title || asked, 160), link, status: s.status, steps: [], timing: { startedAt: new Date(req.createdAt).toISOString(), elapsedMs } },
+    };
+  }
   const head = `Asked ${id}: ${s.status}. ${s.line}${s.notebookId ? ` Read it with sua-show ${itemId('answer', s.notebookId)}.` : ''}`;
   return {
     content: [text([head, '', DATA_FENCE, 'Asked:', quote(asked, 600)].join('\n'))],
