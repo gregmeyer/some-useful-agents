@@ -395,6 +395,9 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
       // A full stop after "Dec." or an initial doesn't end the sentence.
       expect(newsSentence('On Dec. 18, Trade Wire reported that D.A. Reyes spoke. More followed.', '2026-12-18', 'Trade Wire')).toBe('On Dec. 18, Trade Wire reported that D.A. Reyes spoke.');
       expect(firstSentence('Founded by T.A. Reyes in Dec. 2024. Then it grew.')).toBe('Founded by T.A. Reyes in Dec. 2024.');
+      // Notes that already say who did what get their date, and the publisher isn't said twice.
+      expect(newsSentence('Trade Wire reported that Northwind was launching Learn.', '2026-08-13', 'Trade Wire')).toBe('On August 13, 2026, Trade Wire reported that Northwind was launching Learn.');
+      expect(newsSentence('Reyes announced that Northwind drafts applications.', '2026-10-31', 'Dana Reyes (LinkedIn)', true)).toBe('On October 31, 2026, Reyes announced that Northwind drafts applications.');
       // No publisher kept: the site is where it was read, not who reported it.
       expect(newsSentence('Northwind opened an office.', '2026-08', 'news.example', false, false)).toBe('In August 2026 (news.example): Northwind opened an office.');
     });

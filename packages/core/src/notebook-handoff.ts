@@ -236,11 +236,15 @@ export function newsSentence(text: string, date: string | undefined, publisher: 
   const first = firstSentence(t);
   const what = first.charAt(0).toUpperCase() + first.slice(1);
   const when = date ? whenWords(date) : '';
+  // Notes that already open with who did what ("GeekWire reported that …", "Reyes announced that …") only need their date.
+  if (when && SAYS_WHO.test(what)) return `${when}, ${what}`;
   // A publisher sua kept by name reported or wrote it; a bare site is only where it was read.
   const lead = publisher && named ? `${when ? `${when}, ` : 'From '}${publisher}${own ? ' wrote' : when ? ' reported' : ''}` : `${when}${publisher ? `${when ? ' ' : 'From '}${when ? `(${publisher})` : publisher}` : ''}`;
   return lead ? `${lead}: ${what}` : what;
 }
 
+/** A sentence that opens with a name and what it did: "GeekWire reported that", "T.A. Reyes wrote", "Lev published". */
+const SAYS_WHO = /^(?:[A-Z][\w.&'’-]*\s+){1,4}(?:reported|wrote|said|announced|published|posted|launched|unveiled|released|argued|advised|recommended|described|told)\b/;
 /** Shortened words a full stop doesn't end a sentence after. */
 const ABBREVIATION = /(?:\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Inc|Co|Corp|Ltd|Mr|Mrs|Ms|Dr|St|vs|No|approx|est)|\b[A-Z])\.$/;
 /** The first whole sentence: a full stop after "Dec." or an initial ("T.A.") doesn't end it. */
