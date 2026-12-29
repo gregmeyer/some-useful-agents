@@ -78,7 +78,7 @@ describe("sua's MCP App tools: find and show (ADR-0114)", () => {
   it('finds answers by their words or tag, and says when nothing matches', async () => {
     const one = await call('sua-find', { kind: 'answers', q: 'harbor bakery' });
     expect(one.content[0]!.text).toMatch(/^1 answer\./);
-    expect((one.structuredContent!.items as Array<{ id: string; status: string }>)[0]).toMatchObject({ id: 'nb:is-the-harbor-street-bakery-open-on-mondays', sure: 'sure', line: 'sure' });
+    expect((one.structuredContent!.items as Array<{ id: string; status: string }>)[0]).toMatchObject({ id: 'nb:is-the-harbor-street-bakery-open-on-mondays', sure: 'sure', line: expect.stringMatching(/^sure · completed [A-Z][a-z]{2} \d{1,2}$/), completed: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
     expect((await call('sua-find', { kind: 'answers', tag: 'nothing-tagged' })).content[0]!.text).toBe('No answers tagged "nothing-tagged".');
     // A question asked but not answered yet is still one of your answers.
     expect((await call('sua-find', { kind: 'answers', q: 'campground' })).content[0]!.text).toContain('— not started');

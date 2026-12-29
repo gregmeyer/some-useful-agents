@@ -256,6 +256,8 @@ Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app a
 
 For example, to save a person briefing in a contacts tool: `background` is the note's body, `sources` its sources, and `role.text` the person's role (300 characters at most). The person's address or ID in that tool comes from the tool, not from sua.
 
+**When an answer was completed.** Each written answer `sua-find` lists carries `completed`: when its last step or its write-up ended (a refresh moves it), with your computer's offset. Its line says "completed Dec 29".
+
 **Where an answer is.**
 - `sua-find` and `sua-show` say whether an answer is not started, researching (with the step it's on, how many are done, and when it last did something), or waiting on you.
 - **Waiting on you** means it stopped for a choice and has not failed. `sua-show` names the step, why it stopped, the choices sua left (such as Try again and Move on, or Continue) and the inbox thread they are in (`in:…`). Claude shows that thread's card for your press, or sends your reply with `sua-reply`. It covers a step that stopped short, a step no agent can do, a budget that is spent, and a step that is yours (Decide, Narrow). `wait` returns at once on a waiting answer. An answer with no step running and nothing changed for three minutes is reported the same way, with what sua last said it couldn't do.

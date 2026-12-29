@@ -1119,6 +1119,49 @@ describe('notebooks asked for over MCP (notebook-create)', () => {
     expect(requests.get(gone.id)).toMatchObject({ phase: 'failed', error: expect.stringContaining('no template') });
   });
 
+  it('a thread whose update has finished no longer says it is waiting on you, and the reply\'s "waiting for you" chip is gone', async () => {
+    const app = await makeApp();
+    const { NotebookStore } = await import('@some-useful-agents/core');
+    const { getContext } = await import('../context.js');
+    const { actOnStep } = await import('../lib/notebook-step-queue.js');
+    const { settleAfterAction } = await import('./inbox-shared.js');
+    const ctx = getContext(app.locals);
+    const s = NotebookStore.fromHandle(S.runStore.databaseHandle());
+    const inbox = ctx.inboxStore!;
+    const nb = s.create({ title: 'Briefing: Dana Reyes', statement: 'Brief me on Dana Reyes.' });
+    s.setSteps(nb.id, [{ id: 'find', title: 'Find 3 sources', kind: 'find', target: 3 }, { id: 'write', title: 'Write the talking points', kind: 'write' }]);
+    s.updateStep(nb.id, 'find', { status: 'done', tries: 1 });
+    s.updateStep(nb.id, 'write', { status: 'met', tries: 1 });
+    const t = inbox.add({ priority: 'medium', source: 'manual', title: 'Answer: Briefing: Dana Reyes', body: '(empty)' });
+    s.setConversation(nb.id, t.id);
+    // As the turn that proposed it left things: you asked, sua said it would refresh, a card waited, and the thread was your turn.
+    inbox.addResponse(t.id, 'user', 'refresh this again to see if we have new facts');
+    const reply = inbox.addResponse(t.id, 'triage', 'I’ll refresh the briefing and report what changed.', JSON.stringify({ commitmentSummary: 'waiting for you: refreshing the briefing' }));
+    inbox.addResponse(t.id, 'action', 'Update it', JSON.stringify({ kind: 'action', status: 'proposed', agentId: 'notebook-step', effect: 'write', inputs: { NOTEBOOK: nb.id, UPDATE: '1' }, rationale: 'Update it.', ctaLabel: 'Update it' }));
+    inbox.updateStatus(t.id, 'awaiting_user');
+
+    // The card is pressed (from its page, or from Claude) and the update runs to its end.
+    await actOnStep(ctx, nb.id, 'update');
+    await waitFor(() => !ctx.notebookPipelines?.has(nb.id) && inbox.listResponses(t.id).some((r) => /^Updated \*\*/.test(r.body)));
+    await waitFor(() => inbox.get(t.id)!.status !== 'awaiting_user');
+    expect(inbox.get(t.id)!.status).toBe('triaged');
+    expect(inbox.getResponse(reply.id)!.metaJson ?? '').not.toContain('commitmentSummary');
+
+    // Still asking something (another card proposed): it stays your turn, and a chip stays too.
+    const again = inbox.addResponse(t.id, 'triage', 'I can also draw it as a poster.', JSON.stringify({ commitmentSummary: 'waiting for you: drawing a poster' }));
+    inbox.addResponse(t.id, 'action', 'Draw it', JSON.stringify({ kind: 'action', status: 'proposed', agentId: 'answer-poster', effect: 'write', inputs: { NOTEBOOK: nb.id }, rationale: 'Draw a poster.', ctaLabel: 'Run' }));
+    inbox.updateStatus(t.id, 'awaiting_user');
+    settleAfterAction(ctx, t.id);
+    expect(inbox.get(t.id)!.status).toBe('awaiting_user');
+    expect(inbox.getResponse(again.id)!.metaJson).toContain('waiting for you: drawing a poster');
+    // A question sua asked keeps it your turn as well.
+    const q = inbox.add({ priority: 'medium', source: 'manual', title: 'A question', body: '(empty)' });
+    inbox.addResponse(q.id, 'triage', 'Updated it. Which of the two companies did you mean?');
+    inbox.updateStatus(q.id, 'awaiting_user');
+    settleAfterAction(ctx, q.id);
+    expect(inbox.get(q.id)!.status).toBe('awaiting_user');
+  });
+
   it('a refresh asked from Claude (sua-refresh): the same answer is updated in place, nothing new is made; one with nothing run says so', async () => {
     const app = await makeApp();
     const { NotebookStore, NotebookRequestStore, refreshKey } = await import('@some-useful-agents/core');

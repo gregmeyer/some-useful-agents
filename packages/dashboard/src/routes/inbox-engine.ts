@@ -74,6 +74,7 @@ import {
   notebookLayoutGuide,
   suaComponentDocs,
   type ProviderFailure,
+  answerStatus,
 } from '@some-useful-agents/core';
 import { getContext } from '../context.js';
 import { startBoardBuild } from '../lib/board-build.js';
@@ -101,6 +102,7 @@ import {
   TRIAGE_AGENT_ID,
   SYSTEM_AGENT_IDS,
   waitingStatus,
+  settleAfterAction,
 } from './inbox-shared.js';
 import {
   getSubAgentAllowlist,
@@ -411,6 +413,25 @@ export async function runDispatchedAgentToTerminal(
  * summarize the outcome in the conversation.
  */
 export async function runProposedAction(
+  ctx: ReturnType<typeof getContext>,
+  messageId: string,
+  response: InboxResponse,
+  meta: InboxActionMeta,
+): Promise<void> {
+  try {
+    await runProposedActionNow(ctx, messageId, response, meta);
+  } finally {
+    // The card is done: the thread waits on you only if it still asks something. A step card that started an update leaves
+    // work running; the update settles the thread again when it ends.
+    try {
+      const msg = ctx.inboxStore?.get(messageId);
+      const nb = msg ? notebookForThread(ctx, messageId, msg.contextJson) : undefined;
+      settleAfterAction(ctx, messageId, { stillWorking: !!nb && !!ctx.notebookPipelines?.has(nb.id), waitsOnPerson: !!nb && answerStatus(nb) === 'waiting on you' });
+    } catch { /* the thread keeps its status */ }
+  }
+}
+
+async function runProposedActionNow(
   ctx: ReturnType<typeof getContext>,
   messageId: string,
   response: InboxResponse,

@@ -161,6 +161,37 @@ export function settleWaitingThread(ctx: ReturnType<typeof getContext>, messageI
   publishInboxChanged(ctx, messageId, 'triaged');
 }
 
+/**
+ * A card in a thread has finished (or the work it started has): the thread
+ * is settled again. It stays waiting on you only if it still asks something
+ * (another card, a question); a reply's "waiting for you: …" chip, which
+ * promised that work, goes once no card is proposed or running. Without
+ * this a thread kept saying it was your turn after its refresh had finished.
+ * `stillWorking`: the card started work that runs on (an update of several
+ * steps): the chip stays until that ends and this is called again.
+ * `waitsOnPerson`: its answer has a step that is the person's (a pick to make,
+ * a step that stopped short): it is their turn whatever the thread's last words.
+ */
+export function settleAfterAction(ctx: ReturnType<typeof getContext>, messageId: string, opts: { stillWorking?: boolean; waitsOnPerson?: boolean } = {}): void {
+  const store = ctx.inboxStore;
+  if (!store?.get(messageId)) return;
+  const responses = store.listResponses(messageId);
+  const metaOf = (r: InboxResponse): Record<string, unknown> | undefined => { try { return r.metaJson ? JSON.parse(r.metaJson) as Record<string, unknown> : undefined; } catch { return undefined; } };
+  // Work is still under way: nothing is settled until it ends (and this is called again).
+  if (opts.stillWorking) return;
+  const pending = responses.some((r) => { const m = metaOf(r); return m?.kind === 'action' && (m.status === 'proposed' || m.status === 'running'); });
+  if (!pending) {
+    for (const r of responses) {
+      const m = metaOf(r);
+      if (r.role !== 'triage' || !m || typeof m.commitmentSummary !== 'string') continue;
+      const { commitmentSummary: _done, ...kept } = m;
+      store.updateResponse(r.id, { metaJson: Object.keys(kept).length ? JSON.stringify(kept) : null });
+    }
+  }
+  if (opts.waitsOnPerson) return;
+  settleWaitingThread(ctx, messageId);
+}
+
 /** Humanize an inbox status for the thread-summary block. */
 export function humanInboxStatus(status: string): string {
   switch (status) {
