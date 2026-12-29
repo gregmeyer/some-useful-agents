@@ -15,7 +15,8 @@ import { asksForTheConversation, CARRY_LABEL, conversationCarry, type Carried } 
 import { startGivenRead } from './notebook-given-read.js';
 import { withPageRead } from './notebook-site-read.js';
 import { fileNamedPages, namedPageGiven, namedPages, namedPagesContext, readNamedPages, type NamedPage } from './notebook-named-page.js';
-import { startNotebookStep, stopNotebookStep } from './notebook-steps.js';
+import { startNotebookStep, stopNotebookStep, updateSteps } from './notebook-steps.js';
+import { actOnStep } from './notebook-step-queue.js';
 import { startNotebookFrom } from '../routes/inbox-engine.js';
 import { publishInboxChanged, publishInboxEvent } from '../routes/inbox-shared.js';
 import { AWAITS_GREETING } from './notebook-chat.js';
@@ -159,11 +160,34 @@ function openAskConversation(ctx: Ctx, req: NotebookRequest): string | undefined
   } catch { return undefined; }
 }
 
+/**
+ * A refresh asked for from Claude (sua-refresh): the same answer, updated in
+ * place, as Update it on its page does. Its done steps run again, and sua
+ * says what's new in its conversation. One step done: that step again.
+ * Nothing new is made, so there is nothing to undo.
+ */
+async function runRefresh(ctx: Ctx, req: NotebookRequest): Promise<void> {
+  const requests = requestsOf(ctx);
+  const id = req.input.refresh!;
+  const nb = NotebookStore.fromHandle(ctx.runStore.databaseHandle()).get(id);
+  const failed = (why: string) => requests.update(req.id, { phase: 'failed', detail: 'The answer wasn’t refreshed.', error: why, ...(nb ? { notebookId: id } : {}) });
+  if (!nb) return failed('That answer is gone.');
+  const steps = updateSteps(nb);
+  if (!steps.length) return failed('Nothing has run yet to refresh: its first step hasn’t finished.');
+  let out: { ok: boolean; message: string };
+  try {
+    out = steps.length > 1 ? await actOnStep(ctx, id, 'update') : await actOnStep(ctx, id, 'again', { stepId: steps[0]!.id });
+  } catch (err) { out = { ok: false, message: err instanceof Error ? err.message : String(err) }; }
+  if (!out.ok) return failed(out.message);
+  requests.update(req.id, { phase: 'ready', detail: `Refreshing "${nb.title}": ${steps.map((s) => s.title).join(', then ')}.`, notebookId: id });
+}
+
 /** Make a claimed request, start its first step when asked, and record how it went. Never throws. */
 export async function runNotebookRequest(ctx: Ctx, requestId: string): Promise<void> {
   const requests = requestsOf(ctx);
   const req = requests.get(requestId);
   if (!req) return;
+  if (req.input.refresh) return runRefresh(ctx, req);
   const conversationId = openAskConversation(ctx, req);
   let out: { notebook: Notebook } | { error: string };
   try { out = await make(ctx, req, conversationId); } catch (err) { out = { error: err instanceof Error ? err.message : String(err) }; }

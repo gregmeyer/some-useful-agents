@@ -1119,6 +1119,45 @@ describe('notebooks asked for over MCP (notebook-create)', () => {
     expect(requests.get(gone.id)).toMatchObject({ phase: 'failed', error: expect.stringContaining('no template') });
   });
 
+  it('a refresh asked from Claude (sua-refresh): the same answer is updated in place, nothing new is made; one with nothing run says so', async () => {
+    const app = await makeApp();
+    const { NotebookStore, NotebookRequestStore, refreshKey } = await import('@some-useful-agents/core');
+    const { getContext } = await import('../context.js');
+    const { startQueuedNotebookRequests } = await import('../lib/notebook-request.js');
+    const ctx = getContext(app.locals);
+    const s = NotebookStore.fromHandle(S.runStore.databaseHandle());
+    const requests = new NotebookRequestStore(S.runStore.databaseHandle());
+    const nb = s.create({ title: 'Briefing: Dana Reyes', statement: 'Brief me on Dana Reyes.' });
+    s.setSteps(nb.id, [{ id: 'find', title: 'Find 3 sources', kind: 'find', target: 3 }, { id: 'write', title: 'Write the talking points', kind: 'write' }]);
+    s.updateStep(nb.id, 'find', { status: 'done', tries: 1 });
+    s.updateStep(nb.id, 'write', { status: 'met', tries: 1 });
+    const before = s.list({ archived: 'include' }).length;
+
+    const r = requests.create({ refresh: nb.id, title: nb.title, origin: 'mcp', key: refreshKey(nb.id) });
+    await Promise.all(startQueuedNotebookRequests(ctx));
+    await waitFor(() => requests.get(r.id)!.phase !== 'creating' && requests.get(r.id)!.phase !== 'queued');
+    const done = requests.get(r.id)!;
+    expect(done).toMatchObject({ phase: 'ready', notebookId: nb.id });
+    expect(done.detail).toBe('Refreshing "Briefing: Dana Reyes": Find 3 sources, then Write the talking points.');
+    // The same answer: none made, none archived, and it isn't listed as an ask being made.
+    expect(s.list({ archived: 'include' })).toHaveLength(before);
+    expect(s.get(nb.id)!.archivedAt).toBeUndefined();
+    expect(requests.pendingAsks()).toHaveLength(0);
+    // Claimed once.
+    expect(startQueuedNotebookRequests(ctx)).toHaveLength(0);
+
+    // Nothing has run on it yet: said, and it is left as it was.
+    const fresh = s.create({ title: 'Not started', statement: 'x' });
+    s.setSteps(fresh.id, [{ id: 'find', title: 'Find', kind: 'find' }]);
+    const f = requests.create({ refresh: fresh.id, origin: 'mcp', key: refreshKey(fresh.id) });
+    await Promise.all(startQueuedNotebookRequests(ctx));
+    expect(requests.get(f.id)).toMatchObject({ phase: 'failed', error: expect.stringContaining('Nothing has run yet'), notebookId: fresh.id });
+    // Gone since it was queued.
+    const g = requests.create({ refresh: 'no-such-answer', origin: 'mcp' });
+    await Promise.all(startQueuedNotebookRequests(ctx));
+    expect(requests.get(g.id)).toMatchObject({ phase: 'failed', error: 'That answer is gone.' });
+  });
+
   it('an answer asked from Claude (sua-ask): made with its tags; undo stops and removes it, keeps it once touched; stale asks expire; the watch says sua is running', async () => {
     const app = await makeApp();
     const { NotebookStore, NotebookRequestStore, askKey, ASK_QUEUE_TTL_MS } = await import('@some-useful-agents/core');

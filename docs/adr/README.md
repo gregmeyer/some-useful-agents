@@ -129,6 +129,7 @@ This directory captures the **why** behind architectural choices in
 | [0120](0120-waiting-on-a-choice.md) | An answer waiting on a choice says so, with why and where to choose | Accepted |
 | [0121](0121-still-working.md) | A follow-up with no news says "still working", with the time | Accepted |
 | [0122](0122-what-a-handoff-packet-says.md) | A handoff packet says what the answer knows | Accepted |
+| [0123](0123-mcp-refresh.md) | Refreshing an answer from Claude updates it in place | Accepted |
 
 ## Template
 

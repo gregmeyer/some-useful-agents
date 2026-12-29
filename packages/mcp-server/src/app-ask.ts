@@ -25,6 +25,8 @@ import {
   askUndoBlocked,
   checkNotebookRequest,
   cleanTag,
+  notebookWritten,
+  refreshKey,
   similarNotebooks,
   type McpBatch,
   type McpBatchStore,
@@ -32,7 +34,7 @@ import {
   type NotebookRequestStore,
   type NotebookStore,
 } from '@some-useful-agents/core';
-import { DATA_FENCE, itemId } from './app-ids.js';
+import { DATA_FENCE, itemId, parseItemId } from './app-ids.js';
 
 export const ASK_MIN = 3;
 export const ASK_MAX = 1000;
@@ -64,6 +66,14 @@ function whenLine(req: NotebookRequest, watched: boolean): string {
 export function requestState(req: NotebookRequest, notebooks: NotebookStore, watched: boolean): { status: string; line: string; notebookId?: string } {
   const nb = req.notebookId ? notebooks.get(req.notebookId) : undefined;
   if (req.cancel?.outcome === 'removed' || req.phase === 'cancelled') return { status: 'undone', line: req.cancel?.note ?? req.detail };
+  // A refresh of an answer that exists: it was not made by this, and nothing of it is lost when it can't start.
+  if (req.input.refresh) {
+    const id = itemId('answer', req.input.refresh);
+    if (req.phase === 'failed') return { status: 'failed', line: `${id} wasn't refreshed: ${req.error ?? req.detail} It is as it was.`, ...(nb ? { notebookId: nb.id } : {}) };
+    if (req.phase !== 'ready') return { status: 'queued', line: watched ? `Waiting for sua to start refreshing ${id} (seconds).` : `sua isn't running; ${id} is refreshed when it opens (if that's within a day).` };
+    if (!nb) return { status: 'gone', line: 'It has since been removed in sua.' };
+    return { status: answerStatus(nb), line: `${req.detail} It is the same answer, ${id}; what's new is said when it finishes.`, notebookId: nb.id };
+  }
   if (req.phase === 'failed') return { status: 'failed', line: `${req.error ?? req.detail} Nothing was saved.` };
   if (req.phase === 'queued') return { status: 'queued', line: watched ? 'Waiting for sua to pick it up (seconds).' : 'Waiting for sua to open; it isn\'t running.' };
   if (req.phase === 'drafting' || req.phase === 'creating') return { status: 'drafting', line: 'sua is working out how to answer it (about a minute).' };
@@ -173,7 +183,7 @@ export function registerAskTool(server: McpServer, o: AskOptions): void {
         if (same.length) {
           const lines = same.map(({ notebook: nb }) => `${itemId('answer', nb.id)} — ${answerStatus(nb)}${nb.archivedAt ? ' (archived)' : ''}\n${quote(nb.title, 160)}`);
           return {
-            content: [text([`Nothing started: ${same.length === 1 ? 'an answer already covers' : 'answers already cover'} this question. Show the user ${same.length === 1 ? 'it' : 'them'} (sua-show), or call sua-ask again with anyway: true to start a new one.`, '', DATA_FENCE, ...lines].join('\n'))],
+            content: [text([`Nothing started: ${same.length === 1 ? 'an answer already covers' : 'answers already cover'} this question. Show the user ${same.length === 1 ? 'it' : 'them'} (sua-show). If they want it brought up to date, call sua-refresh with its ID: that updates the same answer and says what changed. Only for a different question, call sua-ask again with anyway: true to start a new one.`, '', DATA_FENCE, ...lines].join('\n'))],
             structuredContent: { view: 'list', kind: 'answers', items: same.map(({ notebook: nb }) => ({ id: itemId('answer', nb.id), title: clip(nb.title, 160), line: `${answerStatus(nb)}${nb.archivedAt ? ' · archived' : ''}` })) },
           };
         }
@@ -189,6 +199,49 @@ export function registerAskTool(server: McpServer, o: AskOptions): void {
       return {
         content: [text([`Started a new answer: ${rq} (undo ${batch.id}). ${whenLine(req, watched)} ${watched ? `Follow it now: call sua-show ${rq} with wait: 45, tell the user what it has so far, and repeat until it's written.` : `Check on it with sua-show ${rq}.`} It gets its own answer ID (nb:…) once it's made.`, '', DATA_FENCE, 'Asked:', quote(q, 600)].join('\n'))],
         structuredContent: { view: 'answer', id: rq, title: clip(title?.trim() || q, 160), link: o.base, status: 'queued', statusLine: clip(whenLine(req, watched), 200), batchId: batch.id },
+      };
+    },
+  );
+
+  server.registerTool(
+    'sua-refresh',
+    {
+      title: 'Refresh an answer in sua',
+      description:
+        'Bring one of the user\'s answers up to date, in place: sua runs its finished steps again (who or what it is about, the search, the write-up), keeps what it had, and says what is new since the last run. ' +
+        'Use it when the user asks to refresh, update or re-run an answer or briefing they already have ("refresh my briefing on …"); find its ID with sua-find first. Don\'t use sua-ask for that: it would make a second answer. Never without the user asking: it takes a few minutes and spends from the answer\'s budget. ' +
+        'It returns at once with an ID (rq:…). Then follow it: call sua-show on that ID with wait: 45 until it is written again, and tell the user what changed. It can\'t be undone; the user can stop it from the answer in sua.',
+      inputSchema: { id: z.string().max(300).describe('The answer to refresh: its ID from sua-find (nb:…).') },
+      annotations: { openWorldHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ id }) => {
+      const ref = parseItemId(id.trim());
+      if (!ref || ref.kind !== 'answer') return fail(`"${clip(id, 80)}" isn't an answer's ID (nb:…). Use sua-find to look it up. Nothing was started.`);
+      const nb = o.notebooks.get(ref.id);
+      const nbId = itemId('answer', ref.id);
+      if (!nb) return fail(`No answer ${nbId}. Use sua-find to look it up again. Nothing was started.`);
+      if (nb.archivedAt) return fail(`${nbId} is archived. The user can restore it in sua first. Nothing was started.`);
+      const denied = o.allow?.();
+      if (denied) return fail(`sua's tool policy doesn't let Claude start research: ${denied} Nothing was started.`);
+      const watched = o.requests.watched();
+      const link = `${o.base}/notebooks/${encodeURIComponent(nb.id)}`;
+      const view = (rq: string, status: string, line: string) => ({ view: 'answer', id: rq, title: clip(nb.title, 160), link, status, statusLine: clip(line, 200) });
+      // The same refresh again (a retry): the one under way, not a second run.
+      const again = o.requests.forKey(refreshKey(nb.id));
+      if (again && again.phase !== 'failed') {
+        const s = requestState(again, o.notebooks, watched);
+        const rq = itemId('request', again.id);
+        return { content: [text(`Already refreshing: ${rq} (${s.status}). ${s.line} Follow it with sua-show ${rq} wait: 45.`)], structuredContent: view(rq, s.status, s.line) };
+      }
+      const state = answerStatus(nb);
+      if (state === 'researching') return fail(`${nbId} is being researched now. Follow it with sua-show ${nbId} wait: 45; refresh it once it is written. Nothing was started.`);
+      if (!notebookWritten(nb)) return fail(`${nbId} isn't written yet (${state}), so there is nothing to refresh. Show it with sua-show ${nbId} to see what it needs. Nothing was started.`);
+      const req = o.requests.create({ refresh: nb.id, title: nb.title.slice(0, 120), origin: 'mcp', key: refreshKey(nb.id) });
+      const rq = itemId('request', req.id);
+      const line = watched ? 'sua starts it within seconds.' : 'sua isn\'t running: it starts when sua opens (if that\'s within a day; after that it\'s dropped).';
+      return {
+        content: [text([`Refreshing ${nbId}: ${rq}. ${line} It is the same answer, updated in place; it can't be undone. ${watched ? `Follow it now: call sua-show ${rq} with wait: 45 until it is written again, then tell the user what changed.` : `Check on it with sua-show ${rq}.`}`, '', DATA_FENCE, 'Title:', quote(nb.title, 200)].join('\n'))],
+        structuredContent: view(rq, 'queued', line),
       };
     },
   );

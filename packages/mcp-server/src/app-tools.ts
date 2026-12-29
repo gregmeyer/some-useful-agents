@@ -203,6 +203,37 @@ export function waitingOf(nb: Notebook, inbox?: InboxStore, now = Date.now()): A
   };
 }
 
+/** The longest a refresh is taken to be under way with no word that it finished. */
+export const REFRESH_MAX_MS = 45 * 60 * 1000;
+/** The longest one step of a refresh is taken to be running. */
+const REFRESH_STEP_MAX_MS = 15 * 60 * 1000;
+/** What sua says in an answer's conversation when an update in place has finished. */
+const UPDATED_RE = /^Updated \*\*/;
+
+/**
+ * A refresh of a written answer (sua-refresh) that is still under way: sua
+ * has started it and hasn't yet said what changed. The answer reads as
+ * written throughout, so this is what tells a caller to keep following.
+ * Over when sua posts "Updated …" in its conversation, or when no step has
+ * run for a while (it stopped, or sua did). Gives a stamp that changes as
+ * its steps go.
+ */
+export function refreshUnderWay(nb: Notebook, o: Pick<AppToolsOptions, 'notebooks' | 'requests' | 'inbox'>, now = Date.now()): { since: number; stamp: string; running: boolean; done: number } | undefined {
+  const req = o.requests?.forNotebook(nb.id);
+  if (!req?.input.refresh || req.phase !== 'ready' || req.cancel) return undefined;
+  const since = req.createdAt;
+  if (now - since > REFRESH_MAX_MS) return undefined;
+  const thread = nb.conversationId && o.inbox?.get(nb.conversationId) ? o.inbox.listResponses(nb.conversationId) : [];
+  if (thread.some((x) => x.role !== 'user' && UPDATED_RE.test(x.body) && Number(x.createdAt) >= since)) return undefined;
+  const passes = o.notebooks.passes(nb.id, 40).filter((p) => !!p.stepId && Date.parse(p.startedAt) >= since - 1000);
+  // A step left open by a restart isn't running: none runs this long.
+  const running = passes.some((p) => !p.finishedAt && now - Date.parse(p.startedAt) < REFRESH_STEP_MAX_MS);
+  const last = Math.max(req.updatedAt, ...passes.map((p) => Date.parse(p.finishedAt ?? p.startedAt)).filter(Number.isFinite));
+  if (!running && now - last > STALLED_MS) return undefined;
+  const done = passes.filter((p) => !!p.finishedAt).length;
+  return { since, stamp: `refresh:${String(done)}:${running ? 'r' : ''}`, running, done };
+}
+
 /** How long after a reply from Claude, or a press on its card, a thread is worth waiting on for what sua says. */
 export const REPLY_ANSWER_MS = 3 * 60 * 1000;
 
@@ -231,6 +262,9 @@ export function waitStamp(ref: { kind: string; id: string }, o: Pick<AppToolsOpt
   const state = answerStatus(nb);
   // Just made, its first step about to start: still coming.
   const starting = state === 'not started' && now - Date.parse(nb.createdAt) < 120_000;
+  // Written, and being refreshed in place: news comes as its steps run again.
+  const refreshing = state !== 'researching' && !starting ? refreshUnderWay(nb, o, now) : undefined;
+  if (refreshing) return `nb:${nb.id}:${refreshing.stamp}`;
   if (state !== 'researching' && !starting) return undefined;
   // It left a card and waits for the press: nothing more comes by itself.
   if (waitingOf(nb, o.inbox, now)) return undefined;
@@ -480,7 +514,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           const again = sentBefore(session, id, waitStamp(ref, opts)) && !!wait && !req.notebookId && !full && !format;
           return showRequest(req, { notebooks: opts.notebooks, requests: opts.requests, base }, again);
         }
-        madeFrom = `Asked ${id} was made as ${itemId('answer', req.notebookId)}. `;
+        madeFrom = req.input.refresh ? `${id} is the refresh of ${itemId('answer', req.notebookId)}. ` : `Asked ${id} was made as ${itemId('answer', req.notebookId)}. `;
         ref = { kind: 'answer', id: req.notebookId };
         id = itemId('answer', req.notebookId);
       }
@@ -512,20 +546,24 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const lastAt = Math.max(Date.parse(nb.updatedAt), ...steps.map((st) => Date.parse(st.doneAt ?? '')).filter(Number.isFinite), ...entries.slice(-50).map((e) => Date.parse(e.createdAt)).filter(Number.isFinite));
         const when = (ms: number) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
         // Still coming on its own (a step runs or is about to): how long it's been, and about how long is left.
-        const stamp = !notebookWritten(nb) ? waitStamp(ref, opts) : undefined;
+        const refreshing = notebookWritten(nb) ? refreshUnderWay(nb, opts) : undefined;
+        const stamp = !notebookWritten(nb) || refreshing ? waitStamp(ref, opts) : undefined;
+        // Being refreshed in place: what's below is from before, and what's new is said when it finishes.
+        const refreshNote = refreshing ? `It is being refreshed in place (${refreshing.running ? 'a step is running' : 'its next step is about to start'}; ${String(refreshing.done)} done so far, ${spanWords(Date.now() - refreshing.since)} in). What's below is from before the refresh. Call sua-show ${id} again with wait: 45 until it finishes; then "Changed in the last refresh" says what's new. ` : '';
         const timing = stamp !== undefined ? answerTiming(nb, opts.notebooks.passes(nb.id, 60), stepRanges(), Date.now(), opts.requests?.forNotebook(nb.id)?.createdAt) : undefined;
         const timed = timing ? { startedAt: timing.startedAt, elapsedMs: timing.elapsedMs, ...(timing.step ? { stepElapsedMs: timing.step.elapsedMs, ...(timing.step.over ? { over: true } : {}) } : {}), ...(timing.left ? { left: timing.left } : {}) } : {};
         const progress = busy && steps.length ? { step: current?.title ?? '', done: doneSteps, total: steps.length, lastActivity: new Date(lastAt).toISOString(), ...timed } : undefined;
         // Followed with wait, and nothing new since this client last looked (no step news, nothing more found): a short "still working" with the time, not the same view again.
         if (sentBefore(session, id, stamp === undefined ? undefined : `${stamp}:${String(entries.length)}`) && !!wait && !full && !withPictures) {
           const link = `${base}/notebooks/${encodeURIComponent(nb.id)}`;
-          const words = timing ? timingWords(timing, steps.length) : '';
+          // A refresh counts from when it began, not from the answer's first run.
+          const words = refreshing ? `${spanWords(Date.now() - refreshing.since)} so far; ${String(refreshing.done)} of its steps done again.` : timing ? timingWords(timing, steps.length) : '';
           return {
-            content: [text(`${madeFrom}Answer ${id} is still ${state === 'researching' ? 'being researched' : 'starting'}: nothing new since the last look. ${words} Tell the user it's still working in one line, with the time; don't repeat what you already told them. Then call sua-show ${id} again with wait: 45 (without wait, it gives the whole view again). Open it: ${link}`)],
+            content: [text(`${madeFrom}Answer ${id} is still ${refreshing ? 'being refreshed' : state === 'researching' ? 'being researched' : 'starting'}: nothing new since the last look. ${words} Tell the user it's still working in one line, with the time; don't repeat what you already told them. Then call sua-show ${id} again with wait: 45 (without wait, it gives the whole view again). Open it: ${link}`)],
             structuredContent: {
               view: 'working', id, title: clip(nb.title, 160), link, status: state,
               steps: steps.map((st) => ({ title: clip(st.title, 60), state: st.status === 'running' ? 'running' : st.status === 'done' || st.status === 'met' ? 'done' : st.status === 'stuck' ? 'stopped' : st.kind === 'decide' || st.kind === 'narrow' ? 'yours' : 'todo' })),
-              ...(timing ? { timing: { ...timed, ...(timing.step ? { step: timing.step.index + 1, usual: timing.step.usual } : {}) } } : {}),
+              ...(refreshing ? { timing: { startedAt: new Date(refreshing.since).toISOString(), elapsedMs: Date.now() - refreshing.since } } : timing ? { timing: { ...timed, ...(timing.step ? { step: timing.step.index + 1, usual: timing.step.usual } : {}) } } : {}),
             },
           };
         }
@@ -587,10 +625,14 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           ...(pick.skip ?? []).map((o) => pickOne('Skip', o)),
           `How sure: the recommendation is ${nb.answer!.confidence}${pick.capped ? ` (${pick.capped})` : ''}; the facts are ${pick.facts?.confidence ?? 'not rated'}${pick.facts?.basis ? ` (${pick.facts.basis})` : ''}. Say both, separately.`,
         ] : [];
+        // What its last update in place changed, as sua said it in the answer's conversation ("What's new since…").
+        const updated = notebookWritten(nb) && opts.inbox && nb.conversationId && opts.inbox.get(nb.conversationId)
+          ? [...opts.inbox.listResponses(nb.conversationId)].reverse().find((x) => x.role !== 'user' && x.role !== 'action' && /^Updated \*\*/.test(x.body)) : undefined;
         const body = [
           `Title:`, quote(nb.title, 200),
           ...(nb.asked ? ['Asked:', quote(nb.asked, 400)] : []),
           ...(assumed.length ? ['Assumed (the user didn\'t say these; tell them, so a wrong one is corrected):', ...assumed.map((x) => quote(x, 120))] : []),
+          ...(updated ? [`Changed in the last refresh (${day(Number(updated.createdAt))}; tell the user this when they asked for a refresh):`, ...updated.body.replace(/\*\*/g, '').split(/\n+/).map((l) => l.replace(/^- /, '').trim()).filter(Boolean).slice(0, 8).map((l) => quote(l, 400))] : []),
           ...(nb.answer?.text ? ['Answer:', quote(nb.answer.text, 900)] : []),
           ...(pickLines.length ? ['Recommendation (lead with this):', ...pickLines.map((l) => quote(l, 420))] : []),
           ...(points.length ? ['Talking points:', ...points.slice(0, 6).map((pt) => quote(`${pt.text}${pt.why ? ` (why: ${pt.why})` : ''}`, 360))] : []),
@@ -609,7 +651,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         ];
         const picRows = (n: number) => pics.slice(0, n).map((p) => ({ id: p.id, kind: p.kind, title: clip(picLabel(p), 120), ...(p.stale ? { stale: true } : {}) }));
         return {
-          content: [text([`${madeFrom}${head}`, '', DATA_FENCE, ...body].join('\n')), ...images],
+          content: [text([`${madeFrom}${refreshNote}${head}`, '', DATA_FENCE, ...body].join('\n')), ...images],
           // What the card draws, clipped; the whole is in sua (Open in sua) and in the text above.
           // `full` (the panel): every finding, what's open, the question, the tags; still clipped, never unbounded.
           structuredContent: full ? {
