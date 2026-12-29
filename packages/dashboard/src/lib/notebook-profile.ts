@@ -9,7 +9,7 @@
  * (`/notebook/person`, `/notebook/company`, `/notebook/facts`) and the cover.
  */
 import { notebookAffiliations } from './notebook-widgets.js';
-import { NotebookStore, type NotebookAboutOne, givenForStep, cleanAffiliations, cleanCompetitors, fetchImage, notebookGivenLinks, findPersonPhoto, imageSize, type Notebook, type NotebookAboutWho, type NotebookStep, type PersonPhotoFound } from '@some-useful-agents/core';
+import { NotebookStore, type NotebookAboutOne, givenForStep, givenSaying, cleanAffiliations, cleanCompetitors, fetchImage, notebookGivenLinks, findPersonPhoto, imageSize, type Notebook, type NotebookAboutWho, type NotebookStep, type PersonPhotoFound } from '@some-useful-agents/core';
 import type { getContext } from '../context.js';
 import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
 import { defaultLogoDeps, findLogo } from './notebook-logos.js';
@@ -86,7 +86,7 @@ const text = (f: Found, key: string): string => {
 };
 
 /** Found facts as the notebook keeps them (labelled, sourced), and what wasn't found by label. Pure. */
-export function aboutFrom(f: Found, ask: readonly Ask[], from?: string): { facts: Array<{ key: string; label: string; value: string; source?: string; quote?: string; from?: string }>; notFound: string[] } {
+export function aboutFrom(f: Found, ask: readonly Ask[], from?: string | ((quote: string | undefined) => string)): { facts: Array<{ key: string; label: string; value: string; source?: string; quote?: string; from?: string }>; notFound: string[] } {
   const label = (k: string) => ask.find((a) => a.key === k)?.label ?? k.replace(/_/g, ' ');
   const facts = ask.filter((a) => !NOT_FACTS.has(a.key) && text(f, a.key)).map((a) => {
     const x = f.found[a.key]!;
@@ -94,7 +94,7 @@ export function aboutFrom(f: Found, ask: readonly Ask[], from?: string): { facts
       key: a.key, label: a.label, value: text(f, a.key),
       ...(typeof x.source === 'string' && x.source !== GIVEN_SOURCE ? { source: x.source } : {}),
       ...(typeof x.quote === 'string' ? { quote: x.quote } : {}),
-      ...(x.source === GIVEN_SOURCE && from ? { from } : {}),
+      ...(x.source === GIVEN_SOURCE && from ? { from: typeof from === 'string' ? from : from(typeof x.quote === 'string' ? x.quote : undefined) } : {}),
     };
   });
   const notFound = f.notFound.filter((k) => !NOT_FACTS.has(k)).map(label);
@@ -162,6 +162,12 @@ export function profileGiven(nb: Pick<Notebook, 'given'>, max = 6000): string {
     return `${g.label}:\n${f.lines ? f.lines.join('\n') : (g.text ?? '').slice(0, 3000)}`;
   });
   return parts.join('\n\n').slice(0, max);
+}
+
+/** What one fact taken from what you gave is said to be from: the one thing that says it (by the fact's quote), else as `givenFromWords`. Pure. */
+export function givenFor(nb: Pick<Notebook, 'given'>, quote: string | undefined): string {
+  const says = givenSaying(nb, { quote });
+  return says.length === 1 ? says[0]!.label : givenFromWords(nb);
 }
 
 /** What a fact taken from what you gave is said to be from: the one thing you gave, else "what you gave it". Pure. */
@@ -359,7 +365,8 @@ export async function learnAbout(ctx: Ctx, store: NotebookStore, notebookId: str
 
   // What you gave the notebook (a profile saved as a PDF, notes): first-hand, so it stands over what a search finds.
   const given = profileGiven(nb);
-  const from = givenFromWords(nb);
+  // Each fact names the one thing you gave that says it, so its page can be found again.
+  const from = (quote: string | undefined) => givenFor(nb, quote);
   const first = await research(ctx, { SUBJECT: subject, ASK: ask(PERSON_ASK), CONTEXT: context, DEPTH: 'thorough', ...(given ? { GIVEN: given } : {}) });
   if (first.runId) onRun?.(first.runId);
   const person = readResearch(first.result);

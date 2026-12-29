@@ -37,6 +37,7 @@ import {
   notebookReadoutJson,
   notebookViewData,
   rankOptions,
+  readableFactValue,
   notebookTags,
   type AnswerTiming,
   type AnswerWaiting,
@@ -542,7 +543,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           .map((f, i) => ({ f, rank: FIRST_FACTS.indexOf(f.label.toLowerCase()) >= 0 ? FIRST_FACTS.indexOf(f.label.toLowerCase()) : FIRST_FACTS.length + i }))
           .sort((a, b) => a.rank - b.rank).map((x) => x.f);
         const rivals = ones.flatMap((o) => o.competitors.map((c) => c.name));
-        const factSources = new Map([...(nb.about?.company?.facts ?? []), ...(nb.about?.person?.facts ?? [])].map((f) => [`${f.label}\u0000${f.value}`, aboutFactSources(nb, f)]));
+        const factSources = new Map([...(nb.about?.company?.facts ?? []), ...(nb.about?.person?.facts ?? [])].map((f) => [`${f.label}\u0000${readableFactValue(f.key, f.value, f.quote)}`, aboutFactSources(nb, f)]));
         const sourcesOf = (f: { label: string; value: string }) => factSources.get(`${f.label}\u0000${f.value}`) ?? [];
         // Its pictures: the TL;DR picture first (or the poster that is it), then the others filed with it, newest first.
         const pics = answerPictures(opts.notebooks, nb);
