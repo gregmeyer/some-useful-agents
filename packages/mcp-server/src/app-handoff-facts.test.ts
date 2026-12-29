@@ -68,4 +68,25 @@ describe('what sua-show says an answer knows, its handoff packet says too (ADR-0
     // A key fact the normal view shows is never missing from the packet.
     for (const f of facts) expect(packet.facts.some((x) => x.text.startsWith(`${f.label}:`))).toBe(true);
   });
+
+  it('a done-when sua can\'t check is said to be the user\'s to tick, apart from what is not met; the packet is not a draft for it', async () => {
+    const nb = notebooks.create({ title: 'Briefing: Sam Ortiz', statement: 'Brief me on Sam Ortiz.', params: [], criteria: ['Talking points written', 'Whether Harbor has started charging established or marked unresolved'] });
+    notebooks.setSteps(nb.id, [{ id: 'w', title: 'Write the talking points', kind: 'write' }]);
+    notebooks.updateStep(nb.id, 'w', { status: 'met', tries: 1 });
+    notebooks.setAbout(nb.id, 'person', { name: 'Sam Ortiz', facts: [{ key: 'role', label: 'Role', value: 'Founder', source: 'https://harbor.example/about' }] });
+    notebooks.setBriefing(nb.id, { points: [{ text: 'Ask about Harbor.', why: 'It is his company.', ask: 'How is it going?', from: [] }], questions: [], watch: [], at: '2026-12-28T23:57:09.000Z', by: 'agent:notebook-writer' });
+    const shown = await call({ id: `nb:${nb.id}` });
+    const said = shown.content[0]!.text;
+    expect(said).toMatch(/^Answer nb:\S+: answered \(its research is complete; 1 done-when is the user's to tick, below\)\./);
+    expect(said).not.toContain('a draft');
+    expect(said).not.toContain('Not met yet:');
+    expect(said).toContain("The user's to tick (sua can't check these itself; they don't hold the answer up):\n> Whether Harbor has started charging established or marked unresolved");
+    expect(shown.structuredContent).toMatchObject({ review: ['Whether Harbor has started charging established or marked unresolved'] });
+    expect(shown.structuredContent).not.toHaveProperty('unmet');
+    const out = await call({ id: `nb:${nb.id}`, format: 'handoff' });
+    const packet = out.structuredContent!.packet as core.PersonBriefingPacket;
+    expect(packet.status).not.toBe('draft');
+    expect(packet.needs_review).toHaveLength(1);
+    expect(out.content[0]!.text).toContain("1 done-when is the user's to tick (needs_review): the research is complete without it.");
+  });
 });

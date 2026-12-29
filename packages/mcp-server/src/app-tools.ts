@@ -526,7 +526,8 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         if (format === 'handoff') {
           const packet = notebookHandoff(nb, entries);
           const what = packet.schema === 'person-briefing/v1' ? 'person briefing' : 'answer';
-          const note = packet.status === 'draft' ? ` It's a draft: ${(packet.unmet ?? []).map((u) => `"${u.criterion}" (${u.why})`).join('; ') || 'its work is still running'}.` : packet.status === 'failed' ? ' Nothing was written, so there is nothing to save yet.' : '';
+          const review = packet.needs_review?.length ? ` ${String(packet.needs_review.length)} done-${packet.needs_review.length === 1 ? 'when is' : 'whens are'} the user's to tick (needs_review): the research is complete without ${packet.needs_review.length === 1 ? 'it' : 'them'}.` : '';
+          const note = packet.status === 'draft' ? ` It's a draft: ${(packet.unmet ?? []).map((u) => `"${u.criterion}" (${u.why})`).join('; ') || 'its work is still running'}.${review}` : review ? review : packet.status === 'failed' ? ' Nothing was written, so there is nothing to save yet.' : '';
           return {
             content: [text([`Handoff packet (${packet.schema}) for ${id}: ${packet.status.replace(/_/g, ' ')}.${note} Save ${packet.schema === 'person-briefing/v1' ? 'background' : 'summary'} as the note's body and sources as its sources${packet.schema === 'person-briefing/v1' ? ', role as a title' : ''}, as they are.`, '', DATA_FENCE, JSON.stringify(packet, null, 2)].join('\n'))],
             structuredContent: { view: 'handoff', id, what, title: clip(nb.title, 160), link: `${base}/notebooks/${encodeURIComponent(nb.id)}`, packet },
@@ -534,7 +535,9 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         }
         // Where it is: its done-whens (met by the work, or why not), its status, and while it runs, how far along.
         const report = criteriaReport(nb, entries);
-        const unmet = report.filter((c) => !c.met);
+        // Not met by the work, apart from the ones sua can't check itself (the user's to tick: not a sign it's unfinished).
+        const unmet = report.filter((c) => !c.met && c.checkable !== false);
+        const yours = report.filter((c) => !c.met && c.checkable === false);
         const state0 = answerStatus({ ...nb, criteria: report.map((c) => ({ text: c.text, met: c.met })) });
         const steps = nb.steps ?? [];
         // Waiting on a choice: why, the choices, and the thread they are in (the answer's own status can't see a card left in its thread).
@@ -607,7 +610,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const head = nb.answer?.text
           ? `Answer ${id}: ${sure!.word}${sure!.why.length ? ` (${sure!.why.join('; ')})` : ''}. Rests on ${String(sources)} ${sources === 1 ? 'source' : 'sources'}. ${String(r.answer!.findings.length)} findings, top ${String(findings.length)} below. Open it: ${link}`
           : notebookWritten(nb)
-            ? `Answer ${id}: ${state}${unmet.length ? ` (a draft: ${String(unmet.length)} of ${String(report.length)} done-whens not met, below)` : ''}. Written as ${points.length ? `${String(points.length)} talking points` : nb.plan?.items.length ? 'a plan' : 'a decision'}, below. Open it: ${link}`
+            ? `Answer ${id}: ${!unmet.length && state === 'answered with gaps' ? 'answered' : state}${unmet.length ? ` (a draft: ${String(unmet.length)} of ${String(report.length)} done-whens not met, below)` : ''}${yours.length ? ` (its research is complete; ${String(yours.length)} done-${yours.length === 1 ? 'when is' : 'whens are'} the user's to tick, below)` : ''}. Written as ${points.length ? `${String(points.length)} talking points` : nb.plan?.items.length ? 'a plan' : 'a decision'}, below. Open it: ${link}`
             : waiting
               ? `Answer ${id} isn't written yet: waiting on the user (it has not failed). ${waitingHead}${waiting.threadId && !waiting.onPage ? ` The choice is in thread ${itemId('inbox', waiting.threadId)}: call sua-show ${itemId('inbox', waiting.threadId)} to show its card, where the user presses the one they want (you can't press it), or send what they say with sua-reply.` : ` They go on from the answer in sua (the link)${waiting.threadId ? `, or tell sua what to do instead: send their words with sua-reply to ${itemId('inbox', waiting.threadId)}` : ''}.`} Nothing more comes until they choose, so calling again with wait won't bring news. Tell them what it has so far (below), why it stopped, and the choices. Open it: ${link}`
               : `Answer ${id} isn't written yet: ${state === 'failed' ? 'it ended with nothing written (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}.${timing ? ` ${spanWords(timing.elapsedMs)} so far${timing.left ? `; ${leftWords(timing.left)} left (an estimate from past answers here)` : timing.step?.over ? '; this step is taking longer than usual' : ''}.` : ''}${coming ? ` Tell the user what it has so far (below), then call sua-show ${id} again with wait: 45 for the next news.` : ''} Open it: ${link}`;
@@ -642,6 +645,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           ...(stepLines.length ? ['Steps:', ...stepLines.map((l) => quote(l, 200))] : []),
           ...(soFar.length ? [`Found so far (the latest ${String(soFar.length)}; not checked yet; sua-show an op: ID for one's page):`, ...soFar.map((e) => quote(soFarLine(e), 320))] : []),
           ...(unmet.length && (notebookWritten(nb) || !busy) ? ['Not met yet:', ...unmet.map((c) => quote(`${c.text}: ${c.why ?? 'not met yet'}`, 300))] : []),
+          ...(yours.length && (notebookWritten(nb) || !busy) ? ['The user\'s to tick (sua can\'t check these itself; they don\'t hold the answer up):', ...yours.map((c) => quote(c.text, 300))] : []),
           ...(facts.length ? ['Key facts:', ...facts.slice(0, 10).map((f) => quote(`${f.label}: ${f.value}${full ? (sourcesOf(f).length ? ` (${sourcesOf(f).join(', ')})` : ' (no page for it)') : ''}`, full ? 600 : 240))] : []),
           ...(rivals.length ? ['Competes with:', quote(rivals.slice(0, 8).join(', '), 240)] : []),
           ...(findings.length ? ['Top findings:', ...findings.map((f) => quote(f, 300))] : []),
@@ -656,14 +660,14 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           // `full` (the panel): every finding, what's open, the question, the tags; still clipped, never unbounded.
           structuredContent: full ? {
             view: 'answer', full: true, id, title: clip(nb.title, 200), link, ...(nb.answer?.text ? {} : { status: state }), ...(nb.asked ? { asked: clip(nb.asked, 600) } : {}), tags: tags.slice(0, 16),
-            ...(waiting ? { waiting: { ...(waiting.step ? { step: clip(waiting.step.title, 80) } : {}), reason: clip(waiting.reason, 300), ...(waiting.threadId ? { thread: itemId('inbox', waiting.threadId) } : {}), options: waiting.options.slice(0, 4).map((o) => ({ label: clip(o.label, 40), what: clip(o.what, 200) })) } } : {}), ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.map((c) => ({ text: clip(c.text, 200), why: clip(c.why ?? '', 200) })) } : {}),
+            ...(waiting ? { waiting: { ...(waiting.step ? { step: clip(waiting.step.title, 80) } : {}), reason: clip(waiting.reason, 300), ...(waiting.threadId ? { thread: itemId('inbox', waiting.threadId) } : {}), options: waiting.options.slice(0, 4).map((o) => ({ label: clip(o.label, 40), what: clip(o.what, 200) })) } } : {}), ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.map((c) => ({ text: clip(c.text, 200), why: clip(c.why ?? '', 200) })) } : {}), ...(yours.length ? { review: yours.map((c) => clip(c.text, 200)) } : {}),
             ...(points.length ? { points: points.slice(0, 8).map((pt) => clip(pt.text, 300)) } : {}),
             ...(facts.length ? { facts: facts.slice(0, 16).map((f) => ({ label: clip(f.label, 40), value: clip(f.value, 300), sources: sourcesOf(f).slice(0, 3) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 12).map((x) => clip(x, 60)) } : {}),
             ...(pics.length ? { pictures: picRows(12) } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 2000), sure: sure!.word, why: sure!.why.slice(0, 5).map((w) => clip(w, 200)), findings: r.answer!.findings.slice(0, 20).map((f) => clip(f, 400)), findingCount: r.answer!.findings.length, open: r.answer!.open.slice(0, 10).map((o) => clip(o, 300)), sources } : {}),
           } : {
             view: 'answer', id, title: clip(nb.title, 160), link, ...(nb.answer?.text ? {} : { status: state }),
-            ...(waiting ? { waiting: { ...(waiting.step ? { step: clip(waiting.step.title, 80) } : {}), reason: clip(waiting.reason, 300), ...(waiting.threadId ? { thread: itemId('inbox', waiting.threadId) } : {}), options: waiting.options.slice(0, 4).map((o) => ({ label: clip(o.label, 40), what: clip(o.what, 200) })) } } : {}), ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.slice(0, 3).map((c) => ({ text: clip(c.text, 120), why: clip(c.why ?? '', 120) })) } : {}),
+            ...(waiting ? { waiting: { ...(waiting.step ? { step: clip(waiting.step.title, 80) } : {}), reason: clip(waiting.reason, 300), ...(waiting.threadId ? { thread: itemId('inbox', waiting.threadId) } : {}), options: waiting.options.slice(0, 4).map((o) => ({ label: clip(o.label, 40), what: clip(o.what, 200) })) } } : {}), ...(progress ? { progress } : {}), ...(unmet.length ? { unmet: unmet.slice(0, 3).map((c) => ({ text: clip(c.text, 120), why: clip(c.why ?? '', 120) })) } : {}), ...(yours.length ? { review: yours.slice(0, 3).map((c) => clip(c.text, 120)) } : {}),
             ...(points.length ? { points: points.slice(0, 3).map((pt) => clip(pt.text, 160)) } : {}),
             ...(facts.length ? { facts: facts.slice(0, 6).map((f) => ({ label: clip(f.label, 30), value: clip(f.value, 120) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 5).map((x) => clip(x, 40)) } : {}),
             ...(pics.length ? { pictures: picRows(4) } : {}),

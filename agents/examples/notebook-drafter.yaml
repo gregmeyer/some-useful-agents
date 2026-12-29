@@ -100,7 +100,23 @@ nodes:
         ends in write) has no decision: its last check names what's
         written, the way they asked for it ("A rubric for the $25,000
         written", "Steps to open the accounts written", "The plan
-        written"), never "a decision recorded".
+        written"), never "a decision recorded". sua ticks a done-when
+        itself only when it is worded one of these ways, so word each one
+        so, and keep one it can't check only when the person asked for
+        exactly that:
+          - who or what it's about, found: "<Name>'s current role and
+            company identified with sources" (also background, recent
+            news, location);
+          - what was said or happened lately: "Recent posts and statements
+            cited with dates";
+          - a count: "At least 5 options found";
+          - the checks done: "Prices and links checked";
+          - a fact for each: "Revenue sourced for each";
+          - something written: "Talking points written", "The answer
+            written";
+          - a decision: "A decision recorded".
+        Never "… established or marked unresolved", "… verified" about
+        a claim, or any wording that needs a person to judge it.
       - "fields": the 4–8 facts to note for each option, each {"key":
         lowercase_snake, "label", "type": money|number|text|url|image|date,
         "unit"?, "role"?, "better"?, "range"?}. Roles, at most one each:

@@ -219,6 +219,12 @@ export function draftParts(v, onThread) {
     for (const u of v.unmet) ul.append(el('li', '', `${u.text}: ${u.why}`));
     out.push(el('div', 'eyebrow', 'Not met yet'), ul);
   }
+  // Done-whens sua can't check itself: yours to tick, not a sign the answer is unfinished.
+  if (v.review?.length) {
+    const ul = el('ul', 'open-list');
+    for (const t of v.review) ul.append(el('li', '', t));
+    out.push(el('div', 'eyebrow', 'Yours to tick'), ul);
+  }
   return out;
 }
 
