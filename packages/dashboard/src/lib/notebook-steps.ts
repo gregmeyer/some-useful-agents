@@ -675,7 +675,14 @@ export function updateBriefing(ctx: Ctx, notebookId: string, opts: { only?: read
       running.agentId = agent.agentId;
       if (step.kind === 'check') { said.push(await checkNew(ctx, store, notebookId, step, agent.agentId, had)); continue; }
       if (step.kind === 'source') { said.push(await sourceNew(ctx, store, notebookId, step, agent.agentId, had)); continue; }
-      said.push(step.kind === 'find' ? await runAgain(ctx, store, notebookId, step, agent.agentId, true) : await writeAgain(ctx, store, notebookId, step));
+      if (step.kind !== 'find') { said.push(await writeAgain(ctx, store, notebookId, step)); continue; }
+      said.push(await runAgain(ctx, store, notebookId, step, agent.agentId, true));
+      // What the profile still hasn't found about their company, looked for again with the pages just found
+      // (as a first run does when its find step ends), before the write-up is written. None once the budget is spent.
+      if (questionSpend(ctx, store, notebookId) < questionBudget(ctx)) {
+        const filled = await fillProfileGaps(ctx, store, notebookId).catch(() => undefined);
+        if (filled) { store.noteRun(notebookId, filled); said.push(filled); }
+      }
     }
     return said;
   })().then((said) => {
