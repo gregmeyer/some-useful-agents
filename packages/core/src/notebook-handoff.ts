@@ -301,7 +301,7 @@ export function packetStatus(nb: Notebook, entries: readonly NotebookEntry[], ga
 }
 
 /** When its work finished: the newest step done, else when it was written. */
-function completedAt(nb: Notebook): string | undefined {
+export function completedAt(nb: Notebook): string | undefined {
   const times = [...(nb.steps ?? []).map((s) => s.doneAt), nb.answer?.at, nb.briefing?.at].filter((x): x is string => !!x).map((x) => Date.parse(x)).filter(Number.isFinite);
   return times.length ? isoWithOffset(Math.max(...times)) : undefined;
 }

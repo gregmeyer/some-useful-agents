@@ -15,13 +15,13 @@ import { inBackground } from './background.js';
 import { stepWhy, perItemWhy, type StepTry } from './notebook-step-why.js';
 import { reconcileAbout } from './notebook-reconcile.js';
 import { randomUUID } from 'node:crypto';
-import { NotebookStore, asksForPick, answerTracePages, checksLeft, perQuestionBudget, siteSpread, givenNewSince, givenWaitingReason, notebookClosedReason, notebookViewData, rankOptions, sourceJobs, stepProgress, writesUp, type Agent, type InboxActionMeta, type Notebook, type NotebookEntry, type NotebookGiven, type NotebookStep, type NotebookStepProgress } from '@some-useful-agents/core';
+import { NotebookStore, answerStatus, asksForPick, answerTracePages, checksLeft, perQuestionBudget, siteSpread, givenNewSince, givenWaitingReason, notebookClosedReason, notebookViewData, rankOptions, sourceJobs, stepProgress, writesUp, type Agent, type InboxActionMeta, type Notebook, type NotebookEntry, type NotebookGiven, type NotebookStep, type NotebookStepProgress } from '@some-useful-agents/core';
 import { givenReadingReason } from './notebook-given-read.js';
 import type { getContext } from '../context.js';
 import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
 import { swapTalkingPoint, writeBriefing } from './notebook-write.js';
 import { ensureSystemAgentCurrent } from '../routes/inbox-catalog.js';
-import { publishInboxChanged, publishInboxEvent } from '../routes/inbox-shared.js';
+import { publishInboxChanged, publishInboxEvent, settleAfterAction } from '../routes/inbox-shared.js';
 import { keep, passNote, perItemInputs, pipelineInputs, readItemAnswer } from './notebook-pipeline.js';
 import { notebookThread } from './notebook-chat.js';
 import { reconcileStepCards } from './notebook-step-queue.js';
@@ -141,6 +141,20 @@ function reopenForStepNews(ctx: Ctx, threadId: string): void {
   publishInboxChanged(ctx, threadId, 'awaiting_user');
 }
 
+/**
+ * A notebook's work has ended (a step, an update, a search again): its
+ * conversation waits on you only if it still asks something, or the answer
+ * has a step that is yours. What it just said (what it found, what changed)
+ * asks nothing. Without this a thread stayed "your turn" after a refresh.
+ */
+function settleThread(ctx: Ctx, notebookId: string): void {
+  try {
+    const nb = stores(ctx).get(notebookId);
+    const threadId = nb && ctx.inboxStore ? notebookThread(ctx, nb) : undefined;
+    if (nb && threadId) settleAfterAction(ctx, threadId, { waitsOnPerson: answerStatus(nb) === 'waiting on you' });
+  } catch { /* the thread keeps its status */ }
+}
+
 /** confirmDoneSteps, said in the notebook's conversation when any step was already done. */
 export function confirmDoneStepsAndSay(ctx: Ctx, notebookId: string): { done: NotebookStep[]; words?: string } {
   const out = confirmDoneSteps(ctx, notebookId);
@@ -212,6 +226,7 @@ export function startNotebookStep(ctx: Ctx, notebookId: string, opts: { stepId?:
   }).finally(() => {
     const was = ctx.notebookPipelines?.get(notebookId);
     ctx.notebookPipelines?.delete(notebookId);
+    settleThread(ctx, notebookId);
     // The pages it filed are traced on their own, whatever kind of notebook (ADR-0082).
     if (s.kind !== 'check' && s.kind !== 'write') traceOnItsOwn(ctx, store, notebookId);
     // Met, and the next step is sua's: it goes straight on, with no Continue to press.
@@ -532,6 +547,7 @@ export function searchAgain(ctx: Ctx, notebookId: string, opts: { stepId?: strin
     ctx.notebookPipelines.set(notebookId, { agentId: NOTEBOOK_WRITER_ID, step: index + 1, of: nb.steps!.length, startedAt: Date.now(), again: true });
     inBackground(ctx, 'writeAgain', writeAgain(ctx, store, nb.id, step).catch(() => undefined).finally(() => {
       ctx.notebookPipelines?.delete(notebookId);
+      settleThread(ctx, notebookId);
       reconcileStepCards(ctx, notebookId);
     }));
     return { started: true, step };
@@ -545,6 +561,7 @@ export function searchAgain(ctx: Ctx, notebookId: string, opts: { stepId?: strin
       try { store.noteRun(notebookId, `${step.title}, again: ${err instanceof Error ? err.message.slice(0, 160) : 'it failed'}`); } catch { /* the notebook is gone */ }
     }).finally(() => {
       ctx.notebookPipelines?.delete(notebookId);
+      settleThread(ctx, notebookId);
       traceOnItsOwn(ctx, store, notebookId);
       reconcileStepCards(ctx, notebookId);
     }));
@@ -573,6 +590,7 @@ export function searchAgain(ctx: Ctx, notebookId: string, opts: { stepId?: strin
     try { store.noteRun(notebookId, `${step.title}, again: ${err instanceof Error ? err.message.slice(0, 160) : 'it failed'}`); } catch { /* the notebook is gone */ }
   }).finally(() => {
     ctx.notebookPipelines?.delete(notebookId);
+    settleThread(ctx, notebookId);
     traceOnItsOwn(ctx, store, notebookId);
     // It paused: its card is the one waiting (an earlier round's that asks the same goes).
     reconcileStepCards(ctx, notebookId);
@@ -707,6 +725,7 @@ export function updateBriefing(ctx: Ctx, notebookId: string, opts: { only?: read
     try { store.noteRun(notebookId, `Update: ${err instanceof Error ? err.message.slice(0, 160) : 'it failed'}`); } catch { /* the notebook is gone */ }
   }).finally(() => {
     ctx.notebookPipelines?.delete(notebookId);
+    settleThread(ctx, notebookId);
     traceOnItsOwn(ctx, store, notebookId);
     reconcileStepCards(ctx, notebookId);
   }));
@@ -886,6 +905,7 @@ export function rewriteAfterDecide(ctx: Ctx, notebookId: string): { started: boo
     store.noteRun(notebookId, `${step.title}: written again now that you decided`);
   }).catch(() => undefined).finally(() => {
     ctx.notebookPipelines?.delete(notebookId);
+    settleThread(ctx, notebookId);
     reconcileStepCards(ctx, notebookId);
   }));
   return { started: true };
@@ -916,6 +936,7 @@ export function replaceTalkingPoint(ctx: Ctx, notebookId: string, at: number, te
     store.noteRun(notebookId, `${step.title}, a new point: ${said.join('; ')}`);
   }).catch(() => undefined).finally(() => {
     ctx.notebookPipelines?.delete(notebookId);
+    settleThread(ctx, notebookId);
     reconcileStepCards(ctx, notebookId);
   }));
   return { started: true };

@@ -147,6 +147,26 @@ describe('sua-refresh: an answer brought up to date in place (ADR-0123)', () => 
     expect(refreshUnderWay(notebooks.get(stuck.id)!, { notebooks, requests, inbox }, later)).toBeUndefined();
   });
 
+  it('sua-find shows when each written answer was last completed; one not written has no time', async () => {
+    const nb = briefing();
+    const raw = notebooks.create({ title: 'Briefing: Sam Ortiz', statement: 'Brief me on Sam Ortiz.', asked: 'Brief me on Sam Ortiz' });
+    notebooks.setSteps(raw.id, [{ id: 'find', title: 'Find', kind: 'find' }]);
+    const out = await call('sua-find', { kind: 'answers', q: 'Dana Reyes' });
+    const rows = out.structuredContent!.items as Array<{ id: string; line: string; completed?: string }>;
+    const done = rows.find((r) => r.id === `nb:${nb.id}`)!;
+    // The latest of its steps ending and its write-up, with this computer's offset.
+    expect(done.completed).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    expect(done.line).toMatch(/ · completed [A-Z][a-z]{2} \d{1,2}$/);
+    expect(out.content[0]!.text).toContain(done.completed!);
+    const open = ((await call('sua-find', { kind: 'answers', q: 'Sam Ortiz' })).structuredContent!.items as Array<{ id: string; line: string; completed?: string }>).find((r) => r.id === `nb:${raw.id}`)!;
+    expect(open.completed).toBeUndefined();
+    expect(open.line).not.toContain('completed');
+    // Written again later: the time moves.
+    notebooks.setBriefing(nb.id, { points: [{ text: 'Ask about Northwind.', why: 'It is her company.', ask: 'How is it going?', from: [] }], questions: [], watch: [], at: new Date(Date.now() + 3_600_000).toISOString(), by: 'agent:notebook-writer' });
+    const later = ((await call('sua-find', { kind: 'answers', q: 'Dana' })).structuredContent!.items as Array<{ id: string; completed?: string }>).find((r) => r.id === `nb:${nb.id}`)!;
+    expect(Date.parse(later.completed!)).toBeGreaterThan(Date.parse(done.completed!));
+  });
+
   it('sua-show says what the last refresh changed, from what sua said in the answer\'s conversation', async () => {
     const nb = briefing();
     const t = inbox.add({ priority: 'medium', source: 'manual', title: 'Answer: Briefing', body: '(empty)' });

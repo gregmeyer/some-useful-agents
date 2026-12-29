@@ -21,6 +21,7 @@ export { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId };
 import {
   aboutFactSources,
   criteriaReport,
+  completedAt,
   finalStatus,
   notebookHandoff,
   notebookWritten,
@@ -95,7 +96,7 @@ function sureness(nb: Notebook, notebooks: NotebookStore): { word: string; why: 
 }
 
 /** One row of a list: what the card draws and the text says. */
-interface FoundItem { id: string; title: string; line: string; tags?: string[]; sure?: string; priority?: string }
+interface FoundItem { id: string; title: string; line: string; tags?: string[]; sure?: string; priority?: string; /** When a written answer was last completed (ISO 8601 with offset). */ completed?: string }
 
 /** Words clipped for the card: whole, or cut at a word with "…". The card never draws more. */
 const clip = (s: string, n: number) => {
@@ -137,7 +138,10 @@ function answerRow(nb: Notebook, notebooks: NotebookStore): FoundItem {
   const tags = notebookTags(nb);
   // Not written as an answer: where it is, with done-whens its work meets counted as met.
   const status = () => finalStatus(nb, notebooks.entries(nb.id, 1000)).status;
-  return { id: itemId('answer', nb.id), title: clip(nb.title, 160), line: sure ? sure.word : status(), ...(sure ? { sure: sure.word } : {}), ...(tags.length ? { tags } : {}) };
+  // When it was last completed (written, or written again by a refresh), so a stale one can be told from a fresh one.
+  const completed = notebookWritten(nb) ? completedAt(nb) : undefined;
+  const word = sure ? sure.word : status();
+  return { id: itemId('answer', nb.id), title: clip(nb.title, 160), line: completed ? `${word} · completed ${day(Date.parse(completed))}` : word, ...(sure ? { sure: sure.word } : {}), ...(tags.length ? { tags } : {}), ...(completed ? { completed } : {}) };
 }
 
 function inboxLine(m: InboxMessage, waitingOnly = false): string {
@@ -390,7 +394,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
     const head = items.length
       ? `${String(items.length)} ${what}${offset ? ` (from ${String(offset + 1)})` : ''}${next ? `; more with cursor "${next}"` : ''}. Pass an ID to sua-show to read one.`
       : `No ${a.kind === 'inbox' ? `inbox threads${a.needsMe ? ' waiting on you' : ''}` : 'answers'}${a.q ? ` matching "${a.q}"` : ''}${a.tag ? ` tagged "${a.tag}"` : ''}.`;
-    const lines = items.map((i) => `${i.id} — ${i.sure ? `answered, ${i.sure}` : i.line}${i.tags ? ` · tags: ${i.tags.join(', ')}` : ''}\n${quote(i.title, 160)}`);
+    const lines = items.map((i) => `${i.id} — ${i.sure ? `answered, ${i.sure}${i.completed ? ` · completed ${i.completed}` : ''}` : `${i.line}${i.completed ? ` (${i.completed})` : ''}`}${i.tags ? ` · tags: ${i.tags.join(', ')}` : ''}\n${quote(i.title, 160)}`);
     return { items, ...(next ? { next } : {}), text: [head, ...(items.length ? ['', DATA_FENCE, ...lines] : [])].join('\n') };
   };
 
