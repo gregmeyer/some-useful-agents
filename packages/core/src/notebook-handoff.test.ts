@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { NotebookStore, aboutFactSources, criteriaReport, criterionLink, criterionMet, datedPages, hedgedFactValue, mergeAbout, readableMoney, writeUpSettles } from './notebooks.js';
+import { NotebookStore, aboutFactSources, criteriaReport, criterionLink, criterionMet, datedPages, entryDate, hedgedFactValue, mergeAbout, readableMoney, writeUpSettles } from './notebooks.js';
 import { dateInText } from './notebook-dates.js';
 import { answerStatus } from './notebook-request.js';
 import { addressesYou, finalStatus, firstSentence, newsSentence, notebookHandoff, isoWithOffset, type PersonBriefingPacket, type AnswerPacket } from './notebook-handoff.js';
@@ -452,6 +452,28 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
       // Said in what to watch for: met.
       nb.briefing!.watch = ['Do not assume Northwind began charging after her August statement.'];
       expect(writeUpSettles(nb, 'northwind has started charging')).toBe(true);
+    });
+
+    it('a found page\'s date is read from the notebook\'s date field, whatever it is called', () => {
+      const s = NotebookStore.fromHandle(new DatabaseSync(':memory:'));
+      const nb = s.create({ title: 'Briefing: Dana Reyes', statement: 'What has Northwind shipped?', params: [], criteria: ['Recent launches and announcements cited with dates'] });
+      s.setFields(nb.id, [{ key: 'headline', label: 'Launch or update', type: 'text' }, { key: 'shipped_on', label: 'Date', type: 'date', role: 'when' }, { key: 'publisher', label: 'Publisher', type: 'text' }, { key: 'key_facts', label: 'Key facts', type: 'text' }]);
+      s.setSteps(nb.id, [{ id: 'f', title: 'Find launches', kind: 'find', target: 2 }, { id: 'w', title: 'Write', kind: 'write' }]);
+      s.updateStep(nb.id, 'f', { status: 'done', tries: 1 });
+      s.updateStep(nb.id, 'w', { status: 'met', tries: 1 });
+      for (const [i, day] of ['2026-12-01', '2026-12-26'].entries()) s.upsertOption(nb.id, { title: `Launch ${String(i)}`, body: '', by: 'agent:notebook-finder', fingerprint: `https://northwind.example/launch/${String(i)}`, data: { shipped_on: day, publisher: 'Northwind', key_facts: `Northwind shipped launch ${String(i)}.` } });
+      s.setAbout(nb.id, 'person', { name: 'Dana Reyes', facts: [{ key: 'role', label: 'Role', value: 'Founder', source: 'https://northwind.example/about' }] });
+      s.setBriefing(nb.id, { points: [{ text: 'Ask about the launches.', why: 'Two shipped in December.', ask: 'What is next?', from: [] }], questions: [], watch: [], at: '2026-12-28T23:57:09.000Z', by: 'agent:notebook-writer' });
+      const now = s.get(nb.id)!;
+      const all = s.entries(nb.id, 100);
+      expect(entryDate(all[0]!, now.fields)).toMatch(/^2026-12-/);
+      expect(datedPages(all, now.fields)).toHaveLength(2);
+      expect(criterionMet(now, all, now.criteria[0]!.text)).toBe(true);
+      const p = notebookHandoff(now, all) as PersonBriefingPacket;
+      expect(p.recent_news.map((n) => n.date)).toEqual(['2026-12-26', '2026-12-01']);
+      expect(p.status).not.toBe('draft');
+      // One employee is one employee.
+      expect(mergeAbout(undefined, { name: 'Northwind', facts: [{ key: 'size', label: 'Size', value: '1' }] }, '2026-12-29T00:00:00.000Z').facts[0]!.value).toBe('1 employee');
     });
 
     it('every view gives the same status, and a page\'s title is in the packet', () => {

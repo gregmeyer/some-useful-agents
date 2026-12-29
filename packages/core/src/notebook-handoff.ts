@@ -15,6 +15,7 @@
 import {
   aboutFactSources,
   criteriaReport,
+  entryDate,
   hedgedFactValue,
   readableFactValue,
   readableMoney,
@@ -145,13 +146,13 @@ const OLD_AFFILIATIONS_MAX = 6;
 interface NewsCandidate { text: string; title?: string; date?: string; source: string; publisher?: string; retrieved_at?: string; said: string }
 
 /** The dated pages an answer found (still in the running), as news: what each says, when it was published, where. */
-function foundNews(entries: readonly NotebookEntry[]): NewsCandidate[] {
+function foundNews(entries: readonly NotebookEntry[], fields: Notebook['fields']): NewsCandidate[] {
   const out: NewsCandidate[] = [];
   for (const e of entries) {
     if ((e.kind !== 'option' && e.kind !== 'evidence') || e.ruledOut || !http(e.fingerprint)) continue;
     const data = (e.data ?? {}) as Record<string, unknown>;
     const str = (k: string) => (typeof data[k] === 'string' || typeof data[k] === 'number' ? String(data[k]) : '');
-    const when = Object.keys(data).filter((k) => /^(published|date|posted|when)/i.test(k)).map((k) => dateInText(str(k))).find(Boolean);
+    const when = entryDate(e, fields);
     if (!when) continue;
     const text = sentences(plain(str('key_facts') || e.title), 320);
     if (!text) continue;
@@ -322,7 +323,7 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     gaps.push(`${nf}: looked for, not found`);
   }
   // What it found with a date, newest first: one item an event, however many pages report it.
-  const news = newsItems([...cands, ...foundNews(entries)], person.name, company?.name ?? '').slice(0, NEWS_MAX);
+  const news = newsItems([...cands, ...foundNews(entries, nb.fields)], person.name, company?.name ?? '').slice(0, NEWS_MAX);
   if (!news.length) gaps.push('No recent news found.');
 
   // Who it is: a page the question named, read, ties these facts to this person.

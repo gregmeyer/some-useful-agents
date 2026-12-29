@@ -288,8 +288,10 @@ export function readableFactValue(key: string, value: string, quote?: string): s
   }
   if (key !== 'size') return readableMoney(value, quote);
   if (key === 'size' && /^(about |around |roughly |~)?\d[\d,]*(\s*[–-]\s*\d[\d,]*)?\+?$/i.test(value.trim())) {
-    return `${value.trim()} employees`;
+    return `${value.trim()} ${value.trim() === '1' ? 'employee' : 'employees'}`;
   }
+  // Kept before one was told from many.
+  if (key === 'size' && value.trim() === '1 employees') return '1 employee';
   return value;
 }
 
@@ -5691,9 +5693,23 @@ export function writeUpSettles(nb: Pick<Notebook, 'about' | 'answer' | 'briefing
 export const DATED_MIN = 2;
 
 /** The found pages still in the running that carry a date (their published date, as the page gave it). Pure. */
-export function datedPages(entries: readonly NotebookEntry[]): NotebookEntry[] {
-  return entries.filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut && /^https?:\/\//i.test(e.fingerprint ?? '')
-    && Object.entries(e.data ?? {}).some(([k, v]) => /^(published|date|posted|when)/i.test(k) && (typeof v === 'string' || typeof v === 'number') && !!dateInText(String(v))));
+export function datedPages(entries: readonly NotebookEntry[], fields: readonly NotebookField[] = []): NotebookEntry[] {
+  return entries.filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut && /^https?:\/\//i.test(e.fingerprint ?? '') && !!entryDate(e, fields));
+}
+
+/**
+ * The date a found page carries: the value of the notebook's date field
+ * (whatever it is called: "published", "shipped_on"), else of a field named
+ * like one. A day or a month, or nothing. Pure.
+ */
+export function entryDate(e: Pick<NotebookEntry, 'data'>, fields: readonly NotebookField[] = []): string | undefined {
+  const dateKeys = new Set(fields.filter((f) => f.type === 'date' || f.role === 'when').map((f) => f.key));
+  for (const [k, v] of Object.entries(e.data ?? {})) {
+    if (!(dateKeys.has(k) || /^(published|date|posted|when)|(_on|_at|_date)$/i.test(k)) || (typeof v !== 'string' && typeof v !== 'number')) continue;
+    const d = dateInText(String(v));
+    if (d) return d;
+  }
+  return undefined;
 }
 
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -5763,7 +5779,7 @@ export function criterionMet(nb: Notebook, entries: readonly NotebookEntry[], te
   if (link.kind === 'profile') return profileGaps(nb, link.topics).length === 0;
   if (link.kind === 'dated') {
     const step = nb.steps?.find((s) => s.kind === 'find');
-    return !!step && (step.status === 'done' || step.status === 'met') && datedPages(entries).length >= DATED_MIN;
+    return !!step && (step.status === 'done' || step.status === 'met') && datedPages(entries, nb.fields).length >= DATED_MIN;
   }
   if (link.kind === 'settled') return (!!nb.answer?.text || !!nb.briefing?.points.length || !!nb.plan?.items.length) && writeUpSettles(nb, link.about);
   if (link.kind === 'checked') {
@@ -5862,7 +5878,7 @@ export function criteriaReport(nb: Notebook, entries: readonly NotebookEntry[]):
     if (link.kind === 'profile') return { text: c.text, met: false, why: profileGaps(nb, link.topics).join('; ') || 'not found yet' };
     if (link.kind === 'dated') {
       const step = nb.steps?.find((s) => s.kind === 'find');
-      const n = datedPages(entries).length;
+      const n = datedPages(entries, nb.fields).length;
       return { text: c.text, met: false, why: step && step.status !== 'done' && step.status !== 'met' ? `the find step is ${step.status}` : `${String(n)} found ${n === 1 ? 'page has' : 'pages have'} a date; it takes ${String(DATED_MIN)}` };
     }
     if (link.kind === 'checked' || link.kind === 'source') {
