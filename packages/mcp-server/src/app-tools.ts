@@ -22,6 +22,7 @@ import {
   aboutFactSources,
   criteriaReport,
   completedAt,
+  factChangesSince,
   finalStatus,
   notebookHandoff,
   notebookWritten,
@@ -529,7 +530,9 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const entries = opts.notebooks.entries(nb.id, 1000);
         // As one packet another tool saves as it is (ADR-0116).
         if (format === 'handoff') {
-          const packet = notebookHandoff(nb, entries);
+          // Refreshed (and the refresh is over): the packet says what that refresh changed.
+          const lastRefresh = opts.requests?.forNotebook(nb.id);
+          const packet = notebookHandoff(nb, entries, lastRefresh?.input.refresh && lastRefresh.phase === 'ready' && !refreshUnderWay(nb, opts) ? { refreshedAt: lastRefresh.createdAt } : {});
           const what = packet.schema === 'person-briefing/v1' ? 'person briefing' : 'answer';
           const review = packet.needs_review?.length ? ` ${String(packet.needs_review.length)} done-${packet.needs_review.length === 1 ? 'when is' : 'whens are'} the user's to tick (needs_review): the research is complete without ${packet.needs_review.length === 1 ? 'it' : 'them'}.` : '';
           const note = packet.status === 'draft' ? ` It's a draft: ${(packet.unmet ?? []).map((u) => `"${u.criterion}" (${u.why})`).join('; ') || 'its work is still running'}.${review}` : review ? review : packet.status === 'failed' ? ' Nothing was written, so there is nothing to save yet.' : '';
@@ -639,11 +642,16 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         // What its last update in place changed, as sua said it in the answer's conversation ("What's new since…").
         const updated = notebookWritten(nb) && opts.inbox && nb.conversationId && opts.inbox.get(nb.conversationId)
           ? [...opts.inbox.listResponses(nb.conversationId)].reverse().find((x) => x.role !== 'user' && x.role !== 'action' && /^Updated \*\*/.test(x.body)) : undefined;
+        // The same as data: each fact its last refresh added or changed, with what it said before, rewordings apart.
+        const refreshReq = notebookWritten(nb) ? opts.requests?.forNotebook(nb.id) : undefined;
+        const changes = refreshReq?.input.refresh && refreshReq.phase === 'ready' && !refreshUnderWay(nb, opts) ? factChangesSince(nb, refreshReq.createdAt) : undefined;
+        const changeLine = (f: NonNullable<typeof changes>['facts'][number]) => `${f.change === 'new' ? 'New' : f.change === 'reworded' ? 'Reworded (says the same)' : 'Changed'}: ${f.about === 'company' ? 'their company\'s ' : ''}${f.label}${f.old ? `, "${clip(f.old, 140)}" → "${clip(f.new, 140)}"` : `, "${clip(f.new, 180)}"`}`;
         const body = [
           `Title:`, quote(nb.title, 200),
           ...(nb.asked ? ['Asked:', quote(nb.asked, 400)] : []),
           ...(assumed.length ? ['Assumed (the user didn\'t say these; tell them, so a wrong one is corrected):', ...assumed.map((x) => quote(x, 120))] : []),
           ...(updated ? [`Changed in the last refresh (${day(Number(updated.createdAt))}; tell the user this when they asked for a refresh):`, ...updated.body.replace(/\*\*/g, '').split(/\n+/).map((l) => l.replace(/^- /, '').trim()).filter(Boolean).slice(0, 8).map((l) => quote(l, 400))] : []),
+          ...(changes && (changes.facts.length || changes.other_companies_added.length) ? [`Facts its last refresh changed (${String(changes.facts.filter((f) => f.change === 'changed').length)} changed, ${String(changes.facts.filter((f) => f.change === 'new').length)} new, ${String(changes.facts.filter((f) => f.change === 'reworded').length)} only reworded; the same as data in structuredContent.refresh):`, ...changes.facts.slice(0, 12).map((f) => quote(changeLine(f), 420)), ...(changes.other_companies_added.length ? [quote(`Other companies added: ${changes.other_companies_added.join(', ')}`, 300)] : [])] : []),
           ...(nb.answer?.text ? ['Answer:', quote(nb.answer.text, 900)] : []),
           ...(pickLines.length ? ['Recommendation (lead with this):', ...pickLines.map((l) => quote(l, 420))] : []),
           ...(points.length ? ['Talking points:', ...points.slice(0, 6).map((pt) => quote(`${pt.text}${pt.why ? ` (why: ${pt.why})` : ''}`, 360))] : []),
@@ -673,6 +681,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
             ...(points.length ? { points: points.slice(0, 8).map((pt) => clip(pt.text, 300)) } : {}),
             ...(facts.length ? { facts: facts.slice(0, 16).map((f) => ({ label: clip(f.label, 40), value: clip(f.value, 300), sources: sourcesOf(f).slice(0, 3) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 12).map((x) => clip(x, 60)) } : {}),
             ...(pics.length ? { pictures: picRows(12) } : {}),
+            ...(changes ? { refresh: changes } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 2000), sure: sure!.word, why: sure!.why.slice(0, 5).map((w) => clip(w, 200)), findings: r.answer!.findings.slice(0, 20).map((f) => clip(f, 400)), findingCount: r.answer!.findings.length, open: r.answer!.open.slice(0, 10).map((o) => clip(o, 300)), sources } : {}),
           } : {
             view: 'answer', id, title: clip(nb.title, 160), link, ...(nb.answer?.text ? {} : { status: state }),
@@ -680,6 +689,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
             ...(points.length ? { points: points.slice(0, 3).map((pt) => clip(pt.text, 160)) } : {}),
             ...(facts.length ? { facts: facts.slice(0, 6).map((f) => ({ label: clip(f.label, 30), value: clip(f.value, 120) })) } : {}), ...(rivals.length ? { rivals: rivals.slice(0, 5).map((x) => clip(x, 40)) } : {}),
             ...(pics.length ? { pictures: picRows(4) } : {}),
+            ...(changes ? { refresh: { since: changes.since, facts: changes.facts.slice(0, 12), other_companies_added: changes.other_companies_added } } : {}),
             ...(nb.answer?.text ? { answer: clip(nb.answer.text, 400), sure: sure!.word, why: sure!.why.map((w) => clip(w, 120)), findings: findings.map((f) => clip(f, 160)), findingCount: r.answer!.findings.length, sources } : {}),
           },
         };

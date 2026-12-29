@@ -26,6 +26,7 @@ import {
 import { answerStatus, notebookWritten } from './notebook-request.js';
 import { dateInText } from './notebook-dates.js';
 import { firstSentence, wholeSentences } from './sentences.js';
+import { factChangesSince, type AnswerChanges } from './notebook-fact-changes.js';
 export { firstSentence } from './sentences.js';
 
 export type HandoffStatus = 'answered' | 'answered_with_gaps' | 'draft' | 'failed';
@@ -89,6 +90,8 @@ export interface PersonBriefingPacket {
   sources: string[];
   /** The same pages with the title and publisher sua filed each under. */
   sources_detail: HandoffSource[];
+  /** What its last refresh changed about them, when it has been refreshed: new facts, changed ones (old and new), and ones only reworded. */
+  changes_since_refresh?: AnswerChanges;
 }
 
 export interface AnswerPacket {
@@ -309,8 +312,11 @@ export function completedAt(nb: Notebook): string | undefined {
 /** The pages an entry rests on: its own page. */
 const entryPage = (e: NotebookEntry | undefined) => (e?.fingerprint && http(e.fingerprint) ? [e.fingerprint] : []);
 
+/** `refreshedAt`: when its last refresh began (ms), so the packet can say what that refresh changed. */
+export interface HandoffOptions { refreshedAt?: number }
+
 /** A person briefing as a packet (person-briefing/v1). For a notebook about a person only. */
-export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): PersonBriefingPacket {
+export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[], opts: HandoffOptions = {}): PersonBriefingPacket {
   const person = nb.about!.person!;
   const company = nb.about?.company;
   const named = namedPages(nb);
@@ -430,6 +436,7 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     schema: 'person-briefing/v1', answer_id: `nb:${nb.id}`, status, ...(at ? { completed_at: at } : {}), ...(unmet ? { unmet } : {}), ...(needs_review ? { needs_review } : {}),
     person: { name: person.name, ...(linkedin ? { linkedin } : {}), ...(website ? { website } : {}), identity },
     role, ...(employer ? { company: employer } : {}), background, facts, recent_news: news, earlier_news: earlier, affiliations, ...(cut ? { affiliations_complete: false } : {}),
+    ...(opts.refreshedAt !== undefined ? { changes_since_refresh: factChangesSince(nb, opts.refreshedAt) } : {}),
     talking_points: points, gaps, sources: all, sources_detail: all.map((u) => filed.get(sameAddressKey(u)) ?? { url: u }),
   };
 }
@@ -498,6 +505,6 @@ export function finalStatus(nb: Notebook, entries: readonly NotebookEntry[]): { 
 }
 
 /** The packet for an answer: a person briefing when it's about a person, else the answer packet. */
-export function notebookHandoff(nb: Notebook, entries: readonly NotebookEntry[]): PersonBriefingPacket | AnswerPacket {
-  return nb.about?.person?.name ? personHandoff(nb, entries) : answerHandoff(nb, entries);
+export function notebookHandoff(nb: Notebook, entries: readonly NotebookEntry[], opts: HandoffOptions = {}): PersonBriefingPacket | AnswerPacket {
+  return nb.about?.person?.name ? personHandoff(nb, entries, opts) : answerHandoff(nb, entries);
 }
