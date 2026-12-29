@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { NotebookStore, criteriaReport, criterionLink } from './notebooks.js';
+import { NotebookStore, aboutFactSources, criteriaReport, criterionLink, hedgedFactValue, mergeAbout, readableMoney } from './notebooks.js';
+import { dateInText } from './notebook-dates.js';
 import { answerStatus } from './notebook-request.js';
 import { notebookHandoff, isoWithOffset, type PersonBriefingPacket, type AnswerPacket } from './notebook-handoff.js';
 
@@ -75,13 +76,15 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
     expect(p.background).toContain('Dana Reyes is an operations leader');
   });
 
-  it('a common name with no profile page given, on one page: unsure, said first, no role, nothing blended', () => {
+  it('a common name with no profile page given, on one page: unsure, said in identity only; the role it found is still given', () => {
     const { nb, entries } = personBriefing({ named: false, oneSource: true });
     const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
     expect(p.person.identity.confidence).toBe('unsure');
     expect(p.person.linkedin).toBeUndefined();
-    expect(p.background).toMatch(/^Unsure this is the right Dana Reyes: No profile page was given/);
-    expect(p.role).toEqual({ text: '', sources: [] });
+    expect(p.person.identity.evidence).toMatch(/^No profile page was given, so these pages may be about someone else/);
+    // A note saved to their record doesn't open with sua's doubt, and a role a page states isn't blanked for it.
+    expect(p.background).not.toMatch(/unsure/i);
+    expect(p.role).toEqual({ text: 'Founder', sources: ['https://people.example/dana-reyes'] });
     expect(p.facts.map((f) => f.text)).toEqual(['Role: Founder']);
   });
 
@@ -92,7 +95,7 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
 
   it('recent news has its date and page; with none, gaps says so; email addresses are never passed on', () => {
     const withNews = notebookHandoff(personBriefing({ news: true }).nb, personBriefing({ news: true }).entries) as PersonBriefingPacket;
-    expect(withNews.recent_news).toEqual([{ text: 'On 2026-12-01, Northwind Ops opened a Seattle office.', date: '2026-12-01', source: 'https://news.example/northwind-seattle' }]);
+    expect(withNews.recent_news).toEqual([{ text: 'On 2026-12-01, Northwind Ops opened a Seattle office.', date: '2026-12-01', source: 'https://news.example/northwind-seattle', retrieved_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }]);
     expect(withNews.gaps).not.toContain('No recent news found.');
     expect(withNews.background).toContain("What's new: On 2026-12-01");
     const { nb, entries } = personBriefing({ email: true });
@@ -134,5 +137,165 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
     s.updateStep(nb.id, 's4', { status: 'running' });
     expect(answerStatus(s.get(nb.id)!)).toBe('researching');
     expect(isoWithOffset(Date.UTC(2026, 11, 24, 1, 45, 55), -480)).toBe('2026-12-23T17:45:55-08:00');
+  });
+
+  // A report on two real briefings (one asked as a refresh, with two pages named): a blank role, known facts
+  // listed as gaps, the dated pages it found missing from the news, a news item dated the day of the run, the
+  // person's own site in `linkedin`, a "contents were not supplied" fact, and a bare 1000000 (ADR-0122).
+  describe('the packet says what the answer knows (ADR-0122)', () => {
+    const SITE = 'https://www.danareyes.example/about/';
+    const refreshed = () => {
+      const s = NotebookStore.fromHandle(new DatabaseSync(':memory:'));
+      const nb = s.create({
+        title: 'Briefing: Dana Reyes (refreshed)', statement: 'Keep my briefing current.', asked: `Refresh my briefing on Dana Reyes. Her page: ${SITE} and LinkedIn: ${LINKEDIN}`,
+        params: [], criteria: ['3–5 talking points about her current work written'],
+        given: [
+          { key: 'page-you-named-danareyes-example', label: 'the page you named, danareyes.example', state: 'given', optional: true, text: `${SITE}\nAbout me\n\nI'm the founder and CEO of Northwind Ops, an operations co-pilot. Northwind helps teams hire their first operations lead.`, read: { summary: 'Dana Reyes says she is founder and CEO of Northwind Ops.', facts: [{ label: 'Current role', value: 'Founder and CEO of Northwind Ops, which she calls an operations co-pilot', quote: "I'm the founder and CEO of Northwind Ops" }, { label: 'Northwind purpose', value: 'Helps teams hire their first operations lead', quote: 'Northwind helps teams hire their first operations lead.' }] } },
+          { key: 'page-you-named-linkedin-com', label: 'the page you named, linkedin.com', state: 'given', optional: true, text: `${LINKEDIN}\nOps Friday #6: Questions & Answers\n\nAbout I'm an operator living and working in Portland.`, read: { summary: 'A LinkedIn profile.', facts: [{ label: 'Current role', value: 'Founder and CEO of Northwind Ops; start date not stated.', quote: "I'm the founder and CEO of Northwind Ops…" }, { label: 'Recent article', value: 'Ops Friday #6 was listed on Dec 3, 2026.', quote: 'Dec 3, 2026 ### Ops Friday #6' }] } },
+        ],
+      });
+      s.setFields(nb.id, [{ key: 'publisher', label: 'Publisher', type: 'text' }, { key: 'key_facts', label: 'Key facts', type: 'text' }, { key: 'published', label: 'Published', type: 'date' }]);
+      s.setSteps(nb.id, [{ id: 's1', title: 'Profile Dana Reyes', kind: 'profile', subject: 'Dana Reyes' }, { id: 's2', title: 'Find 8 current sources', kind: 'find', target: 8 }, { id: 's4', title: 'Write the talking points', kind: 'write' }]);
+      for (const id of ['s1', 's2']) s.updateStep(nb.id, id, { status: 'done', tries: 1 }, '2026-12-28T23:55:00.000Z');
+      s.updateStep(nb.id, 's4', { status: 'met', tries: 1 }, '2026-12-28T23:57:00.000Z');
+      const found = (title: string, url: string, published: string, facts: string) => s.upsertOption(nb.id, { title, body: 'Dated reporting.', by: 'agent:notebook-finder', fingerprint: url, data: { publisher: 'Trade Wire', key_facts: facts, published } }).entry;
+      const pilot = found('Pilot enters early testing at Northwind', 'https://tradewire.example/2026/pilot-testing', '2026-12-18', 'On Dec. 18, Trade Wire reported that a small group was testing Northwind’s Pilot.');
+      found('Northwind release notes, Oct 31', 'https://www.linkedin.com/pulse/northwind-release-notes-oct-31', '2026-11-01', 'Teams can draft a hiring plan from the canvas.');
+      found('What 3,061 ops teams taught us', 'https://www.linkedin.com/pulse/what-3061-ops-teams-taught-us', '2026-11-02', 'Reyes analyzed 3,061 ops teams.');
+      found('Ops Friday #6: fall wrap-up', 'https://www.linkedin.com/pulse/ops-friday-6', '2026-12-03', 'Reyes ran the sixth and last Ops Friday of the fall.');
+      // Its key facts were kept cut off mid-sentence: only the whole sentences are passed on.
+      found('Northwind names a CTO', 'https://tradewire.example/2026/northwind-cto', '2026-08-13', 'On Aug. 13, Trade Wire reported a new CTO. The article is base');
+      // Found, but with no date: not news.
+      s.upsertOption(nb.id, { title: 'Northwind pricing page', body: 'No prices shown.', by: 'agent:notebook-finder', fingerprint: 'https://northwind.example/pricing', data: { publisher: 'Northwind' } });
+      const given = { from: 'what you gave it' };
+      s.setAbout(nb.id, 'person', {
+        name: 'Dana Reyes', summary: 'Northwind’s Pilot was in early testing on December 18.',
+        facts: [
+          { key: 'role', label: 'Role', value: 'Founder and CEO', quote: 'Current role: Founder and CEO of Northwind Ops', ...given },
+          { key: 'organization', label: 'Company', value: 'Northwind Ops', quote: 'Current role: Founder and CEO of Northwind Ops', ...given },
+          { key: 'location', label: 'Based in', value: 'Portland, United States', source: SITE, quote: 'living and working in Portland' },
+          { key: 'website', label: 'Their site', value: 'https://www.danareyes.example/', quote: 'the page you named, danareyes.example', ...given },
+          { key: 'linkedin', label: 'LinkedIn', value: LINKEDIN, source: LINKEDIN },
+          { key: 'hobby', label: 'Hobby', value: 'Sails on weekends.', quote: 'She told me she sails most weekends.', ...given },
+        ],
+        affiliations: [{ name: 'Harbor Labs', role: 'Venture partner', website: 'https://harbor.example/', source: SITE }],
+      });
+      s.setAbout(nb.id, 'company', {
+        name: 'Northwind Ops',
+        facts: [
+          { key: 'what_they_do', label: 'What they do', value: 'Helps teams hire their first operations lead.', quote: 'Helps teams hire their first operations lead', ...given },
+          { key: 'stage', label: 'Stage', value: 'Private spinout; its studio had invested more than 1000000 by August 2026.', source: 'https://tradewire.example/2026/northwind-cto', quote: 'has invested more than $1 million' },
+        ],
+        notFound: ['Headquarters'],
+      });
+      s.setBriefing(nb.id, { points: [{ text: 'Ask what testers of Pilot have found.', why: 'Trade Wire reported a small test group.', ask: 'What still needs work?', from: [pilot.id] }], questions: [], watch: [], at: '2026-12-28T23:57:09.000Z', by: 'agent:notebook-writer' });
+      const now = s.get(nb.id)!;
+      // As stored by an earlier version: the placeholder fact is in the data.
+      now.about!.company!.facts.push({ key: 'recent_news', label: 'Recent news', value: 'Northwind release notes dated 2026-10-31 were listed on 2026-11-01; their contents were not supplied.', from: 'what you gave it', at: '2026-12-28T23:52:52.224Z' });
+      return { nb: now, entries: s.entries(nb.id, 1000), s };
+    };
+
+    it('a role a named page states is given, with that page, though the fact only says "what you gave it"', () => {
+      const { nb, entries } = refreshed();
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(p.role).toEqual({ text: 'Founder and CEO at Northwind Ops', sources: [SITE, LINKEDIN] });
+      expect(p.person.identity).toMatchObject({ confidence: 'confirmed', sources: [SITE, LINKEDIN] });
+      // The same pages reach everything that asks where a fact came from (sua-show's key facts, the profile done-whens).
+      expect(aboutFactSources(nb, nb.about!.person!.facts[0]!)).toEqual([SITE, LINKEDIN]);
+    });
+
+    it('nothing is both a fact and a gap; a fact with no page says why; gaps are what was looked for and not found', () => {
+      const { nb, entries } = refreshed();
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(p.gaps).toEqual(['Northwind Ops headquarters: looked for, not found']);
+      const labels = p.facts.map((f) => f.text.split(':')[0]!.toLowerCase());
+      for (const g of p.gaps) expect(labels).not.toContain(g.split(':')[0]!.toLowerCase());
+      expect(p.facts.find((f) => f.text.startsWith('Northwind Ops what they do'))).toMatchObject({ sources: [SITE], confidence: 'high' });
+      // Said by the user, on no page: kept, marked, never a gap.
+      expect(p.facts.find((f) => f.text.startsWith('Hobby'))).toMatchObject({ sources: [], basis: 'given by the user, no page', confidence: 'low' });
+      // Words that only say nothing was learned aren't passed on as a fact.
+      expect(JSON.stringify(p)).not.toContain('not supplied');
+    });
+
+    it('the dated pages it found are the news, newest first, each with its own date; the background never says there is none', () => {
+      const { nb, entries } = refreshed();
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(p.recent_news.map((n) => n.date)).toEqual(['2026-12-18', '2026-12-03', '2026-11-02', '2026-11-01', '2026-08-13']);
+      expect(p.recent_news[4]!.text).toBe('On Aug. 13, Trade Wire reported a new CTO.');
+      expect(p.recent_news[0]).toEqual({ text: 'On Dec. 18, Trade Wire reported that a small group was testing Northwind’s Pilot.', date: '2026-12-18', source: 'https://tradewire.example/2026/pilot-testing', publisher: 'Trade Wire', retrieved_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+      expect(p.background).toContain("What's new: On Dec. 18, Trade Wire reported");
+      expect(p.background).not.toContain('No recent news found');
+      expect(p.gaps).not.toContain('No recent news found.');
+      for (const n of p.recent_news) expect(p.sources).toContain(n.source);
+    });
+
+    it('a news date is the day it happened as its words say, never the day sua learned it', () => {
+      const a = personBriefing({ named: false });
+      a.nb.about!.person!.facts.push({ key: 'recent_news', label: 'Recent news', value: 'On May 6, 2026, Trade Wire reported that Reyes became Northwind’s CEO.', source: 'https://tradewire.example/2026/reyes-ceo', at: '2026-12-28T20:50:35.470Z' });
+      a.nb.about!.person!.facts.push({ key: 'latest', label: 'Latest', value: 'She spoke at a hiring summit this spring.', source: 'https://summit.example/talks', at: '2026-12-28T20:50:35.470Z' });
+      const p = notebookHandoff(a.nb, a.entries) as PersonBriefingPacket;
+      expect(p.recent_news.find((n) => n.source.includes('reyes-ceo'))).toMatchObject({ date: '2026-05-06', retrieved_at: expect.stringMatching(/^2026-12-2[89]$/) });
+      // No date in its words: none given, not the run's.
+      expect(p.recent_news.find((n) => n.source.includes('summit'))).not.toHaveProperty('date');
+    });
+
+    it('linkedin holds a linkedin.com link or nothing; their own site has its own field', () => {
+      const p = notebookHandoff(refreshed().nb, refreshed().entries) as PersonBriefingPacket;
+      expect(p.person.linkedin).toBe(LINKEDIN);
+      expect(p.person.website).toBe('https://www.danareyes.example/');
+      // Only their site was named, and no LinkedIn was found: no linkedin.
+      const only = refreshed();
+      only.nb.given = only.nb.given!.filter((g) => !/linkedin/.test(g.label));
+      only.nb.about!.person!.facts = only.nb.about!.person!.facts.filter((f) => f.key !== 'linkedin');
+      expect((notebookHandoff(only.nb, only.entries) as PersonBriefingPacket).person.linkedin).toBeUndefined();
+    });
+
+    it('a bare amount of money reads as money; their other companies are given with the page that says so', () => {
+      const p = notebookHandoff(refreshed().nb, refreshed().entries) as PersonBriefingPacket;
+      expect(p.facts.find((f) => f.text.startsWith('Northwind Ops stage'))!.text).toBe('Northwind Ops stage: Private spinout; its studio had invested more than $1 million by August 2026.');
+      expect(p.affiliations).toEqual([{ name: 'Harbor Labs', role: 'Venture partner', sources: [SITE] }]);
+    });
+
+    it('no page named, but the question said where they work and the pages agree: likely, and the role is given', () => {
+      const s = personBriefing({ named: false });
+      s.nb.asked = 'Person briefing: Dana Reyes, founder of Northwind Ops.';
+      s.nb.about!.person!.facts.find((f) => f.key === 'organization')!.source = 'https://blog.example/dana-reyes-ops';
+      const p = notebookHandoff(s.nb, s.entries) as PersonBriefingPacket;
+      expect(p.person.identity).toMatchObject({ confidence: 'likely', evidence: expect.stringContaining('Northwind Ops') });
+      expect(p.role.text).toBe('Founder at Northwind Ops');
+    });
+  });
+});
+
+describe('what the packet is built from', () => {
+  it('reads a date as a page writes it, and makes none up', () => {
+    expect(dateInText('On May 6, 2026, Trade Wire reported')).toBe('2026-05-06');
+    expect(dateInText('Published Dec. 18, 2026.')).toBe('2026-12-18');
+    expect(dateInText('listed on 6 May 2026')).toBe('2026-05-06');
+    expect(dateInText('dated 2026-10-31, listed on 2026-11-01')).toBe('2026-10-31');
+    expect(dateInText('pre-revenue as of August 2026')).toBe('2026-08');
+    expect(dateInText('Feb 30, 2026')).toBeUndefined();
+    expect(dateInText('this spring, on the 6th')).toBeUndefined();
+    expect(dateInText(undefined)).toBeUndefined();
+  });
+
+  it('writes a bare amount as money only where the words are about money', () => {
+    expect(readableMoney('had invested more than 1000000 by August 2026')).toBe('had invested more than $1 million by August 2026');
+    expect(readableMoney('Raised 2500000000; fewer than 10 employees')).toBe('Raised $2.5 billion; fewer than 10 employees');
+    expect(readableMoney('raised 1000000', 'a €1 million round')).toBe('raised 1 million');
+    expect(readableMoney('analyzed 3061000 companies')).toBe('analyzed 3061000 companies');
+    expect(readableMoney('raised $1000000')).toBe('raised $1000000');
+  });
+
+  it('a "fact" that only says nothing was learned is not kept: it is still to find', () => {
+    expect(hedgedFactValue('Release notes were listed on 2026-11-01; their contents were not supplied.')).toBe(true);
+    expect(hedgedFactValue('Not stated')).toBe(true);
+    expect(hedgedFactValue('Unknown.')).toBe(true);
+    // States something, with a caveat: a fact.
+    expect(hedgedFactValue('Planned a freemium subscription; I could not verify whether charging began.')).toBe(false);
+    expect(hedgedFactValue('Not stated publicly, but Trade Wire puts it at 40 people.')).toBe(false);
+    const about = mergeAbout(undefined, { name: 'Northwind Ops', facts: [{ key: 'recent_news', label: 'Recent news', value: 'Their contents were not supplied.' }, { key: 'founded', label: 'Founded', value: '2026' }] }, '2026-12-28T00:00:00.000Z');
+    expect(about.facts.map((f) => f.key)).toEqual(['founded']);
+    expect(about.notFound).toEqual(['Recent news']);
   });
 });

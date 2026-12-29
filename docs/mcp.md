@@ -234,12 +234,15 @@ Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app a
 
 **Handing an answer to another tool.** `sua-show` with `format: "handoff"` returns an answer as one packet that another tool (a CRM, a contacts app, your notes) can save as it is, with nothing reworded or researched again ([ADR-0116](adr/0116-handoff-packet.md)):
 - A person briefing is `person-briefing/v1`, with:
-  - who the person is, and how sure sua is it's them: `confirmed` when you gave their profile page and sua read it, `likely`, or `unsure`, said first in the background;
-  - their role, only when a page states it;
-  - facts, each with the full URL of the page that says it, its date and confidence;
-  - recent news, and talking points with what each is based on;
+  - who the person is, and how sure sua is it's them (`person.identity`): `confirmed` when you gave a page of theirs and sua read it; `likely` when other sites agree, or your question said where they work and the pages found say the same; else `unsure`. The doubt is said there only, never in `background`;
+  - `person.linkedin` (a linkedin.com link or absent) and `person.website` (their own site);
+  - their role, whenever it is known, with the pages that state it;
+  - facts, each with the full URL of the page that says it, its date and confidence. A fact read from a page you named carries that page. A fact with no page is still a fact: it has `sources: []` and a `basis` saying why ("given by the user, no page");
+  - `recent_news`: the dated pages the answer found, newest first (8 at most), each with `date` (when it was published or happened, as the page says; left out when unknown, never the day sua read it), `retrieved_at`, `source` and `publisher`;
+  - `affiliations`: their other companies, each with their role there and the page that says so;
+  - talking points with what each is based on;
   - a `background` summary written to stand alone;
-  - `gaps` (what was looked for and not found);
+  - `gaps`: only what sua looked for and didn't find. Nothing is both a fact and a gap;
   - every source.
 - Any other answer is `answer/v1`: its summary, facts and findings each with their pages, gaps and sources.
 - `status`:

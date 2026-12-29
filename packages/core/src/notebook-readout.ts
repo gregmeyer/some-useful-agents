@@ -4,7 +4,7 @@
  * about who it's about, what it wrote, its options with their facts and
  * sources, and its notes. Text for a model, JSON for code. Pure.
  */
-import { answerSectionLines, fieldNumber, openConflicts, rankBy, writesUp, type Notebook, type NotebookAboutOne, type NotebookAboutWho, type NotebookEntry, type NotebookStore } from './notebooks.js';
+import { answerSectionLines, fieldNumber, hedgedFactValue, openConflicts, rankBy, readableFactValue, readableMoney, writesUp, type Notebook, type NotebookAboutOne, type NotebookAboutWho, type NotebookEntry, type NotebookStore } from './notebooks.js';
 import { formatFieldValue } from './notebook-field-format.js';
 import { answerConfidence } from './notebook-confidence.js';
 
@@ -59,8 +59,9 @@ export interface NotebookReadoutJson {
 function aboutOne(one: NotebookAboutOne) {
   return {
     name: one.name,
-    ...(one.summary ? { summary: one.summary } : {}),
-    facts: one.facts.filter((f) => f.value).map((f) => ({ label: f.label, value: f.value, ...(f.source ? { source: f.source } : {}) })),
+    ...(one.summary ? { summary: readableMoney(one.summary) } : {}),
+    // As a reader should see them: money as money; words that only say nothing was learned are left out.
+    facts: one.facts.filter((f) => f.value && !hedgedFactValue(f.value)).map((f) => ({ label: f.label, value: readableFactValue(f.key, f.value, f.quote), ...(f.source ? { source: f.source } : {}) })),
     competitors: (one.competitors ?? []).map((c) => ({ name: c.name, ...(c.how ? { how: c.how } : {}), ...(c.website ? { website: c.website } : {}) })),
     otherCompanies: (one.affiliations ?? []).map((a) => ({ name: a.name, ...(a.role ? { role: a.role } : {}), ...(a.what ? { what: a.what } : {}) })),
     open: openConflicts(one).map((c) => c.question),

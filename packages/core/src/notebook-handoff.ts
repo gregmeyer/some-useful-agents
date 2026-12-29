@@ -15,15 +15,22 @@
 import {
   aboutFactSources,
   criteriaReport,
+  hedgedFactValue,
+  readableFactValue,
+  readableMoney,
   type Notebook,
   type NotebookAboutFact,
   type NotebookEntry,
 } from './notebooks.js';
 import { answerStatus, notebookWritten } from './notebook-request.js';
+import { dateInText } from './notebook-dates.js';
 
 export type HandoffStatus = 'answered' | 'answered_with_gaps' | 'draft' | 'failed';
 
-interface Sourced { text: string; sources: string[]; as_of?: string; confidence?: 'high' | 'medium' | 'low' }
+/** `basis`: why a fact has no page (the user gave it, or none was recorded). */
+interface Sourced { text: string; sources: string[]; as_of?: string; confidence?: 'high' | 'medium' | 'low'; basis?: string }
+/** `date`: when it happened or was published (a day, or a month), never when sua read it; that is `retrieved_at`. */
+export interface HandoffNews { text: string; date?: string; source: string; publisher?: string; retrieved_at?: string }
 
 export interface PersonBriefingPacket {
   schema: 'person-briefing/v1';
@@ -32,11 +39,13 @@ export interface PersonBriefingPacket {
   completed_at?: string;
   /** Done-whens not met yet, and why (with status draft). */
   unmet?: Array<{ criterion: string; why: string }>;
-  person: { name: string; linkedin?: string; identity: { confidence: 'confirmed' | 'likely' | 'unsure'; evidence: string; sources: string[] } };
+  person: { name: string; linkedin?: string; website?: string; identity: { confidence: 'confirmed' | 'likely' | 'unsure'; evidence: string; sources: string[] } };
   role: { text: string; sources: string[] };
   background: string;
   facts: Sourced[];
-  recent_news: Array<{ text: string; date?: string; source: string }>;
+  recent_news: HandoffNews[];
+  /** Other companies they have a part in (a board seat, a partnership), each with the page that says so. */
+  affiliations: Array<{ name: string; role?: string; sources: string[] }>;
   talking_points: Array<{ text: string; based_on: string }>;
   gaps: string[];
   sources: string[];
@@ -84,11 +93,39 @@ export function isoWithOffset(ms: number, offsetMinutes = -new Date(ms).getTimez
   return `${t.toISOString().slice(0, 19)}${sign}${pad(Math.trunc(offsetMinutes / 60))}:${pad(offsetMinutes % 60)}`;
 }
 
-/** The page the question named (a LinkedIn profile, given when it was asked), and whether sua read it. */
-function namedProfile(nb: Pick<Notebook, 'given'>): { url: string; read: boolean } | undefined {
-  const g = (nb.given ?? []).find((x) => x.state === 'given' && /^the page you named/i.test(x.label) && http(x.text?.split('\n')[0]));
-  if (!g) return undefined;
-  return { url: g.text!.split('\n')[0]!.trim(), read: !!g.read || (g.text ?? '').split('\n').length > 1 };
+/** The pages the question named (a profile, their own site), and whether sua read each. */
+function namedPages(nb: Pick<Notebook, 'given'>): Array<{ url: string; read: boolean }> {
+  return (nb.given ?? []).filter((x) => x.state === 'given' && /^the page you named/i.test(x.label) && http(x.text?.split('\n')[0]))
+    .map((g) => ({ url: g.text!.split('\n')[0]!.trim(), read: !!g.read || (g.text ?? '').split('\n').length > 1 }));
+}
+/** Whole sentences up to `max` characters (the first one, cut at a word, when it alone is longer). */
+const sentences = (s: string, max: number) => {
+  // Kept cut off mid-sentence (a field's limit): its whole sentences only.
+  if (s.length <= max && /[.!?…"”’)\]]$/.test(s)) return s;
+  if (s.length <= max && !/[.!?](?=\s)/.test(s)) return s;
+  const ends = [...s.slice(0, max).matchAll(/[.!?](?=\s|$)/g)].map((m) => m.index + 1);
+  return ends.length ? s.slice(0, ends[ends.length - 1]) : `${s.slice(0, max).replace(/\s+\S*$/, '')}…`;
+};
+const isLinkedIn = (u: string) => /(^|\.)linkedin\.com$/.test(host(u));
+const NO_PAGE_GIVEN = 'given by the user, no page';
+const NO_PAGE = 'no page recorded for it';
+/** The most news items a packet carries. */
+const NEWS_MAX = 8;
+
+/** The dated pages an answer found (still in the running), as news: what each says, when it was published, where. */
+function foundNews(entries: readonly NotebookEntry[]): HandoffNews[] {
+  const out: HandoffNews[] = [];
+  for (const e of entries) {
+    if ((e.kind !== 'option' && e.kind !== 'evidence') || e.ruledOut || !http(e.fingerprint)) continue;
+    const data = (e.data ?? {}) as Record<string, unknown>;
+    const str = (k: string) => (typeof data[k] === 'string' || typeof data[k] === 'number' ? String(data[k]) : '');
+    const when = Object.keys(data).filter((k) => /^(published|date|posted|when)/i.test(k)).map((k) => dateInText(str(k))).find(Boolean);
+    if (!when) continue;
+    const text = sentences(plain(str('key_facts') || e.title), 320);
+    if (!text) continue;
+    out.push({ text, date: when, source: e.fingerprint!.trim(), ...(str('publisher') ? { publisher: plain(str('publisher')).slice(0, 80) } : {}), ...(day(e.createdAt) ? { retrieved_at: day(e.createdAt)! } : {}) });
+  }
+  return out;
 }
 
 /** The packet's status: draft while any done-when is unmet (or work still runs), else answered, with gaps, or failed. */
@@ -114,47 +151,65 @@ const entryPage = (e: NotebookEntry | undefined) => (e?.fingerprint && http(e.fi
 export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): PersonBriefingPacket {
   const person = nb.about!.person!;
   const company = nb.about?.company;
-  const profile = namedProfile(nb);
+  const named = namedPages(nb);
+  const readPages = named.filter((x) => x.read);
   const byId = new Map(entries.map((e) => [e.id, e]));
   const gaps: string[] = [];
+  const linkOf = (key: RegExp) => person.facts.map((f) => (key.test(f.key) ? f.value.trim() : '')).find(http);
+  const linkedin = named.map((x) => x.url).find(isLinkedIn) ?? [linkOf(/^linkedin$/i)].filter(http).find(isLinkedIn);
+  const website = linkOf(/^(website|site|url)$/i);
   const confidenceOf = (urls: string[]): 'high' | 'medium' | 'low' => {
-    const own = [profile?.url, ...(company?.facts ?? []).filter((f) => /^website$/i.test(f.key) || /^website$/i.test(f.label)).map((f) => f.value)].filter(http).map(host);
+    const own = [...named.map((x) => x.url), website, ...(company?.facts ?? []).filter((f) => /^website$/i.test(f.key) || /^website$/i.test(f.label)).map((f) => f.value)].filter(http).map(host);
     if (urls.some((u) => own.includes(host(u)))) return 'high';
-    return urls.length && urls.every((u) => PEOPLE_DATA.test(host(u))) ? 'low' : 'medium';
+    return !urls.length || urls.every((u) => PEOPLE_DATA.test(host(u))) ? 'low' : 'medium';
   };
   const isNews = (f: NotebookAboutFact) => /^(recent|news|latest)/i.test(f.key) || /^(recent|news|latest)/i.test(f.label);
   const isLink = (f: NotebookAboutFact) => /^(linkedin|website|site|url)$/i.test(f.key) || /^(linkedin|website)$/i.test(f.label);
   const facts: Sourced[] = [];
-  const news: PersonBriefingPacket['recent_news'] = [];
+  const news: HandoffNews[] = [];
   for (const [who, f] of [...person.facts.map((x) => ['person', x] as const), ...(company?.facts ?? []).map((x) => ['company', x] as const)]) {
     if (!f.value?.trim()) continue;
     const sources = aboutFactSources(nb, f);
     const label = who === 'company' && company ? `${company.name} ${f.label.toLowerCase()}` : f.label;
-    if (!sources.length) { gaps.push(`${label}: no page found that states it`); continue; }
-    if (isNews(f)) { news.push({ text: plain(f.value), ...(day(/\d{4}-\d{2}-\d{2}/.exec(f.value)?.[0]) ?? day(f.at) ? { date: day(/\d{4}-\d{2}-\d{2}/.exec(f.value)?.[0]) ?? day(f.at)! } : {}), source: sources[0]! }); continue; }
+    // Words that only say nothing was learned: still to find, not a fact about them.
+    if (hedgedFactValue(f.value)) { if (!isNews(f)) gaps.push(`${label}: looked for, not found`); continue; }
+    const value = readableFactValue(f.key, f.value, f.quote);
+    if (isNews(f) && sources.length) { news.push({ text: plain(value), ...(dateInText(f.value) ? { date: dateInText(f.value)! } : {}), source: sources[0]!, ...(day(f.at) ? { retrieved_at: day(f.at)! } : {}) }); continue; }
     if (isLink(f)) continue;
-    facts.push({ text: plain(`${label}: ${f.value}`), sources, ...(day(f.at) ? { as_of: day(f.at)! } : {}), confidence: confidenceOf(sources) });
+    // Known without a page (the user said it, or none was kept): still a fact, said to be so. Never a gap.
+    facts.push({ text: plain(`${label}: ${value}`), sources, ...(day(f.at) ? { as_of: day(f.at)! } : {}), confidence: confidenceOf(sources), ...(sources.length ? {} : { basis: f.from ? NO_PAGE_GIVEN : NO_PAGE }) });
   }
+  const known = new Set([...person.facts.map((f) => f.label.toLowerCase()), ...(company?.facts ?? []).map((f) => `${company!.name} ${f.label}`.toLowerCase())].filter((l) => !gaps.some((g) => g.toLowerCase().startsWith(`${l}:`))));
   for (const nf of [...(person.notFound ?? []), ...(company?.notFound ?? []).map((x) => `${company!.name} ${x.toLowerCase()}`)]) {
-    if (/recent news/i.test(nf)) continue;
+    if (/recent news/i.test(nf) || known.has(nf.toLowerCase()) || gaps.some((g) => g.toLowerCase().startsWith(`${nf.toLowerCase()}:`))) continue;
     gaps.push(`${nf}: looked for, not found`);
   }
+  // What it found with a date, newest first: one item a page.
+  for (const n of foundNews(entries)) if (!news.some((x) => x.source === n.source)) news.push(n);
+  news.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+  news.splice(NEWS_MAX);
   if (!news.length) gaps.push('No recent news found.');
 
-  // Who it is: the page the question named, read, ties these facts to this person.
+  // Who it is: a page the question named, read, ties these facts to this person.
   const personSources = uniq(person.facts.flatMap((f) => aboutFactSources(nb, f)));
   const hosts = new Set(personSources.map(host));
-  const identity: PersonBriefingPacket['person']['identity'] = profile?.read
-    ? { confidence: 'confirmed', evidence: `The question named this person's profile page, and sua read it; the facts were found from it and checked against it.`, sources: [profile.url] }
-    : profile && hosts.size >= 2
-      ? { confidence: 'likely', evidence: `The question named a profile page sua couldn't read; ${String(hosts.size)} other sites describe the same person.`, sources: personSources.slice(0, 5) }
-      : { confidence: 'unsure', evidence: profile ? 'The profile page the question named couldn\'t be read, and too few other pages agree.' : 'No profile page was given, so these pages may be about someone else with the same name.', sources: personSources.slice(0, 5) };
-
-  const roleFact = person.facts.find((f) => /^(role|title|position)/i.test(f.key) || /^(role|title|position)/i.test(f.label));
   const orgFact = person.facts.find((f) => /^(organi[sz]ation|company|employer)/i.test(f.key) || /^(company|organi[sz]ation)/i.test(f.label));
-  const roleSources = roleFact ? aboutFactSources(nb, roleFact) : [];
-  const role = identity.confidence !== 'unsure' && roleFact?.value && roleSources.length
-    ? { text: plain(`${roleFact.value}${orgFact?.value && !roleFact.value.toLowerCase().includes(orgFact.value.toLowerCase()) ? ` at ${orgFact.value}` : ''}`).slice(0, 300), sources: uniq([...roleSources, ...(orgFact ? aboutFactSources(nb, orgFact) : [])]) }
+  // The question said where they work, and the pages found say the same.
+  const said = `${nb.asked ?? ''} ${nb.meeting?.notes ?? ''}`.toLowerCase();
+  const org = orgFact?.value.trim().toLowerCase() ?? '';
+  const matchesAsk = org.length >= 3 && new RegExp(`(^|[^a-z0-9])${org.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(said) && personSources.length > 0;
+  const identity: PersonBriefingPacket['person']['identity'] = readPages.length
+    ? { confidence: 'confirmed', evidence: `The question named this person's ${readPages.length > 1 ? 'pages' : 'profile page'}, and sua read ${readPages.length > 1 ? 'them' : 'it'}; the facts were found from ${readPages.length > 1 ? 'them' : 'it'} and checked against ${readPages.length > 1 ? 'them' : 'it'}.`, sources: readPages.map((x) => x.url) }
+    : named.length && hosts.size >= 2
+      ? { confidence: 'likely', evidence: `The question named a profile page sua couldn't read; ${String(hosts.size)} other sites describe the same person.`, sources: personSources.slice(0, 5) }
+      : !named.length && matchesAsk
+        ? { confidence: 'likely', evidence: `No profile page was given. The question said they are at ${orgFact!.value.trim()}, and the pages found say the same.`, sources: personSources.slice(0, 5) }
+        : { confidence: 'unsure', evidence: named.length ? 'The profile page the question named couldn\'t be read, and too few other pages agree.' : 'No profile page was given, so these pages may be about someone else with the same name.', sources: personSources.slice(0, 5) };
+
+  // Their role, whenever it is known: how sure it is this person is said in `identity`, not by leaving this blank.
+  const roleFact = person.facts.find((f) => (/^(role|title|position)/i.test(f.key) || /^(role|title|position)/i.test(f.label)) && !hedgedFactValue(f.value));
+  const role = roleFact?.value
+    ? { text: plain(`${roleFact.value}${orgFact?.value && !roleFact.value.toLowerCase().includes(orgFact.value.toLowerCase()) ? ` at ${orgFact.value}` : ''}`).slice(0, 300), sources: uniq([...aboutFactSources(nb, roleFact), ...(orgFact ? aboutFactSources(nb, orgFact) : [])]) }
     : { text: '', sources: [] };
 
   const points = (nb.briefing?.points ?? []).map((p) => {
@@ -162,10 +217,12 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     return { text: plain(p.text), based_on: plain(p.why ?? from?.title ?? '') };
   });
 
+  const affiliations = (person.affiliations ?? []).map((a) => ({ name: plain(a.name), ...(a.role ? { role: plain(a.role) } : {}), sources: uniq([a.source ?? '']) }));
+
   const where = person.facts.find((f) => /^(location|based)/i.test(f.key))?.value;
+  // Stands alone as a note about them: how sure sua is of who they are stays in `person.identity`.
   const background = [
-    identity.confidence === 'unsure' ? `Unsure this is the right ${person.name}: ${identity.evidence}` : '',
-    person.summary ? plain(person.summary) : `${person.name}${role.text ? ` is ${role.text}` : ''}${where ? `, based in ${where}` : ''}.`,
+    person.summary ? plain(readableMoney(person.summary)) : `${person.name}${role.text ? ` is ${role.text}` : ''}${where ? `, based in ${where}` : ''}.`,
     // Their background, when the summary doesn't already say it.
     person.summary ? '' : plain(person.facts.find((f) => /^(background|career)/i.test(f.key))?.value ?? ''),
     news.length ? `What's new: ${news[0]!.text}` : 'No recent news found.',
@@ -173,15 +230,15 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
   ].filter(Boolean).join(' ');
 
   const used = [
-    ...facts.flatMap((f) => f.sources), ...news.map((n) => n.source), ...role.sources, ...identity.sources,
+    ...facts.flatMap((f) => f.sources), ...news.map((n) => n.source), ...role.sources, ...identity.sources, ...affiliations.flatMap((a) => a.sources),
     ...(nb.briefing?.points ?? []).flatMap((p) => p.from.flatMap((id) => entryPage(byId.get(id)))),
   ];
   const { status, unmet } = packetStatus(nb, entries, gaps);
   const at = completedAt(nb);
   return {
     schema: 'person-briefing/v1', answer_id: `nb:${nb.id}`, status, ...(at ? { completed_at: at } : {}), ...(unmet ? { unmet } : {}),
-    person: { name: person.name, ...(profile ? { linkedin: profile.url } : {}), identity },
-    role, background, facts, recent_news: news, talking_points: points, gaps, sources: uniq(used),
+    person: { name: person.name, ...(linkedin ? { linkedin } : {}), ...(website ? { website } : {}), identity },
+    role, background, facts, recent_news: news, affiliations, talking_points: points, gaps, sources: uniq(used),
   };
 }
 
@@ -193,11 +250,11 @@ export function answerHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
   const company = nb.about?.company;
   for (const f of company?.facts ?? []) {
     if (!f.value?.trim() || /^(website|site|url)$/i.test(f.key)) continue;
+    if (hedgedFactValue(f.value)) { gaps.push(`${f.label}: looked for, not found`); continue; }
     const sources = aboutFactSources(nb, f);
-    if (!sources.length) { gaps.push(`${f.label}: no page found that states it`); continue; }
-    facts.push({ text: plain(`${f.label}: ${f.value}`), sources, ...(day(f.at) ? { as_of: day(f.at)! } : {}) });
+    facts.push({ text: plain(`${f.label}: ${readableFactValue(f.key, f.value, f.quote)}`), sources, ...(day(f.at) ? { as_of: day(f.at)! } : {}), ...(sources.length ? {} : { basis: f.from ? NO_PAGE_GIVEN : NO_PAGE }) });
   }
-  for (const nf of company?.notFound ?? []) gaps.push(`${nf}: looked for, not found`);
+  for (const nf of company?.notFound ?? []) if (!gaps.some((g) => g.toLowerCase().startsWith(`${nf.toLowerCase()}:`))) gaps.push(`${nf}: looked for, not found`);
   for (const f of nb.answer?.findings ?? []) {
     const sources = uniq(f.from.flatMap((id) => entryPage(byId.get(id))));
     if (!sources.length) { gaps.push(`${plain(f.text).slice(0, 160)}: no page behind it`); continue; }
