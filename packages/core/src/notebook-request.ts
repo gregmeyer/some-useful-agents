@@ -25,7 +25,12 @@ export interface NotebookRequestInput {
   tags?: string[];
   /** The asked question's key (askKey), so asking the same again finds this request instead of making a second answer. */
   key?: string;
+  /** Not a new answer: update this one in place (its id), running its done steps again and saying what's new (sua-refresh). */
+  refresh?: string;
 }
+
+/** The key of a refresh of one answer, so asking for the same refresh again finds the one under way. */
+export const refreshKey = (notebookId: string): string => `refresh:${notebookId}`;
 
 /** What a made answer was like when it was made, so undo can tell whether the person has touched it since. */
 export interface AskMade {
@@ -240,7 +245,7 @@ export class NotebookRequestStore {
 
   /** Requests asked from Claude (sua-ask) that aren't made yet, newest first. */
   pendingAsks(): NotebookRequest[] {
-    return (this.db.prepare("SELECT * FROM notebook_requests WHERE ask_key IS NOT NULL AND cancel_json IS NULL AND phase IN ('queued','drafting','creating') ORDER BY created_at DESC LIMIT 20").all() as Array<Record<string, unknown>>).map((r) => this.row(r));
+    return (this.db.prepare("SELECT * FROM notebook_requests WHERE ask_key IS NOT NULL AND ask_key NOT LIKE 'refresh:%' AND cancel_json IS NULL AND phase IN ('queued','drafting','creating') ORDER BY created_at DESC LIMIT 20").all() as Array<Record<string, unknown>>).map((r) => this.row(r));
   }
 
   /** Cancel a request nobody has claimed yet; false once the dashboard has it. */
