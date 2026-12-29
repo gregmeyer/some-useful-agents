@@ -39,6 +39,8 @@ export interface PersonBriefingPacket {
   completed_at?: string;
   /** Done-whens not met yet, and why (with status draft). */
   unmet?: Array<{ criterion: string; why: string }>;
+  /** Done-whens sua can't check itself: the person's to tick. The research is complete without them; they don't make it a draft. */
+  needs_review?: Array<{ criterion: string; why: string }>;
   person: { name: string; linkedin?: string; website?: string; identity: { confidence: 'confirmed' | 'likely' | 'unsure'; evidence: string; sources: string[] } };
   role: { text: string; sources: string[] };
   background: string;
@@ -57,6 +59,7 @@ export interface AnswerPacket {
   status: HandoffStatus;
   completed_at?: string;
   unmet?: Array<{ criterion: string; why: string }>;
+  needs_review?: Array<{ criterion: string; why: string }>;
   title: string;
   question?: string;
   summary: string;
@@ -128,14 +131,21 @@ function foundNews(entries: readonly NotebookEntry[]): HandoffNews[] {
   return out;
 }
 
-/** The packet's status: draft while any done-when is unmet (or work still runs), else answered, with gaps, or failed. */
-function packetStatus(nb: Notebook, entries: readonly NotebookEntry[], gaps: readonly string[]): { status: HandoffStatus; unmet?: Array<{ criterion: string; why: string }> } {
+/**
+ * The packet's status: draft while a done-when sua can check is unmet (or work still runs), else answered, with gaps,
+ * or failed. A done-when sua can't check itself is the person's to tick: it is listed for review, and the research is
+ * complete without it.
+ */
+function packetStatus(nb: Notebook, entries: readonly NotebookEntry[], gaps: readonly string[]): { status: HandoffStatus; unmet?: Array<{ criterion: string; why: string }>; needs_review?: Array<{ criterion: string; why: string }> } {
   const report = criteriaReport(nb, entries);
   const s = answerStatus({ ...nb, criteria: report.map((c) => ({ text: c.text, met: c.met })) });
-  const unmet = report.filter((c) => !c.met).map((c) => ({ criterion: c.text, why: c.why ?? 'not met yet' }));
-  if (s === 'failed') return { status: 'failed', ...(unmet.length ? { unmet } : {}) };
-  if (unmet.length || !notebookWritten(nb) || s === 'researching' || s === 'not started' || s === 'waiting on you') return { status: 'draft', ...(unmet.length ? { unmet } : {}) };
-  return { status: gaps.length ? 'answered_with_gaps' : 'answered' };
+  const row = (c: (typeof report)[number]) => ({ criterion: c.text, why: c.why ?? 'not met yet' });
+  const unmet = report.filter((c) => !c.met && c.checkable !== false).map(row);
+  const review = report.filter((c) => !c.met && c.checkable === false).map(row);
+  const more = { ...(unmet.length ? { unmet } : {}), ...(review.length ? { needs_review: review } : {}) };
+  if (s === 'failed') return { status: 'failed', ...more };
+  if (unmet.length || !notebookWritten(nb) || s === 'researching' || s === 'not started' || s === 'waiting on you') return { status: 'draft', ...more };
+  return { status: gaps.length ? 'answered_with_gaps' : 'answered', ...(review.length ? { needs_review: review } : {}) };
 }
 
 /** When its work finished: the newest step done, else when it was written. */
@@ -233,10 +243,10 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     ...facts.flatMap((f) => f.sources), ...news.map((n) => n.source), ...role.sources, ...identity.sources, ...affiliations.flatMap((a) => a.sources),
     ...(nb.briefing?.points ?? []).flatMap((p) => p.from.flatMap((id) => entryPage(byId.get(id)))),
   ];
-  const { status, unmet } = packetStatus(nb, entries, gaps);
+  const { status, unmet, needs_review } = packetStatus(nb, entries, gaps);
   const at = completedAt(nb);
   return {
-    schema: 'person-briefing/v1', answer_id: `nb:${nb.id}`, status, ...(at ? { completed_at: at } : {}), ...(unmet ? { unmet } : {}),
+    schema: 'person-briefing/v1', answer_id: `nb:${nb.id}`, status, ...(at ? { completed_at: at } : {}), ...(unmet ? { unmet } : {}), ...(needs_review ? { needs_review } : {}),
     person: { name: person.name, ...(linkedin ? { linkedin } : {}), ...(website ? { website } : {}), identity },
     role, background, facts, recent_news: news, affiliations, talking_points: points, gaps, sources: uniq(used),
   };
@@ -280,10 +290,10 @@ export function answerHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
       // The decision as recorded, when it says more than what was chosen.
       return nb.decision && !plain(nb.decision).includes(plain(chose).replace(/\.$/, '')) ? `${chose} ${nb.decision}` : chose;
     })() : '');
-  const { status, unmet } = packetStatus(nb, entries, gaps);
+  const { status, unmet, needs_review } = packetStatus(nb, entries, gaps);
   const at = completedAt(nb);
   return {
-    schema: 'answer/v1', answer_id: `nb:${nb.id}`, status, ...(at ? { completed_at: at } : {}), ...(unmet ? { unmet } : {}),
+    schema: 'answer/v1', answer_id: `nb:${nb.id}`, status, ...(at ? { completed_at: at } : {}), ...(unmet ? { unmet } : {}), ...(needs_review ? { needs_review } : {}),
     title: plain(nb.title), ...(nb.asked || nb.answer?.question ? { question: plain(nb.asked ?? nb.answer!.question!) } : {}),
     summary, facts, gaps, sources: uniq(facts.flatMap((f) => f.sources)),
   };

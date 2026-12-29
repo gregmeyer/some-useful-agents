@@ -246,10 +246,11 @@ Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app a
   - every source.
 - Any other answer is `answer/v1`: its summary, facts and findings each with their pages, gaps and sources.
 - `status`:
-  - `draft` while a done-when isn't met, with which ones and why (`unmet`);
-  - `answered_with_gaps` when they're all met but something wasn't found;
+  - `draft` while its work still runs, or a done-when sua can check isn't met, with which ones and why (`unmet`);
+  - `answered_with_gaps` when those are all met but something wasn't found;
   - `answered`;
   - `failed` when nothing was written.
+- `needs_review`: done-whens sua can't check itself, which are yours to tick in sua. The research is complete without them, so they don't make a packet a draft. `sua-show` lists them apart, as "the user's to tick" ([ADR-0124](adr/0124-done-whens-sua-can-check.md)).
 - Only public web pages are sources, and no email address is ever passed on.
 
 For example, to save a person briefing in a contacts tool: `background` is the note's body, `sources` its sources, and `role.text` the person's role (300 characters at most). The person's address or ID in that tool comes from the tool, not from sua.

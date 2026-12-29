@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { NotebookStore, aboutFactSources, criteriaReport, criterionLink, hedgedFactValue, mergeAbout, readableMoney } from './notebooks.js';
+import { NotebookStore, aboutFactSources, criteriaReport, criterionLink, criterionMet, datedPages, hedgedFactValue, mergeAbout, readableMoney } from './notebooks.js';
 import { dateInText } from './notebook-dates.js';
 import { answerStatus } from './notebook-request.js';
 import { notebookHandoff, isoWithOffset, type PersonBriefingPacket, type AnswerPacket } from './notebook-handoff.js';
@@ -68,12 +68,58 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
     expect(p.status).toBe('answered_with_gaps');
   });
 
-  it('with a done-when unmet, the packet is a draft that says which and why', () => {
-    const { nb, entries } = personBriefing({ criteria: ['Dana Reyes’s current role and company identified with sources', 'Their board seats identified with sources and a quote'] });
+  it('a done-when sua can check and that is unmet makes a draft, with which and why', () => {
+    const { nb, entries } = personBriefing({ criteria: ['Dana Reyes’s current role and company identified with sources', 'At least 5 sources found'] });
     const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
     expect(p.status).toBe('draft');
-    expect(p.unmet).toEqual([{ criterion: 'Their board seats identified with sources and a quote', why: 'sua can\'t check this one itself; tick it in sua when it\'s done' }]);
+    expect(p.unmet).toEqual([{ criterion: 'At least 5 sources found', why: 'fewer than 5 found so far' }]);
+    expect(p.needs_review).toBeUndefined();
     expect(p.background).toContain('Dana Reyes is an operations leader');
+  });
+
+  // Both real briefings stayed "draft" for good: their done-whens were worded in ways sua couldn't read its work against (ADR-0122).
+  it('a done-when sua can\'t check is the person\'s to tick: listed for review, and the finished research is not a draft', () => {
+    const { nb, entries } = personBriefing({ criteria: ['Dana Reyes’s current role and company identified with sources', 'Whether Northwind has started charging established or marked unresolved'] });
+    const report = criteriaReport(nb, entries);
+    expect(report[1]).toMatchObject({ met: false, checkable: false });
+    const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+    expect(p.status).toBe('answered_with_gaps');
+    expect(p.unmet).toBeUndefined();
+    expect(p.needs_review).toEqual([{ criterion: 'Whether Northwind has started charging established or marked unresolved', why: 'sua can\'t check this one itself; tick it in sua when it\'s done' }]);
+    // While its work still runs it is a draft all the same.
+    const s = personBriefing({ criteria: ['Whether Northwind has started charging established or marked unresolved'] });
+    s.nb.steps![1]!.status = 'running';
+    expect((notebookHandoff(s.nb, s.entries) as PersonBriefingPacket).status).toBe('draft');
+  });
+
+  it('the done-whens the drafter really wrote are ones sua can check', () => {
+    const { nb, entries, s } = personBriefing();
+    // Profile facts, worded with other verbs and plurals.
+    for (const text of ['His current roles and projects verified with sources', 'His current work is described with sources', 'Her role and company confirmed with sources']) {
+      expect(criterionLink(nb, text), text).toMatchObject({ kind: 'profile' });
+      expect(criterionMet(nb, entries, text), text).toBe(true);
+    }
+    expect(criterionLink(nb, 'His current roles and projects verified with sources')).toEqual({ kind: 'profile', topics: ['role'] });
+    // What was said lately, with dates: the found pages that carry one.
+    const dated = ['Recent public statements summarized with dates and sources', 'Recent posts and statements cited with dates', 'Recent statements are attributed to him and dated', 'Northwind and Pilot developments since August 2026 documented with dates'];
+    for (const text of dated) expect(criterionLink(nb, text), text).toEqual({ kind: 'dated' });
+    // One page found, with no date: not met, and it says how far it is.
+    expect(criteriaReport({ ...nb, criteria: [{ text: dated[1]!, met: false }] }, entries)[0]).toMatchObject({ met: false, why: '0 found pages have a date; it takes 2' });
+    s.setFields(nb.id, [{ key: 'published', label: 'Published', type: 'date' }]);
+    for (const [i, day] of ['2026-12-18', 'Dec. 3, 2026'].entries()) s.upsertOption(nb.id, { title: `Dated page ${String(i)}`, body: '', by: 'agent:notebook-finder', fingerprint: `https://tradewire.example/${String(i)}`, data: { published: day } });
+    const now = s.get(nb.id)!;
+    const all = s.entries(nb.id, 1000);
+    expect(datedPages(all)).toHaveLength(2);
+    for (const text of dated) expect(criterionMet(now, all, text), text).toBe(true);
+    // Not about dates at all, and nothing a step's work shows: still the person's.
+    expect(criterionLink(nb, 'Whether Northwind has started charging established or marked unresolved')).toBeUndefined();
+    // The wording that already worked still reads as it did.
+    expect(criterionLink(nb, 'Relevant background and recent work identified with sources')).toEqual({ kind: 'profile', topics: ['background', 'recent'] });
+  });
+
+  it('another company\'s stage that is only a head count says what it counts', () => {
+    const about = mergeAbout(undefined, { name: 'Dana Reyes', affiliations: [{ name: 'Harbor Labs', stage: '11–50' }, { name: 'Volt', stage: '24' }, { name: 'Certo', stage: 'Seed' }, { name: 'Casa', stage: 'Raised 1000000; fewer than 10 employees' }] }, '2026-12-28T00:00:00.000Z');
+    expect(about.affiliations!.map((a) => a.stage)).toEqual(['11–50 employees', '24 employees', 'Seed', 'Raised $1 million; fewer than 10 employees']);
   });
 
   it('a common name with no profile page given, on one page: unsure, said in identity only; the role it found is still given', () => {

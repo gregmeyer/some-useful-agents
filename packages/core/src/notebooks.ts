@@ -17,6 +17,7 @@ import { answerSubjects, evidenceOrigin, parseSourceOrigin, sourceOrigin, source
 import type { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { openStoreDb } from './sqlite-open.js';
+import { dateInText } from './notebook-dates.js';
 import { scorecard, scoreCriteria, type Scorecard } from './notebook-scorecard.js';
 import type { Item } from './items/types.js';
 
@@ -377,7 +378,9 @@ export function cleanAffiliations(raw: unknown, main = ''): NotebookAffiliation[
     const source = url(o.source);
     const what = line(o.what, 200);
     const industry = line(o.industry, 80);
-    const stage = readableMoney(line(o.stage, 80));
+    // A stage that is only a head count ("24", "11–50") says what it counts.
+    const said = readableMoney(line(o.stage, 80));
+    const stage = /^(about |around |roughly |~)?\d[\d,]*(\s*[–-]\s*\d[\d,]*)?\+?$/i.test(said) ? `${said} employees` : said;
     const factsSource = url(o.factsSource);
     out.push({ name, ...(role ? { role } : {}), ...(website ? { website } : {}), ...(source ? { source } : {}),
       ...(what ? { what } : {}), ...(industry ? { industry } : {}), ...(stage ? { stage } : {}), ...(factsSource ? { factsSource } : {}) });
@@ -5644,6 +5647,21 @@ const WRITTEN_DELIVERABLE = /\b(answer|briefing|talking points|points|rubric|sco
 /** "A final list of 10 recorded", "Recommendations written": in a notebook that writes up its shortlist, the write-up's own table gives these. */
 const WRITEUP_DELIVERABLE = /\b(list|shortlist|write-?up|recommendations?|ranking)\b.*\b(written|recorded|included|drafted|given|laid out|in place|shown)\b/;
 
+/** "… with dates", "… and dated": a done-when that asks for when. */
+const DATED_WORDS = /\b(with (their |its )?dates?|and dates?|dated|by date)\b/;
+/** What such a done-when is about: what was said or what happened. */
+const DATED_THINGS = /\b(statements?|posts?|news|developments?|updates?|announcements?|articles?|interviews?|coverage|events?|releases?|activity|sources?)\b/;
+/** How a done-when says the profile's facts were got. */
+const PROFILE_VERBS = /\b(identified|found|named|learned|known|verified|confirmed|documented|established|listed|summari[sz]ed|described|covered)\b/;
+/** How many dated pages a "with dates" done-when takes. */
+export const DATED_MIN = 2;
+
+/** The found pages still in the running that carry a date (their published date, as the page gave it). Pure. */
+export function datedPages(entries: readonly NotebookEntry[]): NotebookEntry[] {
+  return entries.filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut && /^https?:\/\//i.test(e.fingerprint ?? '')
+    && Object.entries(e.data ?? {}).some(([k, v]) => /^(published|date|posted|when)/i.test(k) && (typeof v === 'string' || typeof v === 'number') && !!dateInText(String(v))));
+}
+
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const loose = (t: string) => t.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -5654,12 +5672,16 @@ const loose = (t: string) => t.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(
  * sourced for each"), or one of its checks ("clean title" for "Clean title
  * (VIN)"). Anything else is yours to tick.
  */
-export function criterionLink(nb: Pick<Notebook, 'checks'> & Partial<Pick<Notebook, 'steps'>>, text: string): { kind: 'decide' } | { kind: 'count'; n: number } | { kind: 'source' } | { kind: 'check'; check: string } | { kind: 'written'; what: 'table' | 'steps' | 'text' | 'diagram' | 'any' } | { kind: 'profile'; topics: ProfileTopic[] } | { kind: 'checked' } | undefined {
+export function criterionLink(nb: Pick<Notebook, 'checks'> & Partial<Pick<Notebook, 'steps'>>, text: string): { kind: 'decide' } | { kind: 'count'; n: number } | { kind: 'source' } | { kind: 'check'; check: string } | { kind: 'written'; what: 'table' | 'steps' | 'text' | 'diagram' | 'any' } | { kind: 'profile'; topics: ProfileTopic[] } | { kind: 'checked' } | { kind: 'dated' } | undefined {
   const t = text.toLowerCase();
   const check = nb.checks.find((c) => { const a = loose(c); const b = loose(text); return !!a && !!b && (a === b || a.includes(b) || b.includes(a)); });
   if (check) return { kind: 'check', check };
-  // Who it's about, found with sources ("Their current role and company identified with sources"): the profile step's facts.
-  if ((nb.steps ?? []).some((s) => s.kind === 'profile') && /\b(identified|found|named|learned|known)\b/.test(t) && /\b(sources?|sourced|cited)\b/.test(t)) {
+  // What they said or what happened lately, with dates ("Recent posts and statements cited with dates", "Recent statements
+  // are attributed to him and dated"): the find step's pages that carry a date. Before the profile rule, which "recent" would also match.
+  if ((nb.steps ?? []).some((s) => s.kind === 'find') && DATED_WORDS.test(t) && DATED_THINGS.test(t)) return { kind: 'dated' };
+  // Who it's about, found with sources ("Their current role and company identified with sources", "His current roles and
+  // projects verified with sources", "His current work is described with sources"): the profile step's facts.
+  if ((nb.steps ?? []).some((s) => s.kind === 'profile') && PROFILE_VERBS.test(t) && /\b(sources?|sourced|cited)\b/.test(t)) {
     // Only what it names that a profile learns (role, company, background, recent work, location); anything else is yours to tick.
     const topics = PROFILE_TOPICS.filter((x) => x.words.test(t)).map((x) => x.topic);
     if (topics.length) return { kind: 'profile', topics };
@@ -5702,6 +5724,10 @@ export function criterionMet(nb: Notebook, entries: readonly NotebookEntry[], te
     return sections.some((x) => x.kind === link.what) || (link.what === 'steps' && !!nb.plan?.items.length) || (link.what === 'text' && !!nb.answer?.text);
   }
   if (link.kind === 'profile') return profileGaps(nb, link.topics).length === 0;
+  if (link.kind === 'dated') {
+    const step = nb.steps?.find((s) => s.kind === 'find');
+    return !!step && (step.status === 'done' || step.status === 'met') && datedPages(entries).length >= DATED_MIN;
+  }
   if (link.kind === 'checked') {
     const step = nb.steps?.find((s) => s.kind === 'check');
     return !!step && !step.movedOn && (step.status === 'done' || step.status === 'met');
@@ -5721,7 +5747,7 @@ export function criterionMet(nb: Notebook, entries: readonly NotebookEntry[], te
 /** What a profile done-when can name, and the facts (by key or label) that answer it. */
 export type ProfileTopic = 'role' | 'company' | 'background' | 'recent' | 'location';
 const PROFILE_TOPICS: Array<{ topic: ProfileTopic; words: RegExp; facts: RegExp }> = [
-  { topic: 'role', words: /\b(role|title|position|job)\b/, facts: /^(role|title|position|job)/ },
+  { topic: 'role', words: /\b(roles?|titles?|positions?|jobs?)\b|\bcurrent(ly)? (work|projects?)\b/, facts: /^(role|title|position|job)/ },
   { topic: 'company', words: /\b(company|employer|organi[sz]ation|firm)\b/, facts: /^(company|organi[sz]ation|employer)/ },
   { topic: 'background', words: /\b(background|career|experience|history)\b/, facts: /^(background|career|known[ _]for|experience)/ },
   { topic: 'recent', words: /\brecent\b|\bnews\b|\bnow\b/, facts: /^(recent|news|known[ _]for|latest)/ },
@@ -5780,7 +5806,11 @@ export function profileGaps(nb: Pick<Notebook, 'about' | 'given'>, topics: reado
 }
 
 /** One done-when as a reader needs it: met or not, and why not, in a line. */
-export interface CriterionReport { text: string; met: boolean; why?: string }
+export interface CriterionReport {
+  text: string; met: boolean; why?: string;
+  /** false: its wording is one sua's work can't be read against, so it is the person's to tick; it isn't a sign the work is unfinished. */
+  checkable?: boolean;
+}
 
 /** Each done-when, met or not, and why not (from the same rules that tick them). Pure. */
 export function criteriaReport(nb: Notebook, entries: readonly NotebookEntry[]): CriterionReport[] {
@@ -5788,10 +5818,15 @@ export function criteriaReport(nb: Notebook, entries: readonly NotebookEntry[]):
     if (c.met) return { text: c.text, met: true };
     if (c.held) return { text: c.text, met: false, why: 'you marked it not met' };
     const link = criterionLink(nb, c.text);
-    if (!link) return { text: c.text, met: false, why: 'sua can\'t check this one itself; tick it in sua when it\'s done' };
+    if (!link) return { text: c.text, met: false, checkable: false, why: 'sua can\'t check this one itself; tick it in sua when it\'s done' };
     // Its work meets it now (sua ticks it when a step next ends): it counts as met.
     if (criterionMet(nb, entries, c.text)) return { text: c.text, met: true };
     if (link.kind === 'profile') return { text: c.text, met: false, why: profileGaps(nb, link.topics).join('; ') || 'not found yet' };
+    if (link.kind === 'dated') {
+      const step = nb.steps?.find((s) => s.kind === 'find');
+      const n = datedPages(entries).length;
+      return { text: c.text, met: false, why: step && step.status !== 'done' && step.status !== 'met' ? `the find step is ${step.status}` : `${String(n)} found ${n === 1 ? 'page has' : 'pages have'} a date; it takes ${String(DATED_MIN)}` };
+    }
     if (link.kind === 'checked' || link.kind === 'source') {
       const step = nb.steps?.find((s) => s.kind === (link.kind === 'checked' ? 'check' : 'source'));
       return { text: c.text, met: false, why: step ? `the ${step.kind} step ${step.movedOn ? 'moved on short of its goal' : `is ${step.status}`}${step.note ? ` (${step.note})` : ''}` : `there's no ${link.kind === 'checked' ? 'check' : 'source'} step` };

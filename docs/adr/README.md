@@ -130,6 +130,7 @@ This directory captures the **why** behind architectural choices in
 | [0121](0121-still-working.md) | A follow-up with no news says "still working", with the time | Accepted |
 | [0122](0122-what-a-handoff-packet-says.md) | A handoff packet says what the answer knows | Accepted |
 | [0123](0123-mcp-refresh.md) | Refreshing an answer from Claude updates it in place | Accepted |
+| [0124](0124-done-whens-sua-can-check.md) | Research is complete without the done-whens only a person can tick | Accepted |
 
 ## Template
 
