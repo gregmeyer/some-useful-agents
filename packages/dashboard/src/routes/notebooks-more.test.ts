@@ -1149,6 +1149,27 @@ describe('notebooks asked for over MCP (notebook-create)', () => {
     // Claimed once.
     expect(startQueuedNotebookRequests(ctx)).toHaveLength(0);
 
+    // The update looks again for what the profile missed about their company, with the pages found, before it writes.
+    const asked: Array<Record<string, string>> = [];
+    const wasResearch = ctx.notebookResearchRun;
+    ctx.notebookResearchRun = async (inputs: Record<string, string>) => { asked.push(inputs); return JSON.stringify({ found: { headquarters: { value: 'Seattle, United States', source: 'https://tradewire.example/northwind', quote: 'the Seattle-based startup' } }, not_found: [] }); };
+    try {
+      const gap = s.create({ title: 'Briefing: Sam Ortiz', statement: 'Brief me on Sam Ortiz.' });
+      s.setSteps(gap.id, [{ id: 'find', title: 'Find 3 sources', kind: 'find', target: 3 }, { id: 'write', title: 'Write the talking points', kind: 'write' }]);
+      s.updateStep(gap.id, 'find', { status: 'done', tries: 1 });
+      s.updateStep(gap.id, 'write', { status: 'met', tries: 1 });
+      s.setAbout(gap.id, 'person', { name: 'Sam Ortiz', facts: [{ key: 'role', label: 'Role', value: 'Founder', source: 'https://harbor.example/about' }] });
+      s.setAbout(gap.id, 'company', { name: 'Harbor Labs', facts: [], notFound: ['Headquarters'] });
+      s.upsertOption(gap.id, { title: 'Harbor Labs raises a seed round', body: 'Reporting.', by: 'agent:notebook-finder', fingerprint: 'https://tradewire.example/northwind' });
+      const g2 = requests.create({ refresh: gap.id, origin: 'mcp', key: refreshKey(gap.id) });
+      await Promise.all(startQueuedNotebookRequests(ctx));
+      await waitFor(() => asked.some((i) => /earlier look/.test(i.CONTEXT ?? '')) || requests.get(g2.id)!.phase === 'failed');
+      expect(requests.get(g2.id)!.error).toBeUndefined();
+      await waitFor(() => !!s.get(gap.id)!.about!.company!.facts.length);
+      expect(s.get(gap.id)!.about!.company!.facts[0]).toMatchObject({ key: 'headquarters', value: 'Seattle, United States' });
+      expect(s.get(gap.id)!.about!.company!.notFound).toBeUndefined();
+    } finally { ctx.notebookResearchRun = wasResearch; }
+
     // Nothing has run on it yet: said, and it is left as it was.
     const fresh = s.create({ title: 'Not started', statement: 'x' });
     s.setSteps(fresh.id, [{ id: 'find', title: 'Find', kind: 'find' }]);
