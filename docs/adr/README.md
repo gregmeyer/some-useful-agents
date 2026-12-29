@@ -131,6 +131,7 @@ This directory captures the **why** behind architectural choices in
 | [0122](0122-what-a-handoff-packet-says.md) | A handoff packet says what the answer knows | Accepted |
 | [0123](0123-mcp-refresh.md) | Refreshing an answer from Claude updates it in place | Accepted |
 | [0124](0124-done-whens-sua-can-check.md) | Research is complete without the done-whens only a person can tick | Accepted |
+| [0125](0125-news-events-one-status.md) | A packet's news items are events, and every view gives one status | Accepted |
 
 ## Template
 

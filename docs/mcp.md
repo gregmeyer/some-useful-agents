@@ -236,20 +236,21 @@ Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app a
 - A person briefing is `person-briefing/v1`, with:
   - who the person is, and how sure sua is it's them (`person.identity`): `confirmed` when you gave a page of theirs and sua read it; `likely` when other sites agree, or your question said where they work and the pages found say the same; else `unsure`. The doubt is said there only, never in `background`;
   - `person.linkedin` (a linkedin.com link or absent) and `person.website` (their own site);
-  - their role, whenever it is known, with the pages that state it;
+  - `role.text`: their role alone ("Founder and CEO"), with the pages that state it, and `company` (`name`, `website`, `sources`): where they work, kept apart as a contact record keeps them;
   - facts, each with the full URL of the page that says it, its date and confidence. A fact read from a page you named carries that page. A fact with no page is still a fact: it has `sources: []` and a `basis` saying why ("given by the user, no page");
-  - `recent_news`: the dated pages the answer found, newest first (8 at most), each with `date` (when it was published or happened, as the page says; left out when unknown, never the day sua read it), `retrieved_at`, `source` and `publisher`;
-  - `affiliations`: their other companies, each with their role there and the page that says so;
-  - talking points with what each is based on;
-  - a `background` summary written to stand alone;
+  - `recent_news`: what the answer found with a date, newest first (8 at most), one item an event: pages reporting the same story on the same day are one item, with `source` (the page the others report from) and `sources` (all of them). Each has `summary`, a sentence that stands alone ("On December 18, 2026, GeekWire reported: …"), `text` and `title` as filed, `date` (when it was published or happened, as the page says; left out when unknown, never the day sua read it), `retrieved_at` and `publisher`;
+  - `affiliations`: their other companies (12 at most), each with their role there and the page that says so; `affiliations_complete: false` when the list may be cut short;
+  - talking points: `text` is a note to you, `based_on` why, and `ask` the question in words to say to them;
+  - a `background` summary written to stand alone, which never addresses the person as "you";
   - `gaps`: only what sua looked for and didn't find. Nothing is both a fact and a gap;
-  - every source.
+  - every source, and `sources_detail` (each page with the title and publisher sua filed it under).
 - Any other answer is `answer/v1`: its summary, facts and findings each with their pages, gaps and sources.
 - `status`:
   - `draft` while its work still runs, or a done-when sua can check isn't met, with which ones and why (`unmet`);
   - `answered_with_gaps` when those are all met but something wasn't found;
   - `answered`;
   - `failed` when nothing was written.
+- `sua-show`, `sua-find` and the packet give the same status for a written answer: "answered with gaps" means something looked for wasn't found, and `sua-show` lists it under "Looked for, not found" ([ADR-0125](adr/0125-news-events-one-status.md)).
 - `needs_review`: done-whens sua can't check itself, which are yours to tick in sua. The research is complete without them, so they don't make a packet a draft. `sua-show` lists them apart, as "the user's to tick" ([ADR-0124](adr/0124-done-whens-sua-can-check.md)).
 - Only public web pages are sources, and no email address is ever passed on.
 
