@@ -32,6 +32,11 @@ inputs:
     required: false
     default: "4"
     description: How many talking points to write.
+  FIX:
+    type: string
+    required: false
+    default: ""
+    description: What was wrong with the last try, when this is a second try (empty the first time).
   SHAPE:
     type: string
     required: false
@@ -48,6 +53,7 @@ nodes:
       description: a <briefing>, <answer> or <plan> JSON block
     prompt: |
       What to write: {{inputs.SHAPE}}.
+      {{inputs.FIX}}
 
       The notebook (JSON):
       {{inputs.NOTEBOOK}}

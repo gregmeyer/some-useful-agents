@@ -143,5 +143,12 @@ nodes:
       {"where":"{{inputs.WHERE}}","candidates":[{"title":"one line, under 90 characters: what, where, pay or price","url":"its own page","facts":{"<field key>":"<value>"},"quote":"a short sentence from its page that shows it fits","why":"how it fits, in a few words"}],"near":[{"title":"…","url":"its own page","facts":{},"misses":"which limit and by how much"}],"note":"what you searched and opened, and what you couldn't cover"}
       In "facts", use the field keys above: numbers as plain numbers (no $
       or commas), a span as {"min": 180000, "max": 220000}, links as full
-      https addresses. Empty "candidates" and "near" lists are a fine
+      https addresses. A fact that says what a page reports (its key
+      facts, a summary, what it covers) is read later with no page beside
+      it, so its first sentence stands alone: it names who did or said
+      what ("GeekWire reported that a small group was testing Orbit",
+      "McCann wrote that founders should size a round against
+      milestones"). Never open it with "Published …", "Says …", "The
+      episode notes list …" or "The article describes …"; its date goes
+      in the date field. Empty "candidates" and "near" lists are a fine
       answer when nothing fits.

@@ -1131,6 +1131,7 @@ describe('notebooks asked for over MCP (notebook-create)', () => {
     s.setSteps(nb.id, [{ id: 'find', title: 'Find 3 sources', kind: 'find', target: 3 }, { id: 'write', title: 'Write the talking points', kind: 'write' }]);
     s.updateStep(nb.id, 'find', { status: 'done', tries: 1 });
     s.updateStep(nb.id, 'write', { status: 'met', tries: 1 });
+    s.setAbout(nb.id, 'person', { name: 'Dana Reyes', facts: [{ key: 'role', label: 'Role', value: 'Founder', source: 'https://northwind.example/about' }], affiliations: [{ name: 'Harbor Labs', role: 'Board member' }] });
     const before = s.list({ archived: 'include' }).length;
 
     const r = requests.create({ refresh: nb.id, title: nb.title, origin: 'mcp', key: refreshKey(nb.id) });
@@ -1143,6 +1144,8 @@ describe('notebooks asked for over MCP (notebook-create)', () => {
     expect(s.list({ archived: 'include' })).toHaveLength(before);
     expect(s.get(nb.id)!.archivedAt).toBeUndefined();
     expect(requests.pendingAsks()).toHaveLength(0);
+    // What it knew is kept: a refresh adds to it.
+    expect(s.get(nb.id)!.about!.person).toMatchObject({ facts: [{ key: 'role', value: 'Founder' }], affiliations: [{ name: 'Harbor Labs' }] });
     // Claimed once.
     expect(startQueuedNotebookRequests(ctx)).toHaveLength(0);
 

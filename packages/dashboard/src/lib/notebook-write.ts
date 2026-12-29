@@ -14,7 +14,7 @@
 import { CARRIED_BY } from './notebook-carry.js';
 import { agentForCopy } from './experiment-copy-agent.js';
 import { notebookAffiliations, optionFacets } from './notebook-widgets.js';
-import { NotebookStore, BRIEFING_PARTS, asksForPick, asksForRunbook, answerSubjects, evidenceOrigin, subjectHost, optionLink, type BriefingRules, givenForStep, givenForSteps, openConflicts, cleanBriefing, cleanAnswer, notebookAmounts, cleanPlan, extractTaggedJson, notebookViewData, rankOptions, cleanSiteReview, siteReviewSections, siteNorm, SITE_READ_BY, type Notebook, type NotebookAnswer, type NotebookEntry, type NotebookPick, type NotebookPickOne, type NotebookStep } from '@some-useful-agents/core';
+import { NotebookStore, addressesYou, BRIEFING_PARTS, asksForPick, asksForRunbook, answerSubjects, evidenceOrigin, subjectHost, optionLink, type BriefingRules, givenForStep, givenForSteps, openConflicts, cleanBriefing, cleanAnswer, notebookAmounts, cleanPlan, extractTaggedJson, notebookViewData, rankOptions, cleanSiteReview, siteReviewSections, siteNorm, SITE_READ_BY, type Notebook, type NotebookAnswer, type NotebookEntry, type NotebookPick, type NotebookPickOne, type NotebookStep } from '@some-useful-agents/core';
 import { asksAboutOwnPage, readWithResearch, siteReadGiven } from './notebook-site-read.js';
 import type { getContext } from '../context.js';
 import { runDispatchedAgentToTerminal } from '../routes/inbox-engine.js';
@@ -241,10 +241,24 @@ export async function writeBriefing(ctx: Ctx, store: NotebookStore, notebookId: 
     const block = extractTaggedJson(result, 'briefing');
     let raw: unknown;
     try { raw = block ? JSON.parse(block) : undefined; } catch { raw = undefined; }
-    const briefing = cleanBriefing(raw, ids, NOTEBOOK_WRITER_ID);
+    let briefing = cleanBriefing(raw, ids, NOTEBOOK_WRITER_ID);
     if (!briefing) return [`${NOTEBOOK_WRITER_ID}: no talking points came back`];
+    // A point and its why are notes to the reader about the person: one that speaks to the person ("you urged…")
+    // goes back to the writer once, with that said. Only its question is words to say to them.
+    const spoken = (b: typeof briefing) => (b?.points ?? []).filter((p) => addressesYou(p.text) || addressesYou(p.why ?? ''));
+    let voice = '';
+    if (spoken(briefing).length) {
+      const fix = `This is a second try. In the last one, ${String(spoken(briefing).length)} of the points spoke to the person they are about as "you" in "text" or "why" (for example: "${spoken(briefing)[0]!.text.slice(0, 120)}"). Write them again: "text" and "why" are notes to the reader, so the person is "he", "she", "they" or their name there; only "ask" speaks to them.`;
+      const again = await runWriter(ctx, { ...writerInputs(nb, entries, step), FIX: fix }, onRun, nb.id);
+      const block2 = again.result ? extractTaggedJson(again.result, 'briefing') : undefined;
+      let raw2: unknown;
+      try { raw2 = block2 ? JSON.parse(block2) : undefined; } catch { raw2 = undefined; }
+      const second = cleanBriefing(raw2, ids, NOTEBOOK_WRITER_ID);
+      if (second && spoken(second).length < spoken(briefing).length) briefing = second;
+      voice = spoken(briefing).length ? `; ${String(spoken(briefing).length)} still speak${spoken(briefing).length === 1 ? 's' : ''} to the person as "you" after a second try` : '; rewrote points that spoke to the person as "you"';
+    }
     store.setBriefing(nb.id, briefing);
-    return [`wrote ${String(briefing.points.length)} talking points${briefing.questions.length ? ` and ${String(briefing.questions.length)} questions` : ''}`];
+    return [`wrote ${String(briefing.points.length)} talking points${briefing.questions.length ? ` and ${String(briefing.questions.length)} questions` : ''}${voice}`];
   } catch (err) {
     return [`${NOTEBOOK_WRITER_ID}: ${err instanceof Error ? err.message.slice(0, 120) : 'it failed'}`];
   }
