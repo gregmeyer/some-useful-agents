@@ -13,7 +13,7 @@
  *   Search log (coverage)          | Limits (disagreements flagged)
  */
 import { answerCover, answerDiagramView, type AnswerDiagramView } from './answer-art.js';
-import { kindLine, readerPage, answerConfidence, findingStatus, type FindingTrace, answerSubjects, evidenceOrigin, evidenceQuote, sourceSpread, sourceSpreadCaution, SOURCE_KINDS, type SourceKind, settleFolds, siteGists, withSiteShape, withAnswerNextSlot, withoutDoneWhenPanel } from '@some-useful-agents/core';
+import { hedgedFactValue, readableFactValue, kindLine, readerPage, answerConfidence, findingStatus, type FindingTrace, answerSubjects, evidenceOrigin, evidenceQuote, sourceSpread, sourceSpreadCaution, SOURCE_KINDS, type SourceKind, settleFolds, siteGists, withSiteShape, withAnswerNextSlot, withoutDoneWhenPanel } from '@some-useful-agents/core';
 import { missingExperimentData, rankBy, rankOptions, isRange,
   notebookViewData, notebookLayoutOf, withTldrCardSlot, resolveNotebookLayout, splitNotebookHeader, resolvePointer, type NotebookLayout, type NotebookLayoutFlag, type NotebookLayoutValueKey, cleanData, fieldNumber, validateViewComponents, viewToMessages,
   type Notebook, type NotebookAffiliation, type NotebookEntry, type NotebookField, type NotebookViewHistory, type NotebookViewData,
@@ -570,9 +570,10 @@ function aboutViews(nb: Notebook, photos: ReadonlySet<string>, photoFrom?: (who:
   // Links show on the card, and a pull quote you chose leads the page, so the sheet leaves them out.
   const linkKeys = new Set(['linkedin', 'website', 'company_website', PULL_QUOTE_KEY]);
   const names = [p?.name, c?.name].filter((x): x is string => !!x);
-  const rows = (one: typeof p, who: 'person' | 'company') => (one ? one.facts.filter((f) => !linkKeys.has(f.key)).map((f) => {
+  // Words kept before that only say nothing was learned ("its contents were not supplied") aren't shown as a fact.
+  const rows = (one: typeof p, who: 'person' | 'company') => (one ? one.facts.filter((f) => !linkKeys.has(f.key) && !hedgedFactValue(f.value)).map((f) => {
     const m = marks[`${who}:${f.key}`];
-    return { label: f.label, value: readableNumbers(f.value, f.quote), ...(f.source ? { url: readerPage(f.source) } : f.from ? { from: tidyGiven(f.from, names) } : {}), group: one.name, ...(m ? { mark: m.mark, ...(m.was ? { was: m.was } : {}) } : {}) };
+    return { label: f.label, value: readableNumbers(readableFactValue(f.key, f.value, f.quote), f.quote), ...(f.source ? { url: readerPage(f.source) } : f.from ? { from: tidyGiven(f.from, names) } : {}), group: one.name, ...(m ? { mark: m.mark, ...(m.was ? { was: m.was } : {}) } : {}) };
   }) : []);
   return {
     ...(person ? { person } : {}),

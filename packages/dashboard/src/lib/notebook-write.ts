@@ -302,8 +302,20 @@ export async function strikePoints(ctx: Ctx, store: NotebookStore, notebookId: s
     const block = extractTaggedJson(result, 'briefing');
     let raw: unknown;
     try { raw = block ? JSON.parse(block) : undefined; } catch { raw = undefined; }
-    const fresh = (cleanBriefing(raw, ids, NOTEBOOK_WRITER_ID)?.points ?? []).filter((p) => !keep.some((k) => k.text === p.text) && !texts.includes(p.text)).slice(0, want);
+    const pick = (r: unknown) => (cleanBriefing(r, ids, NOTEBOOK_WRITER_ID)?.points ?? []).filter((p) => !keep.some((k) => k.text === p.text) && !texts.includes(p.text)).slice(0, want);
+    let fresh = pick(raw);
     if (!fresh.length) return [struck, `${NOTEBOOK_WRITER_ID}: no new point came back`];
+    // A new point is a note to the reader too: one that speaks to the person goes back to the writer once.
+    const spoken = (ps: typeof fresh) => ps.filter((p) => addressesYou(p.text) || addressesYou(p.why ?? '')).length;
+    if (spoken(fresh)) {
+      const fix = `This is a second try. The last one spoke to the person the points are about as "you" in "text" or "why" (for example: "${fresh.find((p) => addressesYou(p.text) || addressesYou(p.why ?? ''))!.text.slice(0, 120)}"). "text" and "why" are notes to the reader, so the person is "he", "she", "they" or their name there; only "ask" speaks to them.`;
+      const again = await runWriter(ctx, { ...writerInputs(store.get(nb.id)!, entries, step, { keep: keep.map((p) => p.text), count: want }), FIX: fix }, onRun);
+      const block2 = again.result ? extractTaggedJson(again.result, 'briefing') : undefined;
+      let raw2: unknown;
+      try { raw2 = block2 ? JSON.parse(block2) : undefined; } catch { raw2 = undefined; }
+      const second = pick(raw2);
+      if (second.length && spoken(second) < spoken(fresh)) fresh = second;
+    }
     // Into the places the struck ones had, in what's there now (you may have edited meanwhile).
     const now = store.get(nb.id)?.briefing;
     if (!now) return [struck];
