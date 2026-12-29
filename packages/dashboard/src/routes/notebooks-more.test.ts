@@ -1168,6 +1168,15 @@ describe('notebooks asked for over MCP (notebook-create)', () => {
       await waitFor(() => !!s.get(gap.id)!.about!.company!.facts.length);
       expect(s.get(gap.id)!.about!.company!.facts[0]).toMatchObject({ key: 'headquarters', value: 'Seattle, United States' });
       expect(s.get(gap.id)!.about!.company!.notFound).toBeUndefined();
+      // Search again on its page (and a scheduled search) looks for it too.
+      s.setAbout(gap.id, 'company', { name: 'Harbor Labs', facts: [], notFound: ['Revenue'] });
+      s.upsertOption(gap.id, { title: 'Harbor Labs opens an office', body: 'Reporting.', by: 'agent:notebook-finder', fingerprint: 'https://tradewire.example/office' });
+      const { searchAgain } = await import('../lib/notebook-steps.js');
+      const before = asked.length;
+      await waitFor(() => !ctx.notebookPipelines?.has(gap.id));
+      expect(searchAgain(ctx, gap.id).started).toBe(true);
+      await waitFor(() => asked.slice(before).some((i) => /earlier look/.test(i.CONTEXT ?? '') && /revenue/.test(i.ASK ?? '')));
+      expect(asked.slice(before).some((i) => /revenue/.test(i.ASK ?? ''))).toBe(true);
     } finally { ctx.notebookResearchRun = wasResearch; }
 
     // Nothing has run on it yet: said, and it is left as it was.

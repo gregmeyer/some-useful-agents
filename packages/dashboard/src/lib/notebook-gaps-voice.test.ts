@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { NotebookStore } from '@some-useful-agents/core';
 import { fillProfileGaps } from './notebook-profile.js';
-import { writeBriefing } from './notebook-write.js';
+import { swapTalkingPoint, writeBriefing } from './notebook-write.js';
+import { notebookWidgetData } from './notebook-widgets.js';
 
 const SITE = 'https://www.danareyes.example/about/';
 const WIRE = 'https://tradewire.example/2026/reyes-ceo';
@@ -100,5 +101,39 @@ describe('talking points are notes to the reader: one that speaks to the person 
     const bad = setup();
     const stubborn = async (inputs: Record<string, string>) => points(['You said hiring is hard; has that held up?'], (JSON.parse(inputs.THEMES!) as Array<{ id: string }>).map((t) => t.id));
     expect((await writeBriefing({ notebookStore: bad.s, notebookWriterRun: stubborn } as never, bad.s, bad.id, bad.step))[0]).toBe('wrote 1 talking points; 1 still speaks to the person as "you" after a second try');
+  });
+});
+
+// The same improvements on the answer's own page: Replace on a point, and the fact sheet.
+describe('the answer page gets them too', () => {
+  it('a point written to replace one is voice-checked like the rest', async () => {
+    const s = NotebookStore.fromHandle(new DatabaseSync(':memory:'));
+    const nb = s.create({ title: 'Briefing: Dana Reyes', statement: 'Brief me on Dana Reyes.' });
+    s.setSteps(nb.id, [{ id: 'w', title: 'Write the talking points', kind: 'write' }]);
+    const theme = s.upsertOption(nb.id, { title: 'Pilot enters early testing', body: 'Reporting.', by: 'agent:notebook-finder', fingerprint: 'https://tradewire.example/pilot' }).entry;
+    s.setBriefing(nb.id, { points: [{ text: 'Old point.', why: 'Old.', ask: 'Old?', from: [theme.id] }], questions: [], watch: [], at: '2026-12-28T00:00:00.000Z', by: 'agent:notebook-writer' });
+    const told: Array<Record<string, string>> = [];
+    const writer = async (inputs: Record<string, string>) => {
+      told.push(inputs);
+      const text = inputs.FIX ? 'Ask what she has learned from Pilot’s testers.' : 'You said testers surprised you; how?';
+      return `<briefing>${JSON.stringify({ points: [{ text, why: 'Trade Wire reported a small test group.', ask: 'What surprised you?', from: [theme.id] }], questions: [], watch: [] })}</briefing>`;
+    };
+    await swapTalkingPoint({ notebookStore: s, notebookWriterRun: writer } as never, s, nb.id, s.get(nb.id)!.steps![0]!, 0, 'Old point.');
+    expect(told).toHaveLength(2);
+    expect(told[1]!.FIX).toContain('spoke to the person the points are about as "you"');
+    expect(s.get(nb.id)!.briefing!.points.map((p) => p.text)).toEqual(['Ask what she has learned from Pilot’s testers.']);
+  });
+
+  it('the fact sheet leaves out words that only say nothing was learned, and writes a bare amount as money', () => {
+    const s = NotebookStore.fromHandle(new DatabaseSync(':memory:'));
+    const nb = s.create({ title: 'Briefing: Dana Reyes', statement: 'Brief me on Dana Reyes.' });
+    s.setAbout(nb.id, 'company', { name: 'Northwind Ops', facts: [{ key: 'founded', label: 'Founded', value: '2026', source: WIRE }] });
+    const now = s.get(nb.id)!;
+    // As kept by an earlier version.
+    now.about!.company!.facts.push({ key: 'recent_news', label: 'Recent news', value: 'Release notes were listed; their contents were not supplied.', at: '2026-12-28T00:00:00.000Z' });
+    now.about!.company!.facts.push({ key: 'stage', label: 'Stage', value: 'Its studio had invested more than 1000000 by August 2026.', quote: 'has invested more than $1 million', source: WIRE, at: '2026-12-28T00:00:00.000Z' });
+    const facts = notebookWidgetData(now, []).notebook.facts ?? [];
+    expect(facts.map((f) => f.label)).toEqual(['Founded', 'Stage']);
+    expect(facts[1]!.value).toBe('Its studio had invested more than $1 million by August 2026.');
   });
 });

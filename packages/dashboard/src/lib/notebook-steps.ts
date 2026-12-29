@@ -558,6 +558,12 @@ export function searchAgain(ctx: Ctx, notebookId: string, opts: { stepId?: strin
   const agentId = resolved.agentId;
   const had = store.entries(nb.id, 1000).filter((e) => e.kind === 'option').length;
   inBackground(ctx, 'runAgain', runAgain(ctx, store, nb.id, step, agentId).then(async () => {
+    // What the profile still hasn't found about their company, looked for again with the pages now filed
+    // (as a first run and an update do). None once the budget is spent.
+    if (questionSpend(ctx, store, notebookId) < questionBudget(ctx)) {
+      const filled = await fillProfileGaps(ctx, store, notebookId).catch(() => undefined);
+      if (filled) store.noteRun(notebookId, filled);
+    }
     // A scheduled search that found new ones: the shortlist's write-up is written again so it names them.
     const now = store.get(notebookId);
     const writeup = opts.thenWrite && now ? writeupStep(now) : undefined;
