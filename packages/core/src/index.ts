@@ -693,6 +693,7 @@ export * from './notebook-pictures.js';
 export * from './notebook-handoff.js';
 export * from './notebook-dates.js';
 export * from './sentences.js';
+export * from './person-ask.js';
 export * from './notebook-fact-changes.js';
 export * from './board-review.js';
 export * from './edition-prefs.js';

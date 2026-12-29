@@ -24,7 +24,10 @@ import {
   answerWaiting,
   askKey,
   askUndoBlocked,
+  briefingsForProfile,
+  checkAskPerson,
   checkNotebookRequest,
+  personAsk,
   cleanTag,
   notebookWritten,
   refreshKey,
@@ -142,18 +145,34 @@ export function registerAskTool(server: McpServer, o: AskOptions): void {
         'Start a new sua answer: sua researches the question (finds and checks sources) and writes a checked answer, which takes a few minutes and spends from the question\'s budget. ' +
         'Use it when the user asks you to research something in sua, or to make a new answer. Don\'t use it for questions you can answer in the chat, and never without the user asking. ' +
         'If the user hasn\'t said what to research, ask them for the topic first. Pass the question in the user\'s words. ' +
+        'To brief the user on a person, pass person (their name, plus their LinkedIn profile address and company if the user has them) instead of writing it into the question; sua researches the public web from those. Never pass an email address, calendar details or notes about them. ' +
         'When they want something found to buy ("find me…", "research vintage jerseys") and haven\'t given the limits a buyer needs (size, budget, age or condition, where), ask once for those before calling; if they\'d rather not say, call anyway and tell them what sua assumed (sua-show lists it). When they want sua to choose, say so in the question ("recommend one to buy and a runner-up"). ' +
         'It returns at once with an ID (rq:…) and an undo ID. Then follow it: call sua-show on that ID with wait: 45, say what it has found so far, and repeat until it is written. If an answer already covers the question, nothing is started and the reply names it: use that, or call again with anyway: true.',
       inputSchema: {
-        question: z.string().max(4000).describe(`The question, in the user's words (${String(ASK_MIN)} to ${String(ASK_MAX)} characters).`),
+        question: z.string().max(4000).optional().describe(`The question, in the user's words (${String(ASK_MIN)} to ${String(ASK_MAX)} characters). With a person, it is what the user wants to know about them; leave it out for a standard briefing.`),
+        person: z.object({ name: z.string().max(200), linkedin: z.string().max(300).optional(), company: z.string().max(200).optional() }).passthrough().optional().describe('A person to brief the user on: their name, and their LinkedIn profile address and company when the user has them. Only those three: never an email address, calendar details or notes about how the user knows them. If a briefing on that LinkedIn profile exists, nothing is started and it is named.'),
         title: z.string().max(200).optional().describe('A short title. Leave it out and sua titles it from the question.'),
         tags: z.array(z.string().max(40)).max(ASK_MAX_TAGS).optional().describe('Up to 3 tags to put on it, 1 to 3 plain words each.'),
         anyway: z.boolean().optional().describe('Start it even though an answer already covers the question.'),
       },
       annotations: { openWorldHint: true, destructiveHint: false, idempotentHint: true },
     },
-    async ({ question, title, tags, anyway }) => {
-      const q = question.replace(/\s+/g, ' ').trim();
+    async ({ question, title: givenTitle, tags, anyway, person: rawPerson }) => {
+      // A person: checked (a name, a LinkedIn profile, a company, nothing else), then looked up by profile before anything starts.
+      const person = rawPerson === undefined ? undefined : checkAskPerson(rawPerson);
+      if (person && 'error' in person) return fail(`${person.error} Nothing was saved.`);
+      if (person?.linkedin && !anyway) {
+        const have = briefingsForProfile(o.notebooks.list({ archived: 'include' }), person.linkedin).slice(0, 3);
+        if (have.length) {
+          const lines = have.map((nb) => `${itemId('answer', nb.id)} — ${answerStatus(nb)}${nb.archivedAt ? ' (archived)' : ''}\n${quote(nb.title, 160)}`);
+          return {
+            content: [text([`Nothing started: ${have.length === 1 ? 'a briefing' : 'briefings'} on that LinkedIn profile already ${have.length === 1 ? 'exists' : 'exist'}. Show the user ${have.length === 1 ? 'it' : 'the newest'} (sua-show ${itemId('answer', have[0]!.id)}). To bring it up to date, call sua-refresh with its ID: that updates the same briefing and says what changed. Only if they want a second one, call sua-ask again with anyway: true.`, '', DATA_FENCE, ...lines].join('\n'))],
+            structuredContent: { view: 'list', kind: 'answers', items: have.map((nb) => ({ id: itemId('answer', nb.id), title: clip(nb.title, 160), line: `${answerStatus(nb)}${nb.archivedAt ? ' · archived' : ''}` })) },
+          };
+        }
+      }
+      const title = givenTitle ?? (person ? `Briefing: ${person.name}` : undefined);
+      const q = (person ? personAsk(person, question) : question ?? '').replace(/\s+/g, ' ').trim();
       if (q.length < ASK_MIN) return fail('No question to research. Ask the user what they want sua to look into. Nothing was saved.');
       if (q.length > ASK_MAX) return fail(`That question is ${String(q.length)} characters; the most is ${String(ASK_MAX)}. Shorten it to the question itself. Nothing was saved.`);
       const cleaned: string[] = [];
