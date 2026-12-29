@@ -3331,6 +3331,9 @@ export class NotebookStore {
     const nb = this.mustGet(notebookId);
     const orgF = nb.fields.find((f) => f.role === 'org');
     if (!orgF) return undefined;
+    // Its options are pages, and the organization is who published each (an answer's sources): two
+    // pages from one publisher are two things, however their titles begin.
+    if (/^(publisher|published[ _]by|outlet|author|byline|source)/i.test(orgF.key) || /^(publisher|published by|outlet|author|byline|source)/i.test(orgF.label)) return undefined;
     const lead = (t: string) => t.split(/\s*(?::|\s[-–—]\s|,|\()\s*/)[0] ?? '';
     const own = input.data?.[orgF.key];
     const org = entryKey(typeof own === 'string' && own.trim() ? own : lead(input.title));

@@ -60,7 +60,9 @@ export function extractContent(html: string, opts: { maxChars: number }): Extrac
 
     // Readability mutates the document, so parse it on the live doc.
     try {
-      const article = new Readability(document as unknown as ConstructorParameters<typeof Readability>[0]).parse();
+      // The page's own title (og:title, <title>), not its JSON-LD: a profile page lists the person's
+      // articles there, and Readability would take the first article's headline for the page's title.
+      const article = new Readability(document as unknown as ConstructorParameters<typeof Readability>[0], { disableJSONLD: true }).parse();
       if (article) {
         if (article.title && article.title.trim()) title = article.title.trim();
         if (article.content && article.content.trim()) bodyHtml = article.content;

@@ -94,9 +94,19 @@ nodes:
         a product), use the context and its web address. If you can't tell
         which one a page is about, don't use it.
       - Every answer comes from a page you opened (or from what you were
-        given, above): give its address and a short quote from it. Numbers as plain numbers (no $ or commas), a
-        range as {"min": 50, "max": 200}. When nothing you opened says, put
-        the key under "not_found"; never guess.
+        given, above): give its address and a short quote from it. A value
+        that is only a number is a plain number (no $ or commas), a range
+        {"min": 50, "max": 200}. In a value that is a sentence, write an
+        amount of money as a reader would ("more than $1 million", never
+        "more than 1000000"), and say what a count counts ("24 employees",
+        never "24").
+      - When nothing you opened says, put the key under "not_found"; never
+        guess. A value states something about {{inputs.SUBJECT}}: never
+        write one that says what you weren't given or couldn't open ("its
+        contents were not supplied", "not stated"); that key is
+        "not_found". Never write "I" or "we" in a value: say what the page
+        says, and what it doesn't settle ("whether charging began is not
+        reported"), not what you did.
 
       Reply with only this JSON, on one line, and nothing else:
       {"subject":"{{inputs.SUBJECT}}","found":{"<key>":{"value":"…","source":"https://…","quote":"the words on that page"}},"not_found":["<key>"],"summary":"two or three sentences on what you found, for a reader","note":"what you searched and opened, and what you couldn't cover"}

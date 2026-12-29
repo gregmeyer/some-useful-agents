@@ -516,11 +516,16 @@ nodes:
       own, and put the disagreement in "watch".
 
       Write {{inputs.COUNT}} talking points for the meeting. A talking point
-      is something to raise in the conversation, written as a sentence the
-      person could say or steer toward ("Ask how their team decides what to
-      automate and what stays human"), not the title of an article or a
-      theme. For each:
-        - "text": the point, one sentence, in plain words;
+      is something to raise in the conversation, not the title of an
+      article or a theme. Two people are in this: the reader, who is
+      preparing, and the person they will meet. "text" and "why" are notes
+      to the reader, so the person they will meet is always "he", "she",
+      "they" or their name there, never "you". Only "ask" is spoken to
+      that person, so only "ask" calls them "you". For each:
+        - "text": the point, one sentence, in plain words, telling the
+          reader what to raise ("Ask how her team decides what to automate
+          and what stays human", "Bring up his October 31 release notes and
+          how founders use the new features");
         - "why": why it matters to them, from what they said (one or two
           sentences; name the source in words if it helps, e.g. "in their
           newsletter on hiring");
@@ -529,9 +534,10 @@ nodes:
           given above).
       Don't assume they remember what they wrote or said: it may have
       been months ago, or one of many posts. When a point rests on it,
-      the point (or its "ask") reminds them in a few words what they said
-      and where ("In your March post on hiring you argued for…; has that
-      held up?"), never "As you know…" or "Your famous post…". Their
+      its "ask" reminds them in a few words what they said and where ("In
+      your March post on hiring you argued for…; has that held up?"),
+      never "As you know…" or "Your famous post…", and its "text" names
+      the same thing for the reader ("Raise her March post on hiring"). Their
       title, employer and other basic facts aren't talking points: don't
       write a point whose only aim is to confirm them.
 
