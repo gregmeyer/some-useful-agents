@@ -25,6 +25,8 @@ export interface NotebookRequestInput {
   tags?: string[];
   /** The asked question's key (askKey), so asking the same again finds this request instead of making a second answer. */
   key?: string;
+  /** Several asked for at once (sua-ask with people): the requests made for each, by id. This one is only their group: nothing is made from it. */
+  group?: string[];
   /** Not a new answer: update this one in place (its id), running its done steps again and saying what's new (sua-refresh). */
   refresh?: string;
 }

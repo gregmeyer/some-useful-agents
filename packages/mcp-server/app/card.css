@@ -138,3 +138,5 @@ body {
 .bar-fill { height: 100%; background: var(--sua-teal); }
 .times { margin: 0; font: 500 13px/1.4 var(--font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace); font-variant-numeric: tabular-nums; }
 .step-at { margin: 0; }
+/* A row that only states something (a plan before it starts): nothing to press. */
+.row.plain { cursor: default; }

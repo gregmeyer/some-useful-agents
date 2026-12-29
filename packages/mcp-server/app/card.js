@@ -24,6 +24,7 @@ function render(view) {
   if (view.view === 'thread') return renderThread(view);
   if (view.view === 'option') return renderOption(view);
   if (view.view === 'working') return renderWorking(view);
+  if (view.view === 'plan') return renderPlan(view);
   if (view.view === 'suggest-tags') return renderSuggest(view);
   if (view.view === 'applied') return renderApplied(view);
   if (view.view === 'note') return renderNote(view);
@@ -105,6 +106,20 @@ function renderOption(v) {
   eye.append(document.createTextNode(`Option · ${v.status}${v.part ? ` · ${v.part}` : ''}`));
   root.append(eye, el('h1', 'title', v.title), ...optionParts(v));
   actions(v.link);
+}
+
+/** Several people to brief, before anything starts: who, what would happen for each, and the most it could spend. */
+function renderPlan(v) {
+  root.append(el('div', 'eyebrow', 'sua · before it starts'), el('h1', 'title', v.title));
+  const ul = el('ul', 'rows');
+  for (const it of v.items ?? []) {
+    const li = el('li', '');
+    const row = el('div', 'row plain');
+    row.append(el('span', 'row-title', it.title), el('span', 'row-line', it.line));
+    li.append(row);
+    ul.append(li);
+  }
+  root.append(ul, el('p', 'times', v.budget), el('p', 'muted', 'Nothing has started. Tell Claude to go ahead to start them.'));
 }
 
 /** Still being made, nothing new since the last look: where it is and how long it's been. */
