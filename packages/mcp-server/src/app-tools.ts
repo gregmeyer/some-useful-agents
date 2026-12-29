@@ -14,7 +14,7 @@ import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@model
 import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
 import { CARD_URI, DATA_FENCE, FULL_URI, itemId, itemIdFromLink, optionId, optionParts, parseItemId } from './app-ids.js';
 import { registerAppChangeTools } from './app-changes.js';
-import { registerAskTool, requestState, showRequest } from './app-ask.js';
+import { registerAskTool, requestState, showGroup, showRequest } from './app-ask.js';
 import { registerActTool, registerReplyTool } from './app-reply.js';
 
 export { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId };
@@ -67,6 +67,8 @@ export interface AppToolsOptions {
   requests?: NotebookRequestStore;
   /** Why the person's tool policy won't let Claude start an answer, or undefined when it may. */
   allowAsk?: () => string | undefined;
+  /** What one question may spend (Settings, Usage), for saying a total before several start. */
+  questionBudgetUsd?: () => number;
   /** Why the person's tool policy won't let Claude reply to a thread, or undefined when it may. */
   allowReply?: () => string | undefined;
 }
@@ -259,6 +261,11 @@ export function waitStamp(ref: { kind: string; id: string }, o: Pick<AppToolsOpt
   if (ref.kind === 'request') {
     const req = o.requests?.get(ref.id);
     if (!req || req.cancel || req.phase === 'failed' || req.phase === 'cancelled') return undefined;
+    // A group (several people asked for at once): news from any of them is news; over when none has more coming.
+    if (req.input.group) {
+      const stamps = req.input.group.map((id) => waitStamp({ kind: 'request', id }, o, now));
+      return stamps.some((x) => x !== undefined) ? `gr:${stamps.map((x) => x ?? '-').join('||')}` : undefined;
+    }
     if (req.phase === 'queued' && !o.requests!.watched()) return undefined;
     if (!req.notebookId) return `rq:${req.phase}`;
     nbId = req.notebookId;
@@ -515,6 +522,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
       if (ref.kind === 'request') {
         const req = opts.requests?.get(ref.id);
         if (!req || !opts.requests) return fail(`No asked-for answer ${id}.`);
+        if (req.input.group) return showGroup(req, { notebooks: opts.notebooks, requests: opts.requests, base });
         if (!(wait && req.notebookId && !req.cancel && opts.notebooks.get(req.notebookId))) {
           // Not made yet and nothing new since the last look: say so, with how long it's been.
           const again = sentBefore(session, id, waitStamp(ref, opts)) && !!wait && !req.notebookId && !full && !format;
@@ -759,7 +767,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
     },
   );
 
-  if (opts.batches && opts.requests) registerAskTool(server, { notebooks: opts.notebooks, batches: opts.batches, requests: opts.requests, base, ...(opts.allowAsk ? { allow: opts.allowAsk } : {}) });
+  if (opts.batches && opts.requests) registerAskTool(server, { notebooks: opts.notebooks, batches: opts.batches, requests: opts.requests, base, ...(opts.questionBudgetUsd ? { questionBudgetUsd: opts.questionBudgetUsd } : {}), ...(opts.allowAsk ? { allow: opts.allowAsk } : {}) });
   if (opts.batches && opts.inbox) registerReplyTool(server, { inbox: opts.inbox, batches: opts.batches, base, ...(opts.requests ? { requests: opts.requests } : {}), ...(opts.allowReply ? { allow: opts.allowReply } : {}) });
   // The card's Run and Skip on what a thread proposes: served only where Apply is (a client that draws the card).
   const act = opts.batches && opts.inbox && opts.withApply ? registerActTool(server, { inbox: opts.inbox, batches: opts.batches, ...(opts.requests ? { requests: opts.requests } : {}) }) : undefined;

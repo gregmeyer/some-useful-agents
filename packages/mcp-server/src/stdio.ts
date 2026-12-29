@@ -15,7 +15,7 @@ import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { NotebookStore, InboxStore, McpBatchStore, NotebookRequestStore } from '@some-useful-agents/core';
+import { NotebookStore, InboxStore, McpBatchStore, NotebookRequestStore, perQuestionBudget } from '@some-useful-agents/core';
 import { getUiCapability } from '@modelcontextprotocol/ext-apps/server';
 import { registerAppTools } from './app-tools.js';
 import { APP_INSTRUCTIONS } from './app-ids.js';
@@ -58,7 +58,7 @@ export function stdioDataDirProblem(dataDir: string | undefined): string | undef
  * what it can do, a client that draws no app pages loses Apply and the
  * suggestions it couldn't apply, so nothing it sees saves on its own.
  */
-export function createAppServer(stores: { notebooks: NotebookStore; inbox: InboxStore; batches: McpBatchStore; requests?: NotebookRequestStore; dashboardUrl?: string }): McpServer {
+export function createAppServer(stores: { notebooks: NotebookStore; inbox: InboxStore; batches: McpBatchStore; requests?: NotebookRequestStore; dashboardUrl?: string; questionBudgetUsd?: () => number }): McpServer {
   const s = new McpServer({ name: 'some-useful-agents', version: serverVersion() }, { instructions: APP_INSTRUCTIONS });
   const { apply, suggest, picture, act } = registerAppTools(s, { ...stores, withApply: true });
   s.server.oninitialized = () => {
@@ -86,7 +86,11 @@ export function startStdioServer(options: StdioServerOptions): { close(): Promis
   const batches = McpBatchStore.fromHandle(db);
   const requests = new NotebookRequestStore(db);
   batches.prune();
-  const handle = serveStdio(() => createAppServer({ notebooks, inbox, batches, requests, ...(options.dashboardUrl ? { dashboardUrl: options.dashboardUrl } : {}) }));
+  // What one question may spend, as Settings, Usage has it now (read each time: it can change while this runs).
+  const questionBudgetUsd = () => {
+    try { return perQuestionBudget((JSON.parse(readFileSync(join(options.dataDir, '.sua', 'llm-settings.json'), 'utf8')) as { settings?: { spendLimits?: { perQuestionUsd?: number } } }).settings?.spendLimits); } catch { return perQuestionBudget(undefined); }
+  };
+  const handle = serveStdio(() => createAppServer({ notebooks, inbox, batches, requests, questionBudgetUsd, ...(options.dashboardUrl ? { dashboardUrl: options.dashboardUrl } : {}) }));
   return {
     async close() {
       await handle.close();

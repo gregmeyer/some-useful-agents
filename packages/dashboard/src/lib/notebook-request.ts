@@ -188,6 +188,8 @@ export async function runNotebookRequest(ctx: Ctx, requestId: string): Promise<v
   const req = requests.get(requestId);
   if (!req) return;
   if (req.input.refresh) return runRefresh(ctx, req);
+  // A group of requests (several people asked for at once) is only a handle on them: each is made as its own request.
+  if (req.input.group) { requests.update(requestId, { phase: 'ready', detail: `A group of ${String(req.input.group.length)}.` }); return; }
   const conversationId = openAskConversation(ctx, req);
   let out: { notebook: Notebook } | { error: string };
   try { out = await make(ctx, req, conversationId); } catch (err) { out = { error: err instanceof Error ? err.message : String(err) }; }

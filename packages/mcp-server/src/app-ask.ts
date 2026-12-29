@@ -24,6 +24,8 @@ import {
   answerWaiting,
   askKey,
   askUndoBlocked,
+  perQuestionBudget,
+  type AskPerson,
   briefingsForProfile,
   checkAskPerson,
   checkNotebookRequest,
@@ -45,6 +47,8 @@ export const ASK_MAX = 1000;
 export const ASK_MAX_TAGS = 3;
 
 export interface AskOptions {
+  /** What one question may spend (Settings, Usage); the default when the host can't read it. */
+  questionBudgetUsd?: () => number;
   notebooks: NotebookStore;
   batches: McpBatchStore;
   requests: NotebookRequestStore;
@@ -136,6 +140,98 @@ export function undoAsk(b: McpBatch, o: Pick<AskOptions, 'notebooks' | 'requests
   };
 }
 
+/** The most people one sua-ask takes. */
+export const PEOPLE_MAX = 5;
+const usd = (n: number) => `$${Number.isInteger(n) ? String(n) : n.toFixed(2)}`;
+
+/**
+ * Several people asked for at once. Without `start` nothing is queued: the
+ * reply says who would be briefed, who already has a briefing (it would be
+ * refreshed in place, not made twice) and the most it could spend in all,
+ * for the user to agree to. With `start` each is queued as its own request
+ * (a new briefing, or a refresh), and one more request groups them, so there
+ * is one ID to follow.
+ */
+function askPeople(o: AskOptions, raw: readonly unknown[], opts: { question?: string; start: boolean }) {
+  if (!raw.length) return fail('No people given. Nothing was saved.');
+  if (raw.length > PEOPLE_MAX) return fail(`That is ${String(raw.length)} people; one request takes at most ${String(PEOPLE_MAX)}. Ask the user which ${String(PEOPLE_MAX)} first. Nothing was saved.`);
+  const people: AskPerson[] = [];
+  for (const [i, r] of raw.entries()) {
+    const p = checkAskPerson(r);
+    if ('error' in p) return fail(`Person ${String(i + 1)}: ${p.error} Nothing was saved.`);
+    if (people.some((x) => (x.linkedin && x.linkedin === p.linkedin) || (!x.linkedin && !p.linkedin && x.name.toLowerCase() === p.name.toLowerCase()))) return fail(`Person ${String(i + 1)} (${p.name}) is in the list twice. Nothing was saved.`);
+    people.push(p);
+  }
+  const denied = o.allow?.();
+  if (denied) return fail(`sua's tool policy doesn't let Claude start answers: ${denied} Nothing was saved.`);
+  const all = o.notebooks.list({ archived: 'include' });
+  // Each person: a briefing already on their profile (refreshed, when it can be), or a new one.
+  const plan = people.map((p) => {
+    const have = briefingsForProfile(all, p.linkedin).find((nb) => !nb.archivedAt);
+    const state = have ? answerStatus(have) : undefined;
+    return { p, have, does: !have ? 'new' as const : state === 'researching' ? 'running' as const : notebookWritten(have) ? 'refresh' as const : 'as-is' as const };
+  });
+  const paid = plan.filter((x) => x.does === 'new' || x.does === 'refresh').length;
+  const each = o.questionBudgetUsd?.() ?? perQuestionBudget(undefined);
+  const said = (x: (typeof plan)[number]) => `${x.p.name}${x.p.company ? `, ${x.p.company}` : ''}: ${x.does === 'new' ? 'a new briefing' : x.does === 'refresh' ? `refresh ${itemId('answer', x.have!.id)}` : x.does === 'running' ? `${itemId('answer', x.have!.id)} is being researched now (left as it is)` : `${itemId('answer', x.have!.id)} exists and isn't written yet (left as it is)`}`;
+  const budget = `${String(paid)} to run (${String(plan.filter((x) => x.does === 'new').length)} new, ${String(plan.filter((x) => x.does === 'refresh').length)} refreshed). Each may spend up to ${usd(each)} (the per-question budget in sua's Settings, Usage), so up to ${usd(each * paid)} in all.`;
+  const rows = plan.map((x) => ({ id: x.have ? itemId('answer', x.have.id) : '', title: clip(`${x.p.name}${x.p.company ? `, ${x.p.company}` : ''}`, 160), line: x.does === 'new' ? 'would be a new briefing' : x.does === 'refresh' ? 'would be refreshed' : 'left as it is' }));
+  if (!opts.start) {
+    return {
+      content: [text([`Nothing started yet. ${String(people.length)} ${people.length === 1 ? 'person' : 'people'}; ${budget} Tell the user who and how much, and only when they agree call sua-ask again with the same people and start: true.`, '', DATA_FENCE, ...plan.map((x) => quote(said(x), 240))].join('\n'))],
+      structuredContent: { view: 'plan', title: `${String(people.length)} ${people.length === 1 ? 'person' : 'people'} to brief`, budget: `Up to ${usd(each * paid)} in all (${usd(each)} each, ${String(paid)} to run)`, items: rows },
+    };
+  }
+  if (!paid) return fail(`Nothing to start: ${plan.map(said).join('; ')}.`);
+  const watched = o.requests.watched();
+  const { group, started } = o.batches.transaction(() => {
+    const started: Array<{ name: string; rq: string; undo?: string }> = [];
+    for (const x of plan) {
+      if (x.does === 'new') {
+        const ask = personAsk(x.p, opts.question);
+        const again = o.requests.forKey(askKey(ask));
+        const req = again ?? o.requests.create({ ask: ask.slice(0, 1000), title: `Briefing: ${x.p.name}`.slice(0, 120), start: true, origin: 'mcp', key: askKey(ask) });
+        const batch = again ? o.batches.forRequest(again.id) : o.batches.record('ask', { requestId: req.id });
+        started.push({ name: x.p.name, rq: req.id, ...(batch ? { undo: batch.id } : {}) });
+      } else if (x.does === 'refresh') {
+        const again = o.requests.forKey(refreshKey(x.have!.id));
+        const req = again && again.phase !== 'failed' ? again : o.requests.create({ refresh: x.have!.id, title: x.have!.title.slice(0, 120), origin: 'mcp', key: refreshKey(x.have!.id) });
+        started.push({ name: x.p.name, rq: req.id });
+      }
+    }
+    // The group: only a handle on them. It is never made into anything, so it is ready at once.
+    const group = o.requests.create({ group: started.map((s) => s.rq), title: `Briefings: ${people.map((p) => p.name).join(', ')}`.slice(0, 120), origin: 'mcp' });
+    o.requests.claim(group.id);
+    o.requests.update(group.id, { phase: 'ready', detail: `A group of ${String(started.length)}.` });
+    return { group, started };
+  });
+  const rq = itemId('request', group.id);
+  const undo = started.filter((s) => s.undo);
+  return {
+    content: [text([
+      `Started ${String(started.length)}: ${rq} follows them all. ${budget} ${watched ? `Follow them now: call sua-show ${rq} with wait: 45; it returns as any of them has news, and says where each one is.` : `sua isn't running: they start when it opens (if that's within a day). Check with sua-show ${rq}.`}${undo.length ? ` To undo a new one, sua-undo its ID: ${undo.map((s) => `${s.name} ${s.undo!}`).join('; ')}. A refresh can't be undone.` : ' A refresh can\'t be undone.'}`,
+      '', DATA_FENCE, ...plan.map((x) => quote(said(x), 240)),
+    ].join('\n'))],
+    structuredContent: { view: 'answer', id: rq, title: clip(group.input.title ?? '', 160), link: o.base, status: 'queued', statusLine: clip(`${String(started.length)} started; up to ${usd(each * paid)} in all.`, 200) },
+  };
+}
+
+/** sua-show on a group (several people asked for at once): where each one is, as a list. */
+export function showGroup(req: NotebookRequest, o: Pick<AskOptions, 'notebooks' | 'requests' | 'base'>) {
+  const watched = o.requests.watched();
+  const kids = (req.input.group ?? []).map((id) => o.requests.get(id)).filter((r): r is NotebookRequest => !!r);
+  const rows = kids.map((k) => {
+    const s = requestState(k, o.notebooks, watched);
+    return { id: s.notebookId ? itemId('answer', s.notebookId) : itemId('request', k.id), title: clip(k.input.title || k.input.ask || '', 160), line: `${k.input.refresh ? 'refresh: ' : ''}${s.status}`, status: s.status };
+  });
+  const going = rows.filter((r) => /queued|drafting|researching|not started/.test(r.status)).length;
+  const id = itemId('request', req.id);
+  return {
+    content: [text([`${id}: ${String(rows.length)} briefings, ${going ? `${String(going)} still under way. Tell the user where each is, then call sua-show ${id} again with wait: 45.` : 'all have ended. Show the user each one with sua-show on its ID (format: "handoff" to save it).'}`, '', DATA_FENCE, ...rows.map((r) => `${r.id} — ${r.line}\n${quote(r.title, 160)}`)].join('\n'))],
+    structuredContent: { view: 'list', kind: 'answers', items: rows.map(({ status: _s, ...r }) => r) },
+  };
+}
+
 export function registerAskTool(server: McpServer, o: AskOptions): void {
   server.registerTool(
     'sua-ask',
@@ -145,11 +241,14 @@ export function registerAskTool(server: McpServer, o: AskOptions): void {
         'Start a new sua answer: sua researches the question (finds and checks sources) and writes a checked answer, which takes a few minutes and spends from the question\'s budget. ' +
         'Use it when the user asks you to research something in sua, or to make a new answer. Don\'t use it for questions you can answer in the chat, and never without the user asking. ' +
         'If the user hasn\'t said what to research, ask them for the topic first. Pass the question in the user\'s words. ' +
+        'For several people at once (up to 5), pass people: the first call starts nothing and says the most it could spend in all; tell the user, and call again with start: true only when they agree. It returns one ID that follows them all. ' +
         'To brief the user on a person, pass person (their name, plus their LinkedIn profile address and company if the user has them) instead of writing it into the question; sua researches the public web from those. Never pass an email address, calendar details or notes about them. ' +
         'When they want something found to buy ("find me…", "research vintage jerseys") and haven\'t given the limits a buyer needs (size, budget, age or condition, where), ask once for those before calling; if they\'d rather not say, call anyway and tell them what sua assumed (sua-show lists it). When they want sua to choose, say so in the question ("recommend one to buy and a runner-up"). ' +
         'It returns at once with an ID (rq:…) and an undo ID. Then follow it: call sua-show on that ID with wait: 45, say what it has found so far, and repeat until it is written. If an answer already covers the question, nothing is started and the reply names it: use that, or call again with anyway: true.',
       inputSchema: {
         question: z.string().max(4000).optional().describe(`The question, in the user's words (${String(ASK_MIN)} to ${String(ASK_MAX)} characters). With a person, it is what the user wants to know about them; leave it out for a standard briefing.`),
+        people: z.array(z.object({ name: z.string().max(200), linkedin: z.string().max(300).optional(), company: z.string().max(200).optional() }).passthrough()).max(PEOPLE_MAX + 5).optional().describe(`Up to ${String(PEOPLE_MAX)} people to brief the user on in one go (each as in person). The first call starts nothing: it says who would be briefed, who already has a briefing (it would be refreshed), and the most it could spend in all. Tell the user that, and only when they agree call again with the same people and start: true.`),
+        start: z.boolean().optional().describe('With people: start them, after the user has seen the budget.'),
         person: z.object({ name: z.string().max(200), linkedin: z.string().max(300).optional(), company: z.string().max(200).optional() }).passthrough().optional().describe('A person to brief the user on: their name, and their LinkedIn profile address and company when the user has them. Only those three: never an email address, calendar details or notes about how the user knows them. If a briefing on that LinkedIn profile exists, nothing is started and it is named.'),
         title: z.string().max(200).optional().describe('A short title. Leave it out and sua titles it from the question.'),
         tags: z.array(z.string().max(40)).max(ASK_MAX_TAGS).optional().describe('Up to 3 tags to put on it, 1 to 3 plain words each.'),
@@ -157,7 +256,8 @@ export function registerAskTool(server: McpServer, o: AskOptions): void {
       },
       annotations: { openWorldHint: true, destructiveHint: false, idempotentHint: true },
     },
-    async ({ question, title: givenTitle, tags, anyway, person: rawPerson }) => {
+    async ({ question, title: givenTitle, tags, anyway, person: rawPerson, people: rawPeople, start }) => {
+      if (rawPeople !== undefined) return askPeople(o, rawPeople, { question, start: !!start });
       // A person: checked (a name, a LinkedIn profile, a company, nothing else), then looked up by profile before anything starts.
       const person = rawPerson === undefined ? undefined : checkAskPerson(rawPerson);
       if (person && 'error' in person) return fail(`${person.error} Nothing was saved.`);

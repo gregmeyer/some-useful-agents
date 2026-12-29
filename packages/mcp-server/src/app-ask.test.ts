@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/client';
 import * as core from '@some-useful-agents/core';
 import { createAppServer } from './stdio.js';
 import { DATA_FENCE } from './app-ids.js';
+import { waitStamp } from './app-tools.js';
 // @ts-expect-error: a plain .mjs fixture script, no types.
 import { writeSample } from '../scripts/mcp-sample-data.mjs';
 
@@ -258,6 +259,76 @@ describe('sua-ask: a new answer from Claude (ADR-0115)', () => {
       expect(requests.queued()).toHaveLength(0);
       // Neither a question nor a person.
       expect((await call('sua-ask', {})).isError).toBe(true);
+    });
+  });
+
+  // Preparing for a week of meetings is several people at once. Asked one by one, nothing said what
+  // it would cost in all, and there were five IDs to follow (ADR-0128).
+  describe('several people in one request', () => {
+    const li = (slug: string) => `https://www.linkedin.com/in/${slug}/`;
+    const people = [{ name: 'Dana Reyes', linkedin: li('dana-reyes-example'), company: 'Northwind Ops' }, { name: 'Sam Ortiz', linkedin: li('sam-ortiz-example') }, { name: 'Ada Lin', company: 'Harbor Labs' }];
+    const existing = () => {
+      const nb = notebooks.create({ title: 'Briefing: Sam Ortiz', statement: 'Brief me.', asked: `Brief me on ${li('sam-ortiz-example')}` });
+      notebooks.setSteps(nb.id, [{ id: 'find', title: 'Find', kind: 'find' }, { id: 'write', title: 'Write', kind: 'write' }]);
+      notebooks.updateStep(nb.id, 'find', { status: 'done', tries: 1 });
+      notebooks.updateStep(nb.id, 'write', { status: 'met', tries: 1 });
+      notebooks.setBriefing(nb.id, { points: [{ text: 'Ask about Harbor.', why: 'It is his company.', ask: 'How is it going?', from: [] }], questions: [], watch: [], at: '2026-12-20T10:00:00.000Z', by: 'agent:notebook-writer' });
+      return nb.id;
+    };
+
+    it('the first call starts nothing: it says who, what would happen for each, and the most it could spend in all', async () => {
+      const sam = existing();
+      const out = await call('sua-ask', { people });
+      expect(out.isError).toBeFalsy();
+      expect(out.content[0]!.text).toMatch(/^Nothing started yet\. 3 people; 3 to run \(2 new, 1 refreshed\)\. Each may spend up to \$8 \(the per-question budget in sua's Settings, Usage\), so up to \$24 in all\./);
+      expect(out.content[0]!.text).toContain('call sua-ask again with the same people and start: true');
+      expect(out.content[0]!.text).toContain(`> Sam Ortiz: refresh nb:${sam}`);
+      expect(out.content[0]!.text).toContain('> Dana Reyes, Northwind Ops: a new briefing');
+      expect(out.structuredContent).toMatchObject({ view: 'plan', budget: 'Up to $24 in all ($8 each, 3 to run)', items: [{ line: 'would be a new briefing' }, { id: `nb:${sam}`, line: 'would be refreshed' }, { line: 'would be a new briefing' }] });
+      expect(requests.queued()).toHaveLength(0);
+      expect(requests.pendingAsks()).toHaveLength(0);
+    });
+
+    it('start: true queues each (a new briefing, or a refresh of the one that exists) and returns one ID that follows them all', async () => {
+      const sam = existing();
+      requests.beat();
+      const out = await call('sua-ask', { people, start: true, question: 'What is new since October?' });
+      expect(out.content[0]!.text).toMatch(/^Started 3: rq:\S+ follows them all\. 3 to run \(2 new, 1 refreshed\)\. Each may spend up to \$8 .* so up to \$24 in all\. Follow them now: call sua-show rq:\S+ with wait: 45/);
+      expect(out.content[0]!.text).toMatch(/To undo a new one, sua-undo its ID: Dana Reyes b_\w+; Ada Lin b_\w+\. A refresh can't be undone\./);
+      const group = requests.get(rqOf(out))!;
+      expect(group.phase).toBe('ready');
+      expect(group.input.group).toHaveLength(3);
+      const kids = group.input.group!.map((id) => requests.get(id)!);
+      expect(kids.map((k) => k.input.refresh ?? k.input.ask)).toEqual([`Person briefing: Dana Reyes, Northwind Ops. LinkedIn: ${li('dana-reyes-example')} What is new since October?`, sam, 'Person briefing: Ada Lin, Harbor Labs. What is new since October?']);
+      // The group itself is never made into anything: only its three are queued.
+      expect(requests.queued().map((r) => r.id).sort()).toEqual(group.input.group!.slice().sort());
+      // The same again (a retry) is the same three, not three more.
+      await call('sua-ask', { people, start: true, question: 'What is new since October?' });
+      expect(requests.queued()).toHaveLength(3);
+      // One look says where each is; it is followed until none has more coming.
+      const shown = await call('sua-show', { id: `rq:${group.id}` });
+      expect(shown.content[0]!.text).toMatch(/^rq:\S+: 3 briefings, 3 still under way\./);
+      expect((shown.structuredContent!.items as Array<{ line: string }>).map((i) => i.line)).toEqual(['queued', 'refresh: queued', 'queued']);
+      expect(waitStamp({ kind: 'request', id: group.id }, { notebooks, requests })).toMatch(/^gr:/);
+      // Made and written (here: failed, cancelled, and one made): nothing more is coming.
+      requests.claim(kids[0]!.id); requests.update(kids[0]!.id, { phase: 'failed', detail: 'x', error: 'no' });
+      requests.claim(kids[1]!.id); requests.update(kids[1]!.id, { phase: 'failed', detail: 'x', error: 'no' });
+      const made = make(kids[2]!.id, { running: false });
+      notebooks.setBriefing(made, { points: [{ text: 'Ask.', why: 'Why.', ask: 'How?', from: [] }], questions: [], watch: [], at: '2026-12-29T10:00:00.000Z', by: 'agent:notebook-writer' });
+      notebooks.updateStep(made, 'find', { status: 'done' });
+      expect(waitStamp({ kind: 'request', id: group.id }, { notebooks, requests })).toBeUndefined();
+      const ended = await call('sua-show', { id: `rq:${group.id}`, wait: 30 });
+      expect(ended.content[0]!.text).toMatch(/3 briefings, all have ended\./);
+      expect((ended.structuredContent!.items as Array<{ id: string }>)[2]!.id).toBe(`nb:${made}`);
+    });
+
+    it('refuses more than five, a person twice, and anything that isn\'t a name, a profile or a company; nothing is saved', async () => {
+      const six = Array.from({ length: 6 }, (_, i) => ({ name: `Person ${String(i)}` }));
+      expect((await call('sua-ask', { people: six })).content[0]!.text).toMatch(/That is 6 people; one request takes at most 5\./);
+      expect((await call('sua-ask', { people: [people[0], people[0]] })).content[0]!.text).toMatch(/Person 2 \(Dana Reyes\) is in the list twice/);
+      expect((await call('sua-ask', { people: [{ name: 'Dana Reyes', email: 'dana@northwind.example' }] })).content[0]!.text).toMatch(/Person 1: A person takes only name, linkedin and company/);
+      expect((await call('sua-ask', { people: [] })).isError).toBe(true);
+      expect(requests.queued()).toHaveLength(0);
     });
   });
 });
