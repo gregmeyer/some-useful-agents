@@ -207,4 +207,57 @@ describe('sua-ask: a new answer from Claude (ADR-0115)', () => {
     expect(Date.now() - t0).toBeLessThan(8000);
     expect(out.content[0]!.text).toContain('What they do: A notes app that keeps files on your device.');
   }, 15000);
+
+  // A client that keeps contacts has a name, a LinkedIn address and a company. It wrote them into the
+  // question, and a briefing on the same person was found only if the question's words matched.
+  describe('asking about a person', () => {
+    const LINKEDIN = 'https://www.linkedin.com/in/dana-reyes-example/';
+
+    it('queues a briefing from a name, a LinkedIn profile and a company, with what the user wants to know', async () => {
+      const out = await call('sua-ask', { person: { name: 'Dana Reyes', linkedin: 'linkedin.com/in/Dana-Reyes-Example?utm=x', company: 'Northwind Ops' }, question: 'What has she shipped lately?' });
+      expect(out.isError).toBeFalsy();
+      const req = requests.get(rqOf(out))!;
+      expect(req.input.ask).toBe(`Person briefing: Dana Reyes, Northwind Ops. LinkedIn: ${LINKEDIN} What has she shipped lately?`);
+      expect(req.input.title).toBe('Briefing: Dana Reyes');
+      // No question: a standard briefing.
+      const plain = await call('sua-ask', { person: { name: 'Sam Ortiz' } });
+      expect(requests.get(rqOf(plain))!.input.ask).toBe('Person briefing: Sam Ortiz. What are they working on now, what have they said recently, and what should I talk to them about?');
+    });
+
+    it('a briefing already on that LinkedIn profile is found by the profile, however the address is written; nothing starts', async () => {
+      const named = notebooks.create({ title: 'Briefing: D. Reyes', statement: 'Brief me.', asked: 'Brief me on our ops contact', given: [{ key: 'page', label: 'the page you named, linkedin.com', state: 'given', optional: true, text: `${LINKEDIN}\nDana Reyes` }] });
+      const found = notebooks.create({ title: 'Meeting prep', statement: 'Prepare.', asked: 'Prepare me for Thursday' });
+      notebooks.setAbout(found.id, 'person', { name: 'Dana Reyes', facts: [{ key: 'linkedin', label: 'LinkedIn', value: 'https://linkedin.com/in/dana-reyes-example', source: 'https://northwind.example/about' }] });
+      const other = notebooks.create({ title: 'Briefing: Someone else', statement: 'Brief me.', asked: 'Brief me on https://www.linkedin.com/in/someone-else/' });
+      const out = await call('sua-ask', { person: { name: 'Dana Reyes', linkedin: 'http://uk.linkedin.com/in/DANA-REYES-EXAMPLE/' } });
+      expect(out.content[0]!.text).toMatch(/^Nothing started: briefings on that LinkedIn profile already exist\./);
+      expect(out.content[0]!.text).toContain('call sua-refresh with its ID');
+      const ids = (out.structuredContent!.items as Array<{ id: string }>).map((i) => i.id);
+      expect(ids.sort()).toEqual([`nb:${found.id}`, `nb:${named.id}`].sort());
+      expect(ids).not.toContain(`nb:${other.id}`);
+      expect(requests.queued()).toHaveLength(0);
+      // The user wants a second one anyway.
+      expect((await call('sua-ask', { person: { name: 'Dana Reyes', linkedin: LINKEDIN }, anyway: true })).content[0]!.text).toMatch(/^Started a new answer/);
+      // No profile given: nothing to look up by, so it starts.
+      expect((await call('sua-ask', { person: { name: 'Dana Reyes', company: 'Another Co' } })).content[0]!.text).toMatch(/^Started a new answer/);
+    });
+
+    it('takes only a name, a LinkedIn profile and a company: anything else, or an email address, is refused and nothing is saved', async () => {
+      for (const [person, why] of [
+        [{ name: 'Dana Reyes', email: 'dana@northwind.example' }, /takes only name, linkedin and company; not "email"/],
+        [{ name: 'Dana Reyes', notes: 'met at a conference' }, /not "notes"/],
+        [{ name: 'Dana Reyes dana@northwind.example' }, /has an email address in it/],
+        [{ name: 'Dana Reyes', linkedin: 'https://northwind.example/dana' }, /isn't a LinkedIn profile address/],
+        [{ name: 'D' }, /needs a name/],
+      ] as const) {
+        const out = await call('sua-ask', { person });
+        expect(out.isError, JSON.stringify(person)).toBe(true);
+        expect(out.content[0]!.text).toMatch(why);
+        expect(out.content[0]!.text).toContain('Nothing was saved.');
+      }
+      expect(requests.queued()).toHaveLength(0);
+      // Neither a question nor a person.
+      expect((await call('sua-ask', {})).isError).toBe(true);
+    });
+  });
 });

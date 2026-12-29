@@ -11,5 +11,6 @@ export { answerTiming, leftWords, spanWords, stepTimeRanges } from '../../core/d
 export { formatFieldValue } from '../../core/dist/notebook-field-format.js';
 export { similarNotebooks } from '../../core/dist/notebook-similar.js';
 export { answerPictures, answerPictureBytes } from '../../core/dist/notebook-pictures.js';
+export { briefingsForProfile, checkAskPerson, personAsk } from '../../core/dist/person-ask.js';
 export { factChangesSince } from '../../core/dist/notebook-fact-changes.js';
 export { completedAt, finalStatus, notebookHandoff } from '../../core/dist/notebook-handoff.js';
