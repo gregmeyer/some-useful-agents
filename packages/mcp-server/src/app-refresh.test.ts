@@ -167,6 +167,38 @@ describe('sua-refresh: an answer brought up to date in place (ADR-0123)', () => 
     expect(Date.parse(later.completed!)).toBeGreaterThan(Date.parse(done.completed!));
   });
 
+  it('after a refresh, sua-show gives the facts it changed as data: old and new values, rewordings apart from real changes', async () => {
+    const nb = briefing();
+    const SITE = 'https://www.danareyes.example/about/';
+    notebooks.setAbout(nb.id, 'person', { name: 'Dana Reyes', facts: [{ key: 'role', label: 'Role', value: 'Founder', source: SITE }] }, '2026-12-20T10:00:00.000Z');
+    notebooks.setAbout(nb.id, 'company', { name: 'Northwind Ops', facts: [{ key: 'size', label: 'Size', value: '4', source: SITE }, { key: 'stage', label: 'Stage', value: 'Seed stage; its listed round is a seed round.', source: SITE }] }, '2026-12-20T10:00:00.000Z');
+    // Never refreshed: no changes to report.
+    expect((await call('sua-show', { id: `nb:${nb.id}` })).structuredContent).not.toHaveProperty('refresh');
+    requests.beat();
+    const rq = String((await call('sua-refresh', { id: `nb:${nb.id}` })).structuredContent!.id);
+    requests.claim(rq.slice(3));
+    requests.update(rq.slice(3), { phase: 'ready', detail: 'Refreshing.', notebookId: nb.id });
+    // What the refresh learned.
+    notebooks.setAbout(nb.id, 'company', { name: 'Northwind Ops', facts: [{ key: 'size', label: 'Size', value: '9', source: SITE }, { key: 'stage', label: 'Stage', value: 'Private; seed stage, with one funding round listed.', source: SITE }, { key: 'headquarters', label: 'Headquarters', value: 'Seattle, United States', source: 'https://tradewire.example/northwind' }] });
+    // While it is still under way they are held back: the facts are still moving.
+    expect((await call('sua-show', { id: `nb:${nb.id}` })).structuredContent).not.toHaveProperty('refresh');
+    // sua says it is done.
+    const t = inbox.add({ priority: 'medium', source: 'manual', title: 'Answer: Briefing', body: '(empty)' });
+    notebooks.setConversation(nb.id, t.id);
+    inbox.addResponse(t.id, 'triage', 'Updated **Briefing: Dana Reyes** (Find 3 sources, then Write the talking points).');
+    const done = await call('sua-show', { id: `nb:${nb.id}` });
+    const refresh = done.structuredContent!.refresh as { since: string; facts: Array<{ change: string; key: string; old?: string; new: string; about: string }>; other_companies_added: string[] };
+    expect(refresh.facts.map((f) => [f.change, f.about, f.key])).toEqual([['changed', 'company', 'size'], ['new', 'company', 'headquarters'], ['reworded', 'company', 'stage']]);
+    expect(refresh.facts[0]).toMatchObject({ old: '4 employees', new: '9 employees' });
+    const said = done.content[0]!.text;
+    expect(said).toContain('Facts its last refresh changed (1 changed, 1 new, 1 only reworded; the same as data in structuredContent.refresh):');
+    expect(said).toContain('> Changed: their company\'s Size, "4 employees" → "9 employees"');
+    expect(said).toContain('> Reworded (says the same): their company\'s Stage,');
+    // The handoff packet carries the same.
+    const packet = (await call('sua-show', { id: `nb:${nb.id}`, format: 'handoff' })).structuredContent!.packet as core.PersonBriefingPacket;
+    expect(packet.changes_since_refresh!.facts.map((f) => f.change)).toEqual(['changed', 'new', 'reworded']);
+  });
+
   it('sua-show says what the last refresh changed, from what sua said in the answer\'s conversation', async () => {
     const nb = briefing();
     const t = inbox.add({ priority: 'medium', source: 'manual', title: 'Answer: Briefing', body: '(empty)' });

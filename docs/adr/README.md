@@ -133,6 +133,7 @@ This directory captures the **why** behind architectural choices in
 | [0124](0124-done-whens-sua-can-check.md) | Research is complete without the done-whens only a person can tick | Accepted |
 | [0125](0125-news-events-one-status.md) | A packet's news items are events, and every view gives one status | Accepted |
 | [0126](0126-packet-saved-as-it-is.md) | A packet is saved as it is | Accepted |
+| [0127](0127-refresh-changes-as-data.md) | What a refresh changed is data, and a rewording is told from a change | Accepted |
 
 ## Template
 
