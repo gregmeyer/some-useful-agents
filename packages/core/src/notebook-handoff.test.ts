@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { NotebookStore, aboutFactSources, criteriaReport, criterionLink, criterionMet, datedPages, entryDate, hedgedFactValue, mergeAbout, readableMoney, writeUpSettles } from './notebooks.js';
 import { dateInText } from './notebook-dates.js';
+import { clipWhole, wholeSentences } from './sentences.js';
 import { answerStatus } from './notebook-request.js';
-import { addressesYou, finalStatus, firstSentence, newsSentence, notebookHandoff, isoWithOffset, type PersonBriefingPacket, type AnswerPacket } from './notebook-handoff.js';
+import { addressesYou, finalStatus, firstSentence, newsSentence, notebookHandoff, sameAddressKey, isoWithOffset, type PersonBriefingPacket, type AnswerPacket } from './notebook-handoff.js';
 
 const LINKEDIN = 'https://www.linkedin.com/in/dana-reyes-example/';
 
@@ -283,7 +284,9 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
       const p = notebookHandoff(a.nb, a.entries) as PersonBriefingPacket;
       expect(p.recent_news.find((n) => n.source.includes('reyes-ceo'))).toMatchObject({ date: '2026-05-06', retrieved_at: expect.stringMatching(/^2026-12-2[89]$/) });
       // No date in its words: none given, not the run's.
-      expect(p.recent_news.find((n) => n.source.includes('summit'))).not.toHaveProperty('date');
+      // No date in its words: none given (not the run's), and it is not offered as recent.
+      expect(p.recent_news.find((n) => n.source.includes('summit'))).toBeUndefined();
+      expect(p.earlier_news.find((n) => n.source.includes('summit'))).not.toHaveProperty('date');
     });
 
     it('linkedin holds a linkedin.com link or nothing; their own site has its own field', () => {
@@ -495,6 +498,116 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
       // While a step runs, the words are answerStatus's.
       nb.steps![0]!.status = 'running';
       expect(finalStatus(nb, entries).status).toBe('researching');
+    });
+  });
+
+  // The client saves a packet into a contact record as it is. Four things made that unsafe: a summary cut
+  // off at the 300-character limit ("…according to…"), "What's new" taken from a 13-month-old item, facts
+  // only as one "Label: value" string, and addresses compared letter for letter (ADR-0126).
+  describe('a packet is saved as it is (ADR-0126)', () => {
+    const SITE = 'https://www.danareyes.example/about/';
+    const made = (opts: { summary?: string; news?: Array<[string, string]>; extra?: (s: NotebookStore, id: string) => void } = {}) => {
+      const s = NotebookStore.fromHandle(new DatabaseSync(':memory:'));
+      const nb = s.create({ title: 'Briefing: Dana Reyes', statement: 'Brief me.', asked: `Brief me on Dana Reyes: ${SITE}`, params: [], criteria: [],
+        given: [{ key: 'page', label: 'the page you named, danareyes.example', state: 'given', optional: true, text: `${SITE}\nAbout Dana\n\nI'm the founder and CEO of Northwind Ops.`, read: { summary: 'Her page.', facts: [] } }] });
+      s.setFields(nb.id, [{ key: 'publisher', label: 'Publisher', type: 'text' }, { key: 'key_facts', label: 'Key facts', type: 'text' }, { key: 'published', label: 'Published', type: 'date' }]);
+      s.setSteps(nb.id, [{ id: 's2', title: 'Find sources', kind: 'find', target: 2 }, { id: 's4', title: 'Write the talking points', kind: 'write' }]);
+      s.updateStep(nb.id, 's2', { status: 'done', tries: 1 }, '2026-12-28T23:55:00.000Z');
+      s.updateStep(nb.id, 's4', { status: 'met', tries: 1 }, '2026-12-28T23:57:00.000Z');
+      for (const [i, [day, url]] of (opts.news ?? [['2026-12-18', 'https://tradewire.example/pilot']]).entries()) s.upsertOption(nb.id, { title: `Report ${String(i)}`, body: 'Reporting.', by: 'agent:notebook-finder', fingerprint: url, data: { publisher: 'Trade Wire', key_facts: `Trade Wire reported that Northwind shipped update ${String(i)}.`, published: day } });
+      s.setAbout(nb.id, 'person', { name: 'Dana Reyes', ...(opts.summary ? { summary: opts.summary } : {}), facts: [{ key: 'role', label: 'Role', value: 'Founder and CEO', source: SITE }, { key: 'organization', label: 'Company', value: 'Northwind Ops', source: SITE }, { key: 'location', label: 'Based in', value: 'Portland, United States', source: SITE }] });
+      s.setAbout(nb.id, 'company', { name: 'Northwind Ops', facts: [{ key: 'headquarters', label: 'Headquarters', value: 'Seattle, United States', source: 'https://tradewire.example/pilot' }] });
+      s.setBriefing(nb.id, { points: [{ text: 'Ask what she has learned from Pilot’s testers.', why: 'Trade Wire reported a small test group.', ask: 'What have you learned from testers so far?', from: [] }], questions: [], watch: [], at: '2026-12-28T23:57:09.000Z', by: 'agent:notebook-writer' });
+      opts.extra?.(s, nb.id);
+      return { s, nb: s.get(nb.id)!, entries: s.entries(nb.id, 1000) };
+    };
+    /** Every string in a packet. */
+    const strings = (v: unknown): string[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : []);
+
+    it('a summary kept cut off at the limit never reaches the background: its whole sentences are kept, or the built one', () => {
+      const cut = made();
+      // As an earlier version stored it: cut mid-sentence, with "…".
+      cut.nb.about!.person!.summary = 'Northwind’s Pilot is in early testing. Reyes argued that contact exports make networks harder to move, according to…';
+      const p = notebookHandoff(cut.nb, cut.entries) as PersonBriefingPacket;
+      expect(p.background).toMatch(/^Northwind’s Pilot is in early testing\. What's new:/);
+      expect(p.background).not.toContain('according to');
+      // Nothing whole in it: the built sentence stands in.
+      cut.nb.about!.person!.summary = 'Reyes argued that contact exports make networks harder to move, according to…';
+      expect((notebookHandoff(cut.nb, cut.entries) as PersonBriefingPacket).background).toMatch(/^Dana Reyes is Founder and CEO at Northwind Ops, based in Portland, United States\./);
+      // A fact value cut the same way: its whole sentences; one with none is not passed on.
+      cut.nb.about!.company!.facts.push({ key: 'business_model', label: 'Business model', value: 'It sells subscriptions to operations teams. It also planned a marketplace that would let…', source: SITE, at: '2026-12-28T00:00:00.000Z' });
+      cut.nb.about!.company!.facts.push({ key: 'stage', label: 'Stage', value: 'Its studio had invested an amount that the reports describe only as…', source: SITE, at: '2026-12-28T00:00:00.000Z' });
+      const q = notebookHandoff(cut.nb, cut.entries) as PersonBriefingPacket;
+      expect(q.facts.find((f) => f.key === 'business_model')!.value).toBe('It sells subscriptions to operations teams.');
+      expect(q.facts.some((f) => f.key === 'stage')).toBe(false);
+      for (const str of strings(q)) expect(str, str).not.toMatch(/…$|\.\.\.$/);
+    });
+
+    it('new text is stored in whole sentences: a long first sentence is kept whole, never cut with "…"', () => {
+      const long = `Reyes is building Northwind Ops, an operations co-pilot for early teams, and ${'she argues that hiring a first operations lead is the decision founders most often delay, '.repeat(3)}which she says costs them months.`;
+      expect(long.length).toBeGreaterThan(300);
+      expect(long.length).toBeLessThan(600);
+      const about = mergeAbout(undefined, { name: 'Dana Reyes', summary: `${long} A second sentence follows.`, facts: [{ key: 'background', label: 'Background', value: `First sentence here. ${long}` }] }, '2026-12-28T00:00:00.000Z');
+      expect(about.summary).toBe(long);
+      expect(about.facts[0]!.value).toBe('First sentence here.');
+      expect(clipWhole('One. Two. Three.', 9)).toBe('One. Two.');
+      expect(clipWhole(`${'word '.repeat(200)}end`, 100)).not.toMatch(/…$/);
+      // Short text with no full stop is whole; text near the limit with none was cut.
+      expect(wholeSentences('Founder and CEO')).toBe('Founder and CEO');
+      expect(wholeSentences('Seed stage. 1–10 employees')).toBe('Seed stage. 1–10 employees');
+      expect(wholeSentences(`A whole sentence. ${'and then a very long clause that goes on '.repeat(8)}`)).toBe('A whole sentence.');
+      expect(wholeSentences('Founded by T.A. Reyes in Dec. 2024. It then grew to…')).toBe('Founded by T.A. Reyes in Dec. 2024.');
+    });
+
+    it('"What\'s new" is only from the 12 months before it was completed; older or undated items are kept apart', () => {
+      // Completed 2026-12-28: one item in the window, one 13 months before.
+      const p = notebookHandoff(...Object.values(((m) => ({ nb: m.nb, entries: m.entries }))(made({ news: [['2026-03-02', 'https://tradewire.example/a'], ['2025-11-13', 'https://tradewire.example/b']] }))) as [never, never]) as PersonBriefingPacket;
+      expect(p.recent_news.map((n) => n.date)).toEqual(['2026-03-02']);
+      expect(p.earlier_news.map((n) => n.date)).toEqual(['2025-11-13']);
+      expect(p.background).toContain("What's new: On March 2, 2026, Trade Wire reported that Northwind shipped update 0.");
+      expect(p.sources).toContain('https://tradewire.example/b');
+      // Nothing in the window: said plainly, in the background and in gaps.
+      const old = made({ news: [['2025-11-13', 'https://tradewire.example/b'], ['2024-06-01', 'https://tradewire.example/c']] });
+      const q = notebookHandoff(old.nb, old.entries) as PersonBriefingPacket;
+      expect(q.recent_news).toEqual([]);
+      expect(q.earlier_news).toHaveLength(2);
+      expect(q.background).toContain('No recent news found.');
+      expect(q.background).not.toContain("What's new");
+      expect(q.gaps).toContain('No recent news found.');
+      // A month-only date counts by its month.
+      const month = made({ news: [['December 2025', 'https://tradewire.example/d']] });
+      expect((notebookHandoff(month.nb, month.entries) as PersonBriefingPacket).recent_news.map((n) => n.date)).toEqual(['2025-12']);
+    });
+
+    it('each fact is data: its key, its value and who it is about, beside the words to read', () => {
+      const { nb, entries } = made();
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(p.facts.map((f) => [f.about, f.key, f.value])).toEqual([['person', 'role', 'Founder and CEO'], ['person', 'organization', 'Northwind Ops'], ['person', 'location', 'Portland, United States'], ['company', 'headquarters', 'Seattle, United States']]);
+      for (const f of p.facts) {
+        expect(f.text.endsWith(`: ${f.value!}`)).toBe(true);
+        expect(['person', 'company']).toContain(f.about);
+      }
+      // Where the company is and where she is are two facts, each about its own.
+      expect(p.facts.find((f) => f.key === 'headquarters')).toMatchObject({ about: 'company', text: 'Northwind Ops headquarters: Seattle, United States' });
+    });
+
+    it('two addresses that differ only in encoding or letter case are one source', () => {
+      const { nb, entries } = made({ news: [['2026-12-18', 'https://tradewire.example/posts/Pilot-Launch_OIRv?l=en-GB'], ['2026-12-10', 'https://tradewire.example/caf%C3%A9-notes']],
+        extra: (s, id) => {
+          s.setAbout(id, 'company', { name: 'Northwind Ops', facts: [
+            { key: 'recent_news', label: 'Recent news', value: 'On December 18, 2026, Trade Wire reported that Pilot launched.', source: 'https://tradewire.example/posts/pilot-launch_oirv?l=en-gb' },
+            { key: 'industry', label: 'Industry', value: 'Operations software', source: 'https://tradewire.example/café-notes/' },
+          ] });
+        } });
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      const keys = p.sources.map(sameAddressKey);
+      expect(new Set(keys).size).toBe(keys.length);
+      expect(p.sources.filter((u) => /pilot-launch/i.test(u))).toHaveLength(1);
+      expect(p.sources.filter((u) => /caf/.test(u))).toHaveLength(1);
+      // The fact and its page are one news item, though their addresses are written differently.
+      expect(p.recent_news.filter((n) => n.date === '2026-12-18')).toHaveLength(1);
+      expect(p.sources_detail).toHaveLength(p.sources.length);
+      expect(sameAddressKey('https://A.example/Caf%C3%A9/#top')).toBe(sameAddressKey('https://a.example/café'));
     });
   });
 });

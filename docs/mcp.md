@@ -237,13 +237,13 @@ Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app a
   - who the person is, and how sure sua is it's them (`person.identity`): `confirmed` when you gave a page of theirs and sua read it; `likely` when other sites agree, or your question said where they work and the pages found say the same; else `unsure`. The doubt is said there only, never in `background`;
   - `person.linkedin` (a linkedin.com link or absent) and `person.website` (their own site);
   - `role.text`: their role alone ("Founder and CEO"), with the pages that state it, and `company` (`name`, `website`, `sources`): where they work, kept apart as a contact record keeps them;
-  - facts, each with the full URL of the page that says it, its date and confidence. A fact read from a page you named carries that page. A fact with no page is still a fact: it has `sources: []` and a `basis` saying why ("given by the user, no page");
-  - `recent_news`: what the answer found with a date, newest first (8 at most), one item an event: pages reporting the same story on the same day are one item, with `source` (the page the others report from) and `sources` (all of them). Each has `summary`, a sentence that stands alone ("On December 18, 2026, GeekWire reported: …"), `text` and `title` as filed, `date` (when it was published or happened, as the page says; left out when unknown, never the day sua read it), `retrieved_at` and `publisher`;
+  - facts, each as data (`key` such as `role` or `headquarters`, `value`, and `about`: `person` or `company`) and as words to read (`text`), with the full URL of the page that says it, its date and confidence. A fact read from a page you named carries that page. A fact with no page is still a fact: it has `sources: []` and a `basis` saying why ("given by the user, no page");
+  - `recent_news`: what the answer found dated within the 12 months before it was completed, newest first (8 at most); older or undated items are in `earlier_news` and are never "What's new". One item an event: pages reporting the same story on the same day are one item, with `source` (the page the others report from) and `sources` (all of them). Each has `summary`, a sentence that stands alone ("On December 18, 2026, GeekWire reported: …"), `text` and `title` as filed, `date` (when it was published or happened, as the page says; left out when unknown, never the day sua read it), `retrieved_at` and `publisher`;
   - `affiliations`: their other companies (12 at most), each with their role there and the page that says so; `affiliations_complete: false` when the list may be cut short;
   - talking points: `text` is a note to you, `based_on` why, and `ask` the question in words to say to them;
   - a `background` summary written to stand alone, which never addresses the person as "you";
   - `gaps`: only what sua looked for and didn't find. Nothing is both a fact and a gap;
-  - every source, and `sources_detail` (each page with the title and publisher sua filed it under).
+  - every source, once: two addresses that differ only in percent-encoding or letter case are the same page. And `sources_detail` (each page with the title and publisher sua filed it under).
 - Any other answer is `answer/v1`: its summary, facts and findings each with their pages, gaps and sources.
 - `status`:
   - `draft` while its work still runs, or a done-when sua can check isn't met, with which ones and why (`unmet`);
@@ -252,6 +252,7 @@ Then ask Claude "what's waiting on me in sua?" or "what did my note-taking app a
   - `failed` when nothing was written.
 - `sua-show`, `sua-find` and the packet give the same status for a written answer: "answered with gaps" means something looked for wasn't found, and `sua-show` lists it under "Looked for, not found" ([ADR-0125](adr/0125-news-events-one-status.md)).
 - `needs_review`: done-whens sua can't check itself, which are yours to tick in sua. The research is complete without them, so they don't make a packet a draft. `sua-show` lists them apart, as "the user's to tick" ([ADR-0124](adr/0124-done-whens-sua-can-check.md)).
+- No sentence in a packet is cut off: text kept at a length limit is passed on in whole sentences only, so a packet can be saved as it is ([ADR-0126](adr/0126-packet-saved-as-it-is.md)).
 - Only public web pages are sources, and no email address is ever passed on.
 
 For example, to save a person briefing in a contacts tool: `background` is the note's body, `sources` its sources, and `role.text` the person's role (300 characters at most). The person's address or ID in that tool comes from the tool, not from sua.

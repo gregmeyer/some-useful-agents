@@ -18,6 +18,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { openStoreDb } from './sqlite-open.js';
 import { dateInText } from './notebook-dates.js';
+import { clipWhole } from './sentences.js';
 import { scorecard, scoreCriteria, type Scorecard } from './notebook-scorecard.js';
 import type { Item } from './items/types.js';
 
@@ -310,7 +311,7 @@ export function mergeAbout(was: NotebookAboutOne | undefined, next: { name?: str
     const f = (raw ?? {}) as Partial<Record<keyof NotebookAboutFact, unknown>>;
     const key = typeof f.key === 'string' ? f.key.trim().toLowerCase() : '';
     const quote = typeof f.quote === 'string' && f.quote.trim() ? f.quote.replace(/\s+/g, ' ').trim().slice(0, 300) : undefined;
-    const value = typeof f.value === 'string' || typeof f.value === 'number' ? clipSentences(readableFactValue(key, String(f.value).replace(/\s+/g, ' ').trim(), quote), ABOUT_TEXT_MAX) : '';
+    const value = typeof f.value === 'string' || typeof f.value === 'number' ? clipWhole(readableFactValue(key, String(f.value).replace(/\s+/g, ' ').trim(), quote), ABOUT_TEXT_MAX) : '';
     if (!ABOUT_KEY_RE.test(key) || !value) continue;
     const source = typeof f.source === 'string' && /^https?:\/\//i.test(f.source.trim()) ? f.source.trim().slice(0, 500) : undefined;
     const label = typeof f.label === 'string' && f.label.trim() ? f.label.trim().slice(0, 40) : key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
@@ -323,7 +324,7 @@ export function mergeAbout(was: NotebookAboutOne | undefined, next: { name?: str
     const old = i >= 0 ? facts[i] : undefined;
     // Seen again: when it was first learned stays; a new value keeps the one it replaced.
     // A value kept before it was made readable ("1040000000") is the same fact, not a change.
-    const same = old && lowerTrim(clipSentences(readableFactValue(key, old.value, old.quote), ABOUT_TEXT_MAX)) === lowerTrim(value);
+    const same = old && lowerTrim(clipWhole(readableFactValue(key, old.value, old.quote), ABOUT_TEXT_MAX)) === lowerTrim(value);
     const before = !old ? { firstAt: now }
       : { ...(old.firstAt ? { firstAt: old.firstAt } : {}),
         ...(same ? { ...(old.changedAt ? { changedAt: old.changedAt } : {}), ...(old.was ? { was: old.was } : {}) }
@@ -337,7 +338,7 @@ export function mergeAbout(was: NotebookAboutOne | undefined, next: { name?: str
     .filter((x) => !have.has(x.toLowerCase()) && !have.has(x.toLowerCase().replace(/\s+/g, '_')))
     .slice(0, 12);
   const name = (typeof next.name === 'string' && next.name.trim() ? next.name.trim() : was?.name ?? '').slice(0, 80);
-  const summary = typeof next.summary === 'string' && next.summary.trim() ? clipSentences(readableMoney(next.summary), ABOUT_TEXT_MAX) : was?.summary;
+  const summary = typeof next.summary === 'string' && next.summary.trim() ? clipWhole(readableMoney(next.summary), ABOUT_TEXT_MAX) : was?.summary;
   // A fresh list replaces the old one (a later look is the newer word); none found keeps what was.
   const fresh = firstNamed(cleanCompetitors(next.competitors, name), was?.competitors, now);
   const competitors = fresh.length ? fresh : was?.competitors ?? [];

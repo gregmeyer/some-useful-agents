@@ -25,11 +25,21 @@ import {
 } from './notebooks.js';
 import { answerStatus, notebookWritten } from './notebook-request.js';
 import { dateInText } from './notebook-dates.js';
+import { firstSentence, wholeSentences } from './sentences.js';
+export { firstSentence } from './sentences.js';
 
 export type HandoffStatus = 'answered' | 'answered_with_gaps' | 'draft' | 'failed';
 
 /** `basis`: why a fact has no page (the user gave it, or none was recorded). */
-interface Sourced { text: string; sources: string[]; as_of?: string; confidence?: 'high' | 'medium' | 'low'; basis?: string }
+interface Sourced {
+  /** "Label: value", to read. */
+  text: string;
+  /** The fact as data: its key ("role", "headquarters"), its value as a reader sees it, and who it is about. */
+  key?: string;
+  value?: string;
+  about?: 'person' | 'company';
+  sources: string[]; as_of?: string; confidence?: 'high' | 'medium' | 'low'; basis?: string;
+}
 /** `date`: when it happened or was published (a day, or a month), never when sua read it; that is `retrieved_at`. */
 export interface HandoffNews {
   /** What happened, as the page's notes or the fact say it. */
@@ -65,7 +75,10 @@ export interface PersonBriefingPacket {
   company?: { name: string; website?: string; sources: string[] };
   background: string;
   facts: Sourced[];
+  /** What it found with a date in the 12 months before it was completed, newest first. */
   recent_news: HandoffNews[];
+  /** Dated more than 12 months before, or with no date: never "What's new". */
+  earlier_news: HandoffNews[];
   /** Other companies they have a part in (a board seat, a partnership), each with the page that says so. */
   affiliations: Array<{ name: string; role?: string; sources: string[] }>;
   /** false: the list may be cut short (more were named than sua keeps). */
@@ -111,7 +124,22 @@ const day = (iso: string | undefined) => {
   const d = new Date(t);
   return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const uniq = (xs: Iterable<string>) => [...new Set([...xs].filter(http).map((u) => u.trim()))];
+/**
+ * An address as it is compared: percent-encoding read, letters lower-cased,
+ * no fragment, no trailing slash. Two that differ only in encoding or case
+ * are the same page.
+ */
+export function sameAddressKey(u: string): string {
+  let t = u.trim().replace(/#.*$/, '');
+  try { t = decodeURIComponent(t); } catch { /* a stray % stays as written */ }
+  return t.toLowerCase().replace(/\/+$/, '');
+}
+/** Each address once (by sameAddressKey), as first written. */
+const uniq = (xs: Iterable<string>) => {
+  const seen = new Map<string, string>();
+  for (const u of xs) if (http(u) && !seen.has(sameAddressKey(u))) seen.set(sameAddressKey(u), u.trim());
+  return [...seen.values()];
+};
 
 /** A moment as ISO 8601 with this computer's offset ("2026-12-23T18:00:14-08:00"). */
 export function isoWithOffset(ms: number, offsetMinutes = -new Date(ms).getTimezoneOffset()): string {
@@ -134,11 +162,16 @@ const sentences = (s: string, max: number) => {
   const ends = [...s.slice(0, max).matchAll(/[.!?](?=\s|$)/g)].map((m) => m.index + 1);
   return ends.length ? s.slice(0, ends[ends.length - 1]) : `${s.slice(0, max).replace(/\s+\S*$/, '')}…`;
 };
+/** A page's title as filed, without a trailing "…" a site cut it with. */
+const titleOf = (t: string) => plain(t).slice(0, 200).replace(/\s*(…|\.\.\.)$/, '');
 const isLinkedIn = (u: string) => /(^|\.)linkedin\.com$/.test(host(u));
 const NO_PAGE_GIVEN = 'given by the user, no page';
 const NO_PAGE = 'no page recorded for it';
 /** The most news items a packet carries. */
 const NEWS_MAX = 8;
+/** How far back from when an answer was completed its news counts as recent. */
+const NEWS_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** How many other companies an answer kept before the limit was raised: a list of exactly this many may have been cut. */
 const OLD_AFFILIATIONS_MAX = 6;
 
@@ -156,7 +189,7 @@ function foundNews(entries: readonly NotebookEntry[], fields: Notebook['fields']
     if (!when) continue;
     const text = sentences(plain(str('key_facts') || e.title), 320);
     if (!text) continue;
-    out.push({ text, title: plain(e.title).slice(0, 200), date: when, source: e.fingerprint!.trim(), ...(str('publisher') ? { publisher: plain(str('publisher')).slice(0, 80) } : {}), ...(day(e.createdAt) ? { retrieved_at: day(e.createdAt)! } : {}), said: `${e.title} ${e.body} ${str('key_facts')} ${str('topic')}` });
+    out.push({ text, title: titleOf(e.title), date: when, source: e.fingerprint!.trim(), ...(str('publisher') ? { publisher: plain(str('publisher')).slice(0, 80) } : {}), ...(day(e.createdAt) ? { retrieved_at: day(e.createdAt)! } : {}), said: `${e.title} ${e.body} ${str('key_facts')} ${str('topic')}` });
   }
   return out;
 }
@@ -187,7 +220,7 @@ function newsItems(cands: readonly NewsCandidate[], person: string, company: str
   const pub = (c: NewsCandidate) => (c.publisher ?? '').toLowerCase().replace(/\s*\([^)]*\)/g, '').trim();
   const cites = (a: NewsCandidate, b: NewsCandidate) => { const p = pub(b); return p.length >= 4 && !own(b) && pub(a) !== p && a.said.toLowerCase().includes(p); };
   const same = (a: NewsCandidate, b: NewsCandidate) => {
-    if (a.source === b.source) return true;
+    if (sameAddressKey(a.source) === sameAddressKey(b.source)) return true;
     if (!a.date || !b.date || a.date.length < 10 || b.date.length < 10 || daysApart(a.date, b.date) > 1) return false;
     if (cites(a, b) || cites(b, a)) return true;
     const x = storyWords(`${a.title ?? ''} ${a.text}`, names);
@@ -204,14 +237,14 @@ function newsItems(cands: readonly NewsCandidate[], person: string, company: str
     // The lead: the one the others report from, else one that isn't the person's own post, else the first.
     const lead = g.find((c) => g.some((o) => o !== c && cites(o, c))) ?? g.find((c) => !own(c) && !!c.publisher) ?? g[0]!;
     const rest = g.filter((c) => c !== lead);
-    const kept = lead.publisher ?? rest.map((c) => (c.source === lead.source ? c.publisher : undefined)).find(Boolean);
+    const kept = lead.publisher ?? rest.map((c) => (sameAddressKey(c.source) === sameAddressKey(lead.source) ? c.publisher : undefined)).find(Boolean);
     const publisher = kept ?? siteName(lead.source);
     const theirs = own({ ...lead, publisher }) || (company.length >= 3 && publisher.toLowerCase() === company.toLowerCase());
-    const title = lead.title ?? rest.map((c) => (c.source === lead.source ? c.title : undefined)).find(Boolean);
+    const title = lead.title ?? rest.map((c) => (sameAddressKey(c.source) === sameAddressKey(lead.source) ? c.title : undefined)).find(Boolean);
     const date = lead.date ?? rest.map((c) => c.date).find(Boolean);
     const retrieved = lead.retrieved_at ?? rest.map((c) => c.retrieved_at).find(Boolean);
     // Of the same page, the words that already say when (a fact written as "On May 6, 2026, …") over notes on the page.
-    const text = (g.filter((c) => c.source === lead.source).find((c) => /^(On|In) (the )?[A-Z][a-z]+\.? \d/.test(c.text)) ?? lead).text;
+    const text = wholeSentences((g.filter((c) => sameAddressKey(c.source) === sameAddressKey(lead.source)).find((c) => /^(On|In) (the )?[A-Z][a-z]+\.? \d/.test(c.text)) ?? lead).text) || lead.text;
     return {
       text, summary: newsSentence(text, date, publisher, theirs, !!kept), ...(title ? { title } : {}), ...(date ? { date } : {}),
       source: lead.source, sources: uniq([lead.source, ...rest.map((c) => c.source)]), ...(publisher ? { publisher } : {}), ...(retrieved ? { retrieved_at: retrieved } : {}),
@@ -245,19 +278,6 @@ export function newsSentence(text: string, date: string | undefined, publisher: 
 
 /** A sentence that opens with a name and what it did: "GeekWire reported that", "T.A. Reyes wrote", "Lev published". */
 const SAYS_WHO = /^(?:[A-Z][\w.&'’-]*\s+){1,4}(?:reported|wrote|said|announced|published|posted|launched|unveiled|released|argued|advised|recommended|described|told)\b/;
-/** Shortened words a full stop doesn't end a sentence after. */
-const ABBREVIATION = /(?:\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Inc|Co|Corp|Ltd|Mr|Mrs|Ms|Dr|St|vs|No|approx|est)|\b[A-Z])\.$/;
-/** The first whole sentence: a full stop after "Dec." or an initial ("T.A.") doesn't end it. */
-export function firstSentence(text: string): string {
-  const t = text.trim();
-  for (const m of t.matchAll(/[.!?](?=\s+["“(]?[A-Z0-9]|\s*$)/g)) {
-    const upTo = t.slice(0, m.index + 1);
-    if (m[0] === '.' && ABBREVIATION.test(upTo)) continue;
-    return upTo;
-  }
-  return t;
-}
-
 /** Whether words address someone as "you" (outside anything quoted): a note to the reader about a person never does. */
 export function addressesYou(text: string): boolean {
   return /\b(you|your|yours|you['’](ve|re|d|ll))\b/i.test(text.replace(/["“][^"”]*["”]/g, ' '));
@@ -316,10 +336,13 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     // Words that only say nothing was learned: still to find, not a fact about them.
     if (hedgedFactValue(f.value)) { if (!isNews(f)) gaps.push(`${label}: looked for, not found`); continue; }
     const value = readableFactValue(f.key, f.value, f.quote);
-    if (isNews(f) && sources.length) { cands.push({ text: plain(value), ...(dateInText(f.value) ? { date: dateInText(f.value)! } : {}), source: sources[0]!, ...(day(f.at) ? { retrieved_at: day(f.at)! } : {}), said: value }); continue; }
+    if (isNews(f) && sources.length && wholeSentences(plain(value))) { cands.push({ text: wholeSentences(plain(value)), ...(dateInText(f.value) ? { date: dateInText(f.value)! } : {}), source: sources[0]!, ...(day(f.at) ? { retrieved_at: day(f.at)! } : {}), said: value }); continue; }
     if (isLink(f)) continue;
     // Known without a page (the user said it, or none was kept): still a fact, said to be so. Never a gap.
-    facts.push({ text: plain(`${label}: ${value}`), sources, ...(day(f.at) ? { as_of: day(f.at)! } : {}), confidence: confidenceOf(sources), ...(sources.length ? {} : { basis: f.from ? NO_PAGE_GIVEN : NO_PAGE }) });
+    // A value kept cut off at a limit: its whole sentences only; nothing whole, no fact.
+    const whole = wholeSentences(plain(value));
+    if (!whole) continue;
+    facts.push({ text: `${plain(label)}: ${whole}`, key: f.key, value: whole, about: who, sources, ...(day(f.at) ? { as_of: day(f.at)! } : {}), confidence: confidenceOf(sources), ...(sources.length ? {} : { basis: f.from ? NO_PAGE_GIVEN : NO_PAGE }) });
   }
   const known = new Set([...person.facts.map((f) => f.label.toLowerCase()), ...(company?.facts ?? []).map((f) => `${company!.name} ${f.label}`.toLowerCase())].filter((l) => !gaps.some((g) => g.toLowerCase().startsWith(`${l}:`))));
   for (const nf of [...(person.notFound ?? []), ...(company?.notFound ?? []).map((x) => `${company!.name} ${x.toLowerCase()}`)]) {
@@ -327,7 +350,13 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     gaps.push(`${nf}: looked for, not found`);
   }
   // What it found with a date, newest first: one item an event, however many pages report it.
-  const news = newsItems([...cands, ...foundNews(entries, nb.fields)], person.name, company?.name ?? '').slice(0, NEWS_MAX);
+  // Only the 12 months before it was completed are news: older or undated items are kept apart.
+  const at = completedAt(nb);
+  const cutoff = isoDay((at ? Date.parse(at) : Date.now()) - NEWS_WINDOW_MS);
+  const dated = newsItems([...cands, ...foundNews(entries, nb.fields)], person.name, company?.name ?? '');
+  const inWindow = (n: HandoffNews) => !!n.date && n.date >= cutoff.slice(0, n.date.length);
+  const news = dated.filter(inWindow).slice(0, NEWS_MAX);
+  const earlier = dated.filter((n) => !inWindow(n)).slice(0, NEWS_MAX);
   if (!news.length) gaps.push('No recent news found.');
 
   // Who it is: a page the question named, read, ties these facts to this person.
@@ -357,8 +386,8 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
 
   const points = (nb.briefing?.points ?? []).map((p) => {
     const from = p.from.map((id) => byId.get(id)).find(Boolean);
-    return { text: plain(p.text), based_on: plain(p.why ?? from?.title ?? ''), ...(p.ask ? { ask: plain(p.ask) } : {}) };
-  });
+    return { text: wholeSentences(plain(p.text)), based_on: wholeSentences(plain(p.why ?? from?.title ?? '')), ...(p.ask && wholeSentences(plain(p.ask)) ? { ask: wholeSentences(plain(p.ask)) } : {}) };
+  }).filter((p) => p.text);
 
   const affiliations = (person.affiliations ?? []).map((a) => ({ name: plain(a.name), ...(a.role ? { role: plain(a.role) } : {}), sources: uniq([a.source ?? '']) }));
   // More were named than sua keeps, or it holds exactly what the old limit kept (it may have been cut then).
@@ -368,39 +397,40 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
 
   const where = person.facts.find((f) => /^(location|based)/i.test(f.key))?.value;
   // Stands alone as a note about them: how sure sua is of who they are stays in `person.identity`.
+  // A summary kept cut off at a limit: its whole sentences; none whole, the built sentence instead.
+  const summary = person.summary ? wholeSentences(plain(readableMoney(person.summary).replace(/\s*\(https?:\/\/[^)\s]+\)/g, ''))) : '';
   const background = [
     // A link written into the summary belongs in `sources`, not in a note's words.
-    person.summary ? plain(readableMoney(person.summary).replace(/\s*\(https?:\/\/[^)\s]+\)/g, '')) : `${person.name}${roleAt ? ` is ${roleAt}` : ''}${where ? `, based in ${where}` : ''}.`,
+    summary || `${person.name}${roleAt ? ` is ${roleAt}` : ''}${where ? `, based in ${where}` : ''}.`,
     // Their background, when the summary doesn't already say it.
-    person.summary ? '' : plain(person.facts.find((f) => /^(background|career)/i.test(f.key))?.value ?? ''),
+    summary ? '' : plain(person.facts.find((f) => /^(background|career)/i.test(f.key))?.value ?? ''),
     news.length ? `What's new: ${news[0]!.summary}` : 'No recent news found.',
     toRaise ? `To talk about: ${toRaise.text}` : '',
   ].filter(Boolean).join(' ');
 
   const used = [
-    ...facts.flatMap((f) => f.sources), ...news.flatMap((n) => n.sources), ...role.sources, ...(employer?.sources ?? []), ...identity.sources, ...affiliations.flatMap((a) => a.sources),
+    ...facts.flatMap((f) => f.sources), ...news.flatMap((n) => n.sources), ...earlier.flatMap((n) => n.sources), ...role.sources, ...(employer?.sources ?? []), ...identity.sources, ...affiliations.flatMap((a) => a.sources),
     ...(nb.briefing?.points ?? []).flatMap((p) => p.from.flatMap((id) => entryPage(byId.get(id)))),
   ];
   const { status, unmet, needs_review } = packetStatus(nb, entries, gaps);
-  const at = completedAt(nb);
   // Each page with what sua filed it under, so a title can be checked.
   const filed = new Map<string, HandoffSource>();
   for (const g of (nb.given ?? []).filter((x) => x.state === 'given' && http(x.text?.split('\n')[0]))) {
     const [url, title] = g.text!.split('\n');
-    filed.set(url!.trim(), { url: url!.trim(), ...(title?.trim() ? { title: plain(title).slice(0, 200) } : {}) });
+    filed.set(sameAddressKey(url!), { url: url!.trim(), ...(title?.trim() ? { title: titleOf(title) } : {}) });
   }
   for (const e of entries) {
     if (!http(e.fingerprint) || (e.kind !== 'option' && e.kind !== 'evidence')) continue;
     const d = (e.data ?? {}) as Record<string, unknown>;
     const title = typeof d.page_title === 'string' && d.page_title.trim() ? d.page_title : e.title;
-    filed.set(e.fingerprint!.trim(), { url: e.fingerprint!.trim(), ...(title ? { title: plain(title).slice(0, 200) } : {}), ...(typeof d.publisher === 'string' && d.publisher.trim() ? { publisher: plain(d.publisher).slice(0, 80) } : {}) });
+    filed.set(sameAddressKey(e.fingerprint!), { url: e.fingerprint!.trim(), ...(title ? { title: titleOf(title) } : {}), ...(typeof d.publisher === 'string' && d.publisher.trim() ? { publisher: plain(d.publisher).slice(0, 80) } : {}) });
   }
   const all = uniq(used);
   return {
     schema: 'person-briefing/v1', answer_id: `nb:${nb.id}`, status, ...(at ? { completed_at: at } : {}), ...(unmet ? { unmet } : {}), ...(needs_review ? { needs_review } : {}),
     person: { name: person.name, ...(linkedin ? { linkedin } : {}), ...(website ? { website } : {}), identity },
-    role, ...(employer ? { company: employer } : {}), background, facts, recent_news: news, affiliations, ...(cut ? { affiliations_complete: false } : {}),
-    talking_points: points, gaps, sources: all, sources_detail: all.map((u) => filed.get(u) ?? { url: u }),
+    role, ...(employer ? { company: employer } : {}), background, facts, recent_news: news, earlier_news: earlier, affiliations, ...(cut ? { affiliations_complete: false } : {}),
+    talking_points: points, gaps, sources: all, sources_detail: all.map((u) => filed.get(sameAddressKey(u)) ?? { url: u }),
   };
 }
 
@@ -414,7 +444,9 @@ export function answerHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     if (!f.value?.trim() || /^(website|site|url)$/i.test(f.key)) continue;
     if (hedgedFactValue(f.value)) { gaps.push(`${f.label}: looked for, not found`); continue; }
     const sources = aboutFactSources(nb, f);
-    facts.push({ text: plain(`${f.label}: ${readableFactValue(f.key, f.value, f.quote)}`), sources, ...(day(f.at) ? { as_of: day(f.at)! } : {}), ...(sources.length ? {} : { basis: f.from ? NO_PAGE_GIVEN : NO_PAGE }) });
+    const whole = wholeSentences(plain(readableFactValue(f.key, f.value, f.quote)));
+    if (!whole) continue;
+    facts.push({ text: `${plain(f.label)}: ${whole}`, key: f.key, value: whole, about: 'company', sources, ...(day(f.at) ? { as_of: day(f.at)! } : {}), ...(sources.length ? {} : { basis: f.from ? NO_PAGE_GIVEN : NO_PAGE }) });
   }
   for (const nf of company?.notFound ?? []) if (!gaps.some((g) => g.toLowerCase().startsWith(`${nf.toLowerCase()}:`))) gaps.push(`${nf}: looked for, not found`);
   for (const f of nb.answer?.findings ?? []) {
