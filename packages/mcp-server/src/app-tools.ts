@@ -21,6 +21,7 @@ export { CARD_URI, DATA_FENCE, FULL_URI, itemId, parseItemId };
 import {
   aboutFactSources,
   criteriaReport,
+  finalStatus,
   notebookHandoff,
   notebookWritten,
   answerCitedIds,
@@ -135,7 +136,7 @@ function answerRow(nb: Notebook, notebooks: NotebookStore): FoundItem {
   const sure = sureness(nb, notebooks);
   const tags = notebookTags(nb);
   // Not written as an answer: where it is, with done-whens its work meets counted as met.
-  const status = () => answerStatus({ ...nb, criteria: criteriaReport(nb, notebooks.entries(nb.id, 1000)).map((c) => ({ text: c.text, met: c.met })) });
+  const status = () => finalStatus(nb, notebooks.entries(nb.id, 1000)).status;
   return { id: itemId('answer', nb.id), title: clip(nb.title, 160), line: sure ? sure.word : status(), ...(sure ? { sure: sure.word } : {}), ...(tags.length ? { tags } : {}) };
 }
 
@@ -542,7 +543,10 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const steps = nb.steps ?? [];
         // Waiting on a choice: why, the choices, and the thread they are in (the answer's own status can't see a card left in its thread).
         const waiting = !notebookWritten(nb) ? waitingOf(nb, opts.inbox) : undefined;
-        const state = waiting ? 'waiting on you' : state0;
+        // Written: the same words its handoff packet uses, and what it looked for and didn't find.
+        const final = notebookWritten(nb) ? finalStatus(nb, entries) : undefined;
+        const state = waiting ? 'waiting on you' : final?.status ?? state0;
+        const notFound = final?.gaps ?? [];
         const busy = state === 'researching' || state === 'waiting on you';
         const current = steps.find((st) => st.status === 'running') ?? steps.find((st) => st.status === 'todo');
         const doneSteps = steps.filter((st) => st.status === 'done' || st.status === 'met').length;
@@ -610,7 +614,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
         const head = nb.answer?.text
           ? `Answer ${id}: ${sure!.word}${sure!.why.length ? ` (${sure!.why.join('; ')})` : ''}. Rests on ${String(sources)} ${sources === 1 ? 'source' : 'sources'}. ${String(r.answer!.findings.length)} findings, top ${String(findings.length)} below. Open it: ${link}`
           : notebookWritten(nb)
-            ? `Answer ${id}: ${!unmet.length && state === 'answered with gaps' ? 'answered' : state}${unmet.length ? ` (a draft: ${String(unmet.length)} of ${String(report.length)} done-whens not met, below)` : ''}${yours.length ? ` (its research is complete; ${String(yours.length)} done-${yours.length === 1 ? 'when is' : 'whens are'} the user's to tick, below)` : ''}. Written as ${points.length ? `${String(points.length)} talking points` : nb.plan?.items.length ? 'a plan' : 'a decision'}, below. Open it: ${link}`
+            ? `Answer ${id}: ${state}${unmet.length ? ` (${String(unmet.length)} of ${String(report.length)} done-whens not met, below)` : ''}${notFound.length && !unmet.length ? ` (${String(notFound.length)} ${notFound.length === 1 ? 'thing' : 'things'} looked for and not found, below)` : ''}${yours.length ? ` (its research is complete; ${String(yours.length)} done-${yours.length === 1 ? 'when is' : 'whens are'} the user's to tick, below)` : ''}. Written as ${points.length ? `${String(points.length)} talking points` : nb.plan?.items.length ? 'a plan' : 'a decision'}, below. Open it: ${link}`
             : waiting
               ? `Answer ${id} isn't written yet: waiting on the user (it has not failed). ${waitingHead}${waiting.threadId && !waiting.onPage ? ` The choice is in thread ${itemId('inbox', waiting.threadId)}: call sua-show ${itemId('inbox', waiting.threadId)} to show its card, where the user presses the one they want (you can't press it), or send what they say with sua-reply.` : ` They go on from the answer in sua (the link)${waiting.threadId ? `, or tell sua what to do instead: send their words with sua-reply to ${itemId('inbox', waiting.threadId)}` : ''}.`} Nothing more comes until they choose, so calling again with wait won't bring news. Tell them what it has so far (below), why it stopped, and the choices. Open it: ${link}`
               : `Answer ${id} isn't written yet: ${state === 'failed' ? 'it ended with nothing written (failed)' : state}${progress ? ` (step ${String(Math.min(progress.done + 1, progress.total))} of ${String(progress.total)}: ${progress.step}; last activity ${when(lastAt)})` : ''}.${timing ? ` ${spanWords(timing.elapsedMs)} so far${timing.left ? `; ${leftWords(timing.left)} left (an estimate from past answers here)` : timing.step?.over ? '; this step is taking longer than usual' : ''}.` : ''}${coming ? ` Tell the user what it has so far (below), then call sua-show ${id} again with wait: 45 for the next news.` : ''} Open it: ${link}`;
@@ -644,6 +648,7 @@ export function registerAppTools(server: McpServer, opts: AppToolsOptions): { ap
           ...(waiting ? ['Waiting on the user:', quote(waiting.reason, 400), ...waiting.options.map((o) => quote(`${o.label}: ${o.what}`, 300))] : []),
           ...(stepLines.length ? ['Steps:', ...stepLines.map((l) => quote(l, 200))] : []),
           ...(soFar.length ? [`Found so far (the latest ${String(soFar.length)}; not checked yet; sua-show an op: ID for one's page):`, ...soFar.map((e) => quote(soFarLine(e), 320))] : []),
+          ...(notFound.length && !nb.answer?.text ? ['Looked for, not found:', ...notFound.map((g) => quote(g.replace(/: looked for, not found$/, ''), 200))] : []),
           ...(unmet.length && (notebookWritten(nb) || !busy) ? ['Not met yet:', ...unmet.map((c) => quote(`${c.text}: ${c.why ?? 'not met yet'}`, 300))] : []),
           ...(yours.length && (notebookWritten(nb) || !busy) ? ['The user\'s to tick (sua can\'t check these itself; they don\'t hold the answer up):', ...yours.map((c) => quote(c.text, 300))] : []),
           ...(facts.length ? ['Key facts:', ...facts.slice(0, 10).map((f) => quote(`${f.label}: ${f.value}${full ? (sourcesOf(f).length ? ` (${sourcesOf(f).join(', ')})` : ' (no page for it)') : ''}`, full ? 600 : 240))] : []),

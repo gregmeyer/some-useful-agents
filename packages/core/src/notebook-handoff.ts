@@ -15,6 +15,7 @@
 import {
   aboutFactSources,
   criteriaReport,
+  entryDate,
   hedgedFactValue,
   readableFactValue,
   readableMoney,
@@ -30,7 +31,23 @@ export type HandoffStatus = 'answered' | 'answered_with_gaps' | 'draft' | 'faile
 /** `basis`: why a fact has no page (the user gave it, or none was recorded). */
 interface Sourced { text: string; sources: string[]; as_of?: string; confidence?: 'high' | 'medium' | 'low'; basis?: string }
 /** `date`: when it happened or was published (a day, or a month), never when sua read it; that is `retrieved_at`. */
-export interface HandoffNews { text: string; date?: string; source: string; publisher?: string; retrieved_at?: string }
+export interface HandoffNews {
+  /** What happened, as the page's notes or the fact say it. */
+  text: string;
+  /** One sentence that stands alone: when, who reported or wrote it, and what. */
+  summary: string;
+  /** The page's title, as sua filed it. */
+  title?: string;
+  date?: string;
+  /** The page to cite first: the one the others report from, else the most direct. */
+  source: string;
+  /** Every page on this event, the lead first. */
+  sources: string[];
+  publisher?: string;
+  retrieved_at?: string;
+}
+/** A page a packet cites, with what sua filed it as. */
+export interface HandoffSource { url: string; title?: string; publisher?: string }
 
 export interface PersonBriefingPacket {
   schema: 'person-briefing/v1';
@@ -42,15 +59,23 @@ export interface PersonBriefingPacket {
   /** Done-whens sua can't check itself: the person's to tick. The research is complete without them; they don't make it a draft. */
   needs_review?: Array<{ criterion: string; why: string }>;
   person: { name: string; linkedin?: string; website?: string; identity: { confidence: 'confirmed' | 'likely' | 'unsure'; evidence: string; sources: string[] } };
+  /** Their role alone ("Founder and CEO"); where is in `company`. */
   role: { text: string; sources: string[] };
+  /** Where they work now. */
+  company?: { name: string; website?: string; sources: string[] };
   background: string;
   facts: Sourced[];
   recent_news: HandoffNews[];
   /** Other companies they have a part in (a board seat, a partnership), each with the page that says so. */
   affiliations: Array<{ name: string; role?: string; sources: string[] }>;
-  talking_points: Array<{ text: string; based_on: string }>;
+  /** false: the list may be cut short (more were named than sua keeps). */
+  affiliations_complete?: boolean;
+  /** `text` is a note to the reader; `ask` is the question to put to the person, in words to say to them. */
+  talking_points: Array<{ text: string; based_on: string; ask?: string }>;
   gaps: string[];
   sources: string[];
+  /** The same pages with the title and publisher sua filed each under. */
+  sources_detail: HandoffSource[];
 }
 
 export interface AnswerPacket {
@@ -114,21 +139,128 @@ const NO_PAGE_GIVEN = 'given by the user, no page';
 const NO_PAGE = 'no page recorded for it';
 /** The most news items a packet carries. */
 const NEWS_MAX = 8;
+/** How many other companies an answer kept before the limit was raised: a list of exactly this many may have been cut. */
+const OLD_AFFILIATIONS_MAX = 6;
+
+/** A news item before pages on one event are put together. */
+interface NewsCandidate { text: string; title?: string; date?: string; source: string; publisher?: string; retrieved_at?: string; said: string }
 
 /** The dated pages an answer found (still in the running), as news: what each says, when it was published, where. */
-function foundNews(entries: readonly NotebookEntry[]): HandoffNews[] {
-  const out: HandoffNews[] = [];
+function foundNews(entries: readonly NotebookEntry[], fields: Notebook['fields']): NewsCandidate[] {
+  const out: NewsCandidate[] = [];
   for (const e of entries) {
     if ((e.kind !== 'option' && e.kind !== 'evidence') || e.ruledOut || !http(e.fingerprint)) continue;
     const data = (e.data ?? {}) as Record<string, unknown>;
     const str = (k: string) => (typeof data[k] === 'string' || typeof data[k] === 'number' ? String(data[k]) : '');
-    const when = Object.keys(data).filter((k) => /^(published|date|posted|when)/i.test(k)).map((k) => dateInText(str(k))).find(Boolean);
+    const when = entryDate(e, fields);
     if (!when) continue;
     const text = sentences(plain(str('key_facts') || e.title), 320);
     if (!text) continue;
-    out.push({ text, date: when, source: e.fingerprint!.trim(), ...(str('publisher') ? { publisher: plain(str('publisher')).slice(0, 80) } : {}), ...(day(e.createdAt) ? { retrieved_at: day(e.createdAt)! } : {}) });
+    out.push({ text, title: plain(e.title).slice(0, 200), date: when, source: e.fingerprint!.trim(), ...(str('publisher') ? { publisher: plain(str('publisher')).slice(0, 80) } : {}), ...(day(e.createdAt) ? { retrieved_at: day(e.createdAt)! } : {}), said: `${e.title} ${e.body} ${str('key_facts')} ${str('topic')}` });
   }
   return out;
+}
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** "2026-12-18" → "On December 18, 2026"; "2026-08" → "In August 2026". */
+const whenWords = (date: string) => {
+  const [y, m, d] = date.split('-').map(Number);
+  const month = MONTH_NAMES[(m ?? 1) - 1] ?? '';
+  return d ? `On ${month} ${String(d)}, ${String(y)}` : `In ${month} ${String(y)}`;
+};
+const STORY_STOP = new Set(['that', 'this', 'with', 'from', 'have', 'were', 'their', 'they', 'them', 'said', 'says', 'about', 'also', 'into', 'than', 'then', 'when', 'which', 'while', 'would', 'could', 'after', 'before', 'more', 'most', 'some', 'such', 'only', 'over', 'been', 'being', 'will', 'what', 'whether', 'published', 'reported', 'report', 'reports', 'article', 'based', 'covers', 'coverage', 'dated', 'statement', 'third', 'party', 'independent', 'reporting', 'found', 'search', 'post', 'posts', 'recent']);
+/** The words that tell one story from another: longer words, the person's and company's names aside. */
+const storyWords = (text: string, names: readonly string[]) => new Set(text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w.length >= 4 && !STORY_STOP.has(w) && !names.includes(w)));
+const daysApart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+
+/**
+ * News items from candidates: pages on the same event put together (the
+ * same link; or the same day, give or take one, and either one names the
+ * other's publisher or their words mostly agree), each led by the page the
+ * others report from, else one that isn't the person's own post. Each gets
+ * a sentence that stands alone. Newest first.
+ */
+function newsItems(cands: readonly NewsCandidate[], person: string, company: string): HandoffNews[] {
+  const names = `${person} ${company}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w.length >= 3);
+  const surname = person.toLowerCase().replace(/[^a-z ]+/g, '').trim().split(' ').pop() ?? '';
+  const own = (c: NewsCandidate) => surname.length >= 3 && (c.publisher ?? '').toLowerCase().includes(surname);
+  const pub = (c: NewsCandidate) => (c.publisher ?? '').toLowerCase().replace(/\s*\([^)]*\)/g, '').trim();
+  const cites = (a: NewsCandidate, b: NewsCandidate) => { const p = pub(b); return p.length >= 4 && !own(b) && pub(a) !== p && a.said.toLowerCase().includes(p); };
+  const same = (a: NewsCandidate, b: NewsCandidate) => {
+    if (a.source === b.source) return true;
+    if (!a.date || !b.date || a.date.length < 10 || b.date.length < 10 || daysApart(a.date, b.date) > 1) return false;
+    if (cites(a, b) || cites(b, a)) return true;
+    const x = storyWords(`${a.title ?? ''} ${a.text}`, names);
+    const y = storyWords(`${b.title ?? ''} ${b.text}`, names);
+    const shared = [...x].filter((w) => y.has(w)).length;
+    return shared >= 4 && shared / Math.max(1, Math.min(x.size, y.size)) >= 0.4;
+  };
+  const groups: NewsCandidate[][] = [];
+  for (const c of cands) {
+    const g = groups.find((grp) => grp.some((o) => same(o, c)));
+    if (g) g.push(c); else groups.push([c]);
+  }
+  const items = groups.map((g) => {
+    // The lead: the one the others report from, else one that isn't the person's own post, else the first.
+    const lead = g.find((c) => g.some((o) => o !== c && cites(o, c))) ?? g.find((c) => !own(c) && !!c.publisher) ?? g[0]!;
+    const rest = g.filter((c) => c !== lead);
+    const kept = lead.publisher ?? rest.map((c) => (c.source === lead.source ? c.publisher : undefined)).find(Boolean);
+    const publisher = kept ?? siteName(lead.source);
+    const theirs = own({ ...lead, publisher }) || (company.length >= 3 && publisher.toLowerCase() === company.toLowerCase());
+    const title = lead.title ?? rest.map((c) => (c.source === lead.source ? c.title : undefined)).find(Boolean);
+    const date = lead.date ?? rest.map((c) => c.date).find(Boolean);
+    const retrieved = lead.retrieved_at ?? rest.map((c) => c.retrieved_at).find(Boolean);
+    // Of the same page, the words that already say when (a fact written as "On May 6, 2026, …") over notes on the page.
+    const text = (g.filter((c) => c.source === lead.source).find((c) => /^(On|In) (the )?[A-Z][a-z]+\.? \d/.test(c.text)) ?? lead).text;
+    return {
+      text, summary: newsSentence(text, date, publisher, theirs, !!kept), ...(title ? { title } : {}), ...(date ? { date } : {}),
+      source: lead.source, sources: uniq([lead.source, ...rest.map((c) => c.source)]), ...(publisher ? { publisher } : {}), ...(retrieved ? { retrieved_at: retrieved } : {}),
+    };
+  });
+  return items.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+}
+
+/** A site's name from its address, for a page with no publisher kept ("geekwire.com"). */
+const siteName = (u: string) => host(u);
+
+/**
+ * One sentence that stands alone, from a page's notes: when, who reported
+ * or wrote it, and what. Notes that already open with their date are kept;
+ * a lead-in that only repeats the date ("Published Dec. 18, 2026.") or a
+ * bare verb ("Says …") is dropped.
+ */
+export function newsSentence(text: string, date: string | undefined, publisher: string | undefined, own = false, named = true): string {
+  let t = text.trim().replace(/^published\b[^!?]{0,40}?\d{4}\.\s*/i, '');
+  if (/^(On|In) (the )?[A-Z][a-z]+\.? \d/.test(t)) return firstSentence(t);
+  t = t.replace(/^(it |the (article|post|page|piece|story) )?(says|reports|notes|states|explains)( that)?\s+/i, '');
+  const first = firstSentence(t);
+  const what = first.charAt(0).toUpperCase() + first.slice(1);
+  const when = date ? whenWords(date) : '';
+  // Notes that already open with who did what ("GeekWire reported that …", "Reyes announced that …") only need their date.
+  if (when && SAYS_WHO.test(what)) return `${when}, ${what}`;
+  // A publisher sua kept by name reported or wrote it; a bare site is only where it was read.
+  const lead = publisher && named ? `${when ? `${when}, ` : 'From '}${publisher}${own ? ' wrote' : when ? ' reported' : ''}` : `${when}${publisher ? `${when ? ' ' : 'From '}${when ? `(${publisher})` : publisher}` : ''}`;
+  return lead ? `${lead}: ${what}` : what;
+}
+
+/** A sentence that opens with a name and what it did: "GeekWire reported that", "T.A. Reyes wrote", "Lev published". */
+const SAYS_WHO = /^(?:[A-Z][\w.&'’-]*\s+){1,4}(?:reported|wrote|said|announced|published|posted|launched|unveiled|released|argued|advised|recommended|described|told)\b/;
+/** Shortened words a full stop doesn't end a sentence after. */
+const ABBREVIATION = /(?:\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Inc|Co|Corp|Ltd|Mr|Mrs|Ms|Dr|St|vs|No|approx|est)|\b[A-Z])\.$/;
+/** The first whole sentence: a full stop after "Dec." or an initial ("T.A.") doesn't end it. */
+export function firstSentence(text: string): string {
+  const t = text.trim();
+  for (const m of t.matchAll(/[.!?](?=\s+["“(]?[A-Z0-9]|\s*$)/g)) {
+    const upTo = t.slice(0, m.index + 1);
+    if (m[0] === '.' && ABBREVIATION.test(upTo)) continue;
+    return upTo;
+  }
+  return t;
+}
+
+/** Whether words address someone as "you" (outside anything quoted): a note to the reader about a person never does. */
+export function addressesYou(text: string): boolean {
+  return /\b(you|your|yours|you['’](ve|re|d|ll))\b/i.test(text.replace(/["“][^"”]*["”]/g, ' '));
 }
 
 /**
@@ -136,7 +268,7 @@ function foundNews(entries: readonly NotebookEntry[]): HandoffNews[] {
  * or failed. A done-when sua can't check itself is the person's to tick: it is listed for review, and the research is
  * complete without it.
  */
-function packetStatus(nb: Notebook, entries: readonly NotebookEntry[], gaps: readonly string[]): { status: HandoffStatus; unmet?: Array<{ criterion: string; why: string }>; needs_review?: Array<{ criterion: string; why: string }> } {
+export function packetStatus(nb: Notebook, entries: readonly NotebookEntry[], gaps: readonly string[]): { status: HandoffStatus; unmet?: Array<{ criterion: string; why: string }>; needs_review?: Array<{ criterion: string; why: string }> } {
   const report = criteriaReport(nb, entries);
   const s = answerStatus({ ...nb, criteria: report.map((c) => ({ text: c.text, met: c.met })) });
   const row = (c: (typeof report)[number]) => ({ criterion: c.text, why: c.why ?? 'not met yet' });
@@ -176,7 +308,7 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
   const isNews = (f: NotebookAboutFact) => /^(recent|news|latest)/i.test(f.key) || /^(recent|news|latest)/i.test(f.label);
   const isLink = (f: NotebookAboutFact) => /^(linkedin|website|site|url)$/i.test(f.key) || /^(linkedin|website)$/i.test(f.label);
   const facts: Sourced[] = [];
-  const news: HandoffNews[] = [];
+  const cands: NewsCandidate[] = [];
   for (const [who, f] of [...person.facts.map((x) => ['person', x] as const), ...(company?.facts ?? []).map((x) => ['company', x] as const)]) {
     if (!f.value?.trim()) continue;
     const sources = aboutFactSources(nb, f);
@@ -184,7 +316,7 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     // Words that only say nothing was learned: still to find, not a fact about them.
     if (hedgedFactValue(f.value)) { if (!isNews(f)) gaps.push(`${label}: looked for, not found`); continue; }
     const value = readableFactValue(f.key, f.value, f.quote);
-    if (isNews(f) && sources.length) { news.push({ text: plain(value), ...(dateInText(f.value) ? { date: dateInText(f.value)! } : {}), source: sources[0]!, ...(day(f.at) ? { retrieved_at: day(f.at)! } : {}) }); continue; }
+    if (isNews(f) && sources.length) { cands.push({ text: plain(value), ...(dateInText(f.value) ? { date: dateInText(f.value)! } : {}), source: sources[0]!, ...(day(f.at) ? { retrieved_at: day(f.at)! } : {}), said: value }); continue; }
     if (isLink(f)) continue;
     // Known without a page (the user said it, or none was kept): still a fact, said to be so. Never a gap.
     facts.push({ text: plain(`${label}: ${value}`), sources, ...(day(f.at) ? { as_of: day(f.at)! } : {}), confidence: confidenceOf(sources), ...(sources.length ? {} : { basis: f.from ? NO_PAGE_GIVEN : NO_PAGE }) });
@@ -194,10 +326,8 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     if (/recent news/i.test(nf) || known.has(nf.toLowerCase()) || gaps.some((g) => g.toLowerCase().startsWith(`${nf.toLowerCase()}:`))) continue;
     gaps.push(`${nf}: looked for, not found`);
   }
-  // What it found with a date, newest first: one item a page.
-  for (const n of foundNews(entries)) if (!news.some((x) => x.source === n.source)) news.push(n);
-  news.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
-  news.splice(NEWS_MAX);
+  // What it found with a date, newest first: one item an event, however many pages report it.
+  const news = newsItems([...cands, ...foundNews(entries, nb.fields)], person.name, company?.name ?? '').slice(0, NEWS_MAX);
   if (!news.length) gaps.push('No recent news found.');
 
   // Who it is: a page the question named, read, ties these facts to this person.
@@ -218,37 +348,59 @@ export function personHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
 
   // Their role, whenever it is known: how sure it is this person is said in `identity`, not by leaving this blank.
   const roleFact = person.facts.find((f) => (/^(role|title|position)/i.test(f.key) || /^(role|title|position)/i.test(f.label)) && !hedgedFactValue(f.value));
-  const role = roleFact?.value
-    ? { text: plain(`${roleFact.value}${orgFact?.value && !roleFact.value.toLowerCase().includes(orgFact.value.toLowerCase()) ? ` at ${orgFact.value}` : ''}`).slice(0, 300), sources: uniq([...aboutFactSources(nb, roleFact), ...(orgFact ? aboutFactSources(nb, orgFact) : [])]) }
-    : { text: '', sources: [] };
+  // The role alone, as a contact record keeps it; where is `company`.
+  const role = roleFact?.value ? { text: plain(roleFact.value).slice(0, 300), sources: uniq(aboutFactSources(nb, roleFact)) } : { text: '', sources: [] };
+  const orgName = orgFact?.value && !hedgedFactValue(orgFact.value) ? plain(orgFact.value).slice(0, 120) : '';
+  const orgSite = linkOf(/^company_website$/i) ?? (company?.facts ?? []).map((f) => (/^website$/i.test(f.key) ? f.value.trim() : '')).find(http);
+  const employer = orgName ? { name: orgName, ...(orgSite ? { website: orgSite } : {}), sources: uniq(aboutFactSources(nb, orgFact!)) } : undefined;
+  const roleAt = role.text ? `${role.text}${employer && !role.text.toLowerCase().includes(employer.name.toLowerCase()) ? ` at ${employer.name}` : ''}` : '';
 
   const points = (nb.briefing?.points ?? []).map((p) => {
     const from = p.from.map((id) => byId.get(id)).find(Boolean);
-    return { text: plain(p.text), based_on: plain(p.why ?? from?.title ?? '') };
+    return { text: plain(p.text), based_on: plain(p.why ?? from?.title ?? ''), ...(p.ask ? { ask: plain(p.ask) } : {}) };
   });
 
   const affiliations = (person.affiliations ?? []).map((a) => ({ name: plain(a.name), ...(a.role ? { role: plain(a.role) } : {}), sources: uniq([a.source ?? '']) }));
+  // More were named than sua keeps, or it holds exactly what the old limit kept (it may have been cut then).
+  const cut = !!person.affiliationsCut || affiliations.length === OLD_AFFILIATIONS_MAX;
+  // A note to the reader, never words spoken to the person: a point that says "you" stays out of the background.
+  const toRaise = points.find((p) => !addressesYou(p.text));
 
   const where = person.facts.find((f) => /^(location|based)/i.test(f.key))?.value;
   // Stands alone as a note about them: how sure sua is of who they are stays in `person.identity`.
   const background = [
-    person.summary ? plain(readableMoney(person.summary)) : `${person.name}${role.text ? ` is ${role.text}` : ''}${where ? `, based in ${where}` : ''}.`,
+    // A link written into the summary belongs in `sources`, not in a note's words.
+    person.summary ? plain(readableMoney(person.summary).replace(/\s*\(https?:\/\/[^)\s]+\)/g, '')) : `${person.name}${roleAt ? ` is ${roleAt}` : ''}${where ? `, based in ${where}` : ''}.`,
     // Their background, when the summary doesn't already say it.
     person.summary ? '' : plain(person.facts.find((f) => /^(background|career)/i.test(f.key))?.value ?? ''),
-    news.length ? `What's new: ${news[0]!.text}` : 'No recent news found.',
-    points.length ? `To talk about: ${points[0]!.text}` : '',
+    news.length ? `What's new: ${news[0]!.summary}` : 'No recent news found.',
+    toRaise ? `To talk about: ${toRaise.text}` : '',
   ].filter(Boolean).join(' ');
 
   const used = [
-    ...facts.flatMap((f) => f.sources), ...news.map((n) => n.source), ...role.sources, ...identity.sources, ...affiliations.flatMap((a) => a.sources),
+    ...facts.flatMap((f) => f.sources), ...news.flatMap((n) => n.sources), ...role.sources, ...(employer?.sources ?? []), ...identity.sources, ...affiliations.flatMap((a) => a.sources),
     ...(nb.briefing?.points ?? []).flatMap((p) => p.from.flatMap((id) => entryPage(byId.get(id)))),
   ];
   const { status, unmet, needs_review } = packetStatus(nb, entries, gaps);
   const at = completedAt(nb);
+  // Each page with what sua filed it under, so a title can be checked.
+  const filed = new Map<string, HandoffSource>();
+  for (const g of (nb.given ?? []).filter((x) => x.state === 'given' && http(x.text?.split('\n')[0]))) {
+    const [url, title] = g.text!.split('\n');
+    filed.set(url!.trim(), { url: url!.trim(), ...(title?.trim() ? { title: plain(title).slice(0, 200) } : {}) });
+  }
+  for (const e of entries) {
+    if (!http(e.fingerprint) || (e.kind !== 'option' && e.kind !== 'evidence')) continue;
+    const d = (e.data ?? {}) as Record<string, unknown>;
+    const title = typeof d.page_title === 'string' && d.page_title.trim() ? d.page_title : e.title;
+    filed.set(e.fingerprint!.trim(), { url: e.fingerprint!.trim(), ...(title ? { title: plain(title).slice(0, 200) } : {}), ...(typeof d.publisher === 'string' && d.publisher.trim() ? { publisher: plain(d.publisher).slice(0, 80) } : {}) });
+  }
+  const all = uniq(used);
   return {
     schema: 'person-briefing/v1', answer_id: `nb:${nb.id}`, status, ...(at ? { completed_at: at } : {}), ...(unmet ? { unmet } : {}), ...(needs_review ? { needs_review } : {}),
     person: { name: person.name, ...(linkedin ? { linkedin } : {}), ...(website ? { website } : {}), identity },
-    role, background, facts, recent_news: news, affiliations, talking_points: points, gaps, sources: uniq(used),
+    role, ...(employer ? { company: employer } : {}), background, facts, recent_news: news, affiliations, ...(cut ? { affiliations_complete: false } : {}),
+    talking_points: points, gaps, sources: all, sources_detail: all.map((u) => filed.get(u) ?? { url: u }),
   };
 }
 
@@ -297,6 +449,20 @@ export function answerHandoff(nb: Notebook, entries: readonly NotebookEntry[]): 
     title: plain(nb.title), ...(nb.asked || nb.answer?.question ? { question: plain(nb.asked ?? nb.answer!.question!) } : {}),
     summary, facts, gaps, sources: uniq(facts.flatMap((f) => f.sources)),
   };
+}
+
+/**
+ * Where an answer stands, in the words every view uses: while its work runs,
+ * as `answerStatus` says; once it's written, as its packet says ("answered",
+ * "answered with gaps" when something looked for wasn't found, "draft" while
+ * a done-when sua can check is unmet, "failed"). One rule, so sua-find,
+ * sua-show and the handoff packet never disagree.
+ */
+export function finalStatus(nb: Notebook, entries: readonly NotebookEntry[]): { status: string; gaps: string[] } {
+  const s = answerStatus({ ...nb, criteria: criteriaReport(nb, entries).map((c) => ({ text: c.text, met: c.met })) });
+  if (!notebookWritten(nb) || s === 'researching' || s === 'not started' || s === 'waiting on you') return { status: s, gaps: [] };
+  const p = notebookHandoff(nb, entries);
+  return { status: p.status.replace(/_/g, ' '), gaps: p.gaps };
 }
 
 /** The packet for an answer: a person briefing when it's about a person, else the answer packet. */

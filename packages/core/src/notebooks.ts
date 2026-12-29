@@ -202,6 +202,8 @@ export interface NotebookAboutOne {
   competitors?: NotebookCompetitor[];
   /** The other companies they lead, founded or work with (a person's), besides their main one. */
   affiliations?: NotebookAffiliation[];
+  /** More were named than are kept (MAX_AFFILIATIONS): the list is cut short. */
+  affiliationsCut?: boolean;
   /** Where what was found disagrees with these facts. */
   conflicts?: NotebookAboutConflict[];
   /** What was looked for and not found (labels). */
@@ -286,8 +288,10 @@ export function readableFactValue(key: string, value: string, quote?: string): s
   }
   if (key !== 'size') return readableMoney(value, quote);
   if (key === 'size' && /^(about |around |roughly |~)?\d[\d,]*(\s*[–-]\s*\d[\d,]*)?\+?$/i.test(value.trim())) {
-    return `${value.trim()} employees`;
+    return `${value.trim()} ${value.trim() === '1' ? 'employee' : 'employees'}`;
   }
+  // Kept before one was told from many.
+  if (key === 'size' && value.trim() === '1 employees') return '1 employee';
   return value;
 }
 
@@ -340,8 +344,14 @@ export function mergeAbout(was: NotebookAboutOne | undefined, next: { name?: str
   // Their other companies too, never their main one (its name is their organization fact).
   const main = facts.find((f) => f.key === 'organization')?.value ?? '';
   const others = firstNamed(cleanAffiliations(next.affiliations, main), was?.affiliations, now);
-  const affiliations = others.length ? others : (was?.affiliations ?? []).filter((a) => lowerTrim(a.name) !== lowerTrim(main));
-  return { name, facts: facts.slice(0, 24), ...(competitors.length ? { competitors } : {}), ...(affiliations.length ? { affiliations } : {}), ...(notFound.length ? { notFound } : {}), ...(summary ? { summary } : {}), ...(was?.rejectedPhotos?.length ? { rejectedPhotos: was.rejectedPhotos } : {}), ...(was?.conflicts?.length ? { conflicts: was.conflicts } : {}), updatedAt: now };
+  // A later look adds to their other companies: the ones it names lead (with what it says of each), and the ones it
+  // didn't name this time stay. A look that names one board seat doesn't unsay the other five.
+  const before = (was?.affiliations ?? []).filter((a) => lowerTrim(a.name) !== lowerTrim(main));
+  const affiliations = [...others, ...before.filter((a) => !others.some((o) => lowerTrim(o.name) === lowerTrim(a.name)))].slice(0, MAX_AFFILIATIONS);
+  // A fresh list longer than is kept was cut; none found keeps what was known of the old one.
+  const namedNow = new Set((Array.isArray(next.affiliations) ? next.affiliations : []).map((x) => lowerTrim(String(typeof x === 'string' ? x : (x as { name?: unknown; company?: unknown } | null)?.name ?? (x as { company?: unknown } | null)?.company ?? ''))).filter((n) => n && n !== lowerTrim(main)));
+  const affiliationsCut = namedNow.size > MAX_AFFILIATIONS || others.length + before.filter((a) => !others.some((o) => lowerTrim(o.name) === lowerTrim(a.name))).length > MAX_AFFILIATIONS || !!was?.affiliationsCut;
+  return { name, facts: facts.slice(0, 24), ...(competitors.length ? { competitors } : {}), ...(affiliations.length ? { affiliations } : {}), ...(affiliationsCut ? { affiliationsCut } : {}), ...(notFound.length ? { notFound } : {}), ...(summary ? { summary } : {}), ...(was?.rejectedPhotos?.length ? { rejectedPhotos: was.rejectedPhotos } : {}), ...(was?.conflicts?.length ? { conflicts: was.conflicts } : {}), updatedAt: now };
 }
 
 const lowerTrim = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -356,7 +366,7 @@ function firstNamed<T extends { name: string; firstAt?: string }>(fresh: T[], wa
 }
 
 /** At most this many other companies kept for a person. */
-export const MAX_AFFILIATIONS = 6;
+export const MAX_AFFILIATIONS = 12;
 
 /**
  * A person's other companies as kept: each named once (never their main
@@ -5653,13 +5663,53 @@ const DATED_WORDS = /\b(with (their |its )?dates?|and dates?|dated|by date)\b/;
 const DATED_THINGS = /\b(statements?|posts?|news|developments?|updates?|announcements?|articles?|interviews?|coverage|events?|releases?|activity|sources?)\b/;
 /** How a done-when says the profile's facts were got. */
 const PROFILE_VERBS = /\b(identified|found|named|learned|known|verified|confirmed|documented|established|listed|summari[sz]ed|described|covered)\b/;
+/** "Whether X established or marked unresolved": the write-up says X, or says X isn't known. */
+const SETTLED_RE = /\bwhether\b(.+?)\b(?:is |are |was |were )?(?:established|confirmed|determined|resolved|settled|verified|answered)\b.*\bor\b.*\b(?:unresolved|open|unverified|unknown|unanswered|unsettled)\b/;
+/** Words that say something isn't known. */
+const NOT_KNOWN_RE = /\b(unverified|unresolved|unknown|unclear|unconfirmed|not (yet )?(been )?(reported|known|confirmed|verified|stated|clear|established)|could ?n[o'’]t (be )?(verif|confirm|find|establish)\w*|do(n['’]t| not) (assume|treat)|remains\b|whether)\b/i;
+const SETTLED_STOP = new Set(['that', 'this', 'with', 'from', 'have', 'been', 'their', 'they', 'them', 'will', 'does', 'into', 'yet', 'still', 'already', 'ever', 'actually', 'currently', 'started', 'begun', 'began', 'start']);
+
+/**
+ * Whether what was written speaks to a question: one of its lines (a fact, a
+ * talking point, something to watch, an open point) uses the question's own
+ * distinctive words and either states it or says it isn't known. Pure.
+ */
+export function writeUpSettles(nb: Pick<Notebook, 'about' | 'answer' | 'briefing' | 'plan'>, about: string): boolean {
+  const names = [nb.about?.person?.name ?? '', nb.about?.company?.name ?? ''].join(' ').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const words = [...new Set(about.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !SETTLED_STOP.has(w) && !names.includes(w)))];
+  if (!words.length) return false;
+  const facts = [...(nb.about?.person?.facts ?? []), ...(nb.about?.company?.facts ?? [])].map((f) => f.value);
+  const said = [
+    ...(nb.briefing?.points ?? []).flatMap((p) => [p.text, p.why ?? '', p.ask ?? '']), ...(nb.briefing?.watch ?? []), ...(nb.briefing?.questions ?? []),
+    nb.answer?.text ?? '', ...(nb.answer?.findings ?? []).map((f) => f.text), ...(nb.answer?.open ?? []),
+  ];
+  // A word and its other forms ("charging", "charge", "charged").
+  const has = (line: string, w: string) => line.toLowerCase().includes(w.slice(0, Math.max(4, w.length - 3)));
+  const about_ = (line: string) => words.filter((w) => has(line, w)).length >= Math.ceil(words.length / 2);
+  return facts.some((f) => about_(f)) || said.some((l) => about_(l) && NOT_KNOWN_RE.test(l)) || said.some((l) => words.every((w) => has(l, w)) && !/\?\s*$/.test(l.trim()));
+}
+
 /** How many dated pages a "with dates" done-when takes. */
 export const DATED_MIN = 2;
 
 /** The found pages still in the running that carry a date (their published date, as the page gave it). Pure. */
-export function datedPages(entries: readonly NotebookEntry[]): NotebookEntry[] {
-  return entries.filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut && /^https?:\/\//i.test(e.fingerprint ?? '')
-    && Object.entries(e.data ?? {}).some(([k, v]) => /^(published|date|posted|when)/i.test(k) && (typeof v === 'string' || typeof v === 'number') && !!dateInText(String(v))));
+export function datedPages(entries: readonly NotebookEntry[], fields: readonly NotebookField[] = []): NotebookEntry[] {
+  return entries.filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut && /^https?:\/\//i.test(e.fingerprint ?? '') && !!entryDate(e, fields));
+}
+
+/**
+ * The date a found page carries: the value of the notebook's date field
+ * (whatever it is called: "published", "shipped_on"), else of a field named
+ * like one. A day or a month, or nothing. Pure.
+ */
+export function entryDate(e: Pick<NotebookEntry, 'data'>, fields: readonly NotebookField[] = []): string | undefined {
+  const dateKeys = new Set(fields.filter((f) => f.type === 'date' || f.role === 'when').map((f) => f.key));
+  for (const [k, v] of Object.entries(e.data ?? {})) {
+    if (!(dateKeys.has(k) || /^(published|date|posted|when)|(_on|_at|_date)$/i.test(k)) || (typeof v !== 'string' && typeof v !== 'number')) continue;
+    const d = dateInText(String(v));
+    if (d) return d;
+  }
+  return undefined;
 }
 
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -5672,13 +5722,16 @@ const loose = (t: string) => t.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(
  * sourced for each"), or one of its checks ("clean title" for "Clean title
  * (VIN)"). Anything else is yours to tick.
  */
-export function criterionLink(nb: Pick<Notebook, 'checks'> & Partial<Pick<Notebook, 'steps'>>, text: string): { kind: 'decide' } | { kind: 'count'; n: number } | { kind: 'source' } | { kind: 'check'; check: string } | { kind: 'written'; what: 'table' | 'steps' | 'text' | 'diagram' | 'any' } | { kind: 'profile'; topics: ProfileTopic[] } | { kind: 'checked' } | { kind: 'dated' } | undefined {
+export function criterionLink(nb: Pick<Notebook, 'checks'> & Partial<Pick<Notebook, 'steps'>>, text: string): { kind: 'decide' } | { kind: 'count'; n: number } | { kind: 'source' } | { kind: 'check'; check: string } | { kind: 'written'; what: 'table' | 'steps' | 'text' | 'diagram' | 'any' } | { kind: 'profile'; topics: ProfileTopic[] } | { kind: 'checked' } | { kind: 'dated' } | { kind: 'settled'; about: string } | undefined {
   const t = text.toLowerCase();
   const check = nb.checks.find((c) => { const a = loose(c); const b = loose(text); return !!a && !!b && (a === b || a.includes(b) || b.includes(a)); });
   if (check) return { kind: 'check', check };
   // What they said or what happened lately, with dates ("Recent posts and statements cited with dates", "Recent statements
   // are attributed to him and dated"): the find step's pages that carry a date. Before the profile rule, which "recent" would also match.
   if ((nb.steps ?? []).some((s) => s.kind === 'find') && DATED_WORDS.test(t) && DATED_THINGS.test(t)) return { kind: 'dated' };
+  // A question the write-up either answers or says is open ("Whether Acme has started charging established or marked unresolved").
+  const settled = SETTLED_RE.exec(t);
+  if (settled && (nb.steps ?? []).some((s) => s.kind === 'write')) return { kind: 'settled', about: settled[1]!.trim() };
   // Who it's about, found with sources ("Their current role and company identified with sources", "His current roles and
   // projects verified with sources", "His current work is described with sources"): the profile step's facts.
   if ((nb.steps ?? []).some((s) => s.kind === 'profile') && PROFILE_VERBS.test(t) && /\b(sources?|sourced|cited)\b/.test(t)) {
@@ -5726,8 +5779,9 @@ export function criterionMet(nb: Notebook, entries: readonly NotebookEntry[], te
   if (link.kind === 'profile') return profileGaps(nb, link.topics).length === 0;
   if (link.kind === 'dated') {
     const step = nb.steps?.find((s) => s.kind === 'find');
-    return !!step && (step.status === 'done' || step.status === 'met') && datedPages(entries).length >= DATED_MIN;
+    return !!step && (step.status === 'done' || step.status === 'met') && datedPages(entries, nb.fields).length >= DATED_MIN;
   }
+  if (link.kind === 'settled') return (!!nb.answer?.text || !!nb.briefing?.points.length || !!nb.plan?.items.length) && writeUpSettles(nb, link.about);
   if (link.kind === 'checked') {
     const step = nb.steps?.find((s) => s.kind === 'check');
     return !!step && !step.movedOn && (step.status === 'done' || step.status === 'met');
@@ -5824,13 +5878,14 @@ export function criteriaReport(nb: Notebook, entries: readonly NotebookEntry[]):
     if (link.kind === 'profile') return { text: c.text, met: false, why: profileGaps(nb, link.topics).join('; ') || 'not found yet' };
     if (link.kind === 'dated') {
       const step = nb.steps?.find((s) => s.kind === 'find');
-      const n = datedPages(entries).length;
+      const n = datedPages(entries, nb.fields).length;
       return { text: c.text, met: false, why: step && step.status !== 'done' && step.status !== 'met' ? `the find step is ${step.status}` : `${String(n)} found ${n === 1 ? 'page has' : 'pages have'} a date; it takes ${String(DATED_MIN)}` };
     }
     if (link.kind === 'checked' || link.kind === 'source') {
       const step = nb.steps?.find((s) => s.kind === (link.kind === 'checked' ? 'check' : 'source'));
       return { text: c.text, met: false, why: step ? `the ${step.kind} step ${step.movedOn ? 'moved on short of its goal' : `is ${step.status}`}${step.note ? ` (${step.note})` : ''}` : `there's no ${link.kind === 'checked' ? 'check' : 'source'} step` };
     }
+    if (link.kind === 'settled') return { text: c.text, met: false, why: nb.answer?.text || nb.briefing?.points.length ? 'the write-up doesn\'t say either way' : 'it isn\'t written yet' };
     if (link.kind === 'decide') return { text: c.text, met: false, why: 'nothing has been decided yet' };
     if (link.kind === 'count') return { text: c.text, met: false, why: `fewer than ${String(link.n)} found so far` };
     if (link.kind === 'written') return { text: c.text, met: false, why: 'it isn\'t written yet' };

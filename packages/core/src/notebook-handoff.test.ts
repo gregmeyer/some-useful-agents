@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { NotebookStore, aboutFactSources, criteriaReport, criterionLink, criterionMet, datedPages, hedgedFactValue, mergeAbout, readableMoney } from './notebooks.js';
+import { NotebookStore, aboutFactSources, criteriaReport, criterionLink, criterionMet, datedPages, entryDate, hedgedFactValue, mergeAbout, readableMoney, writeUpSettles } from './notebooks.js';
 import { dateInText } from './notebook-dates.js';
 import { answerStatus } from './notebook-request.js';
-import { notebookHandoff, isoWithOffset, type PersonBriefingPacket, type AnswerPacket } from './notebook-handoff.js';
+import { addressesYou, finalStatus, firstSentence, newsSentence, notebookHandoff, isoWithOffset, type PersonBriefingPacket, type AnswerPacket } from './notebook-handoff.js';
 
 const LINKEDIN = 'https://www.linkedin.com/in/dana-reyes-example/';
 
@@ -55,12 +55,13 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
     expect(p.answer_id).toBe(`nb:${nb.id}`);
     expect(p.completed_at).toMatch(/^2026-12-23T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
     expect(p.person).toMatchObject({ name: 'Dana Reyes', linkedin: LINKEDIN, identity: { confidence: 'confirmed', sources: [LINKEDIN] } });
-    expect(p.role).toEqual({ text: 'Founder at Northwind Ops', sources: ['https://www.signalhire.com/profiles/dana-reyes/1', LINKEDIN] });
+    expect(p.role).toEqual({ text: 'Founder', sources: ['https://www.signalhire.com/profiles/dana-reyes/1'] });
+    expect(p.company).toEqual({ name: 'Northwind Ops', sources: [LINKEDIN] });
     // Every fact has a page; one read from the page you named carries that page.
     for (const f of p.facts) expect(f.sources.length).toBeGreaterThan(0);
     expect(p.facts.find((f) => f.text.startsWith('Company:'))).toMatchObject({ sources: [LINKEDIN], confidence: 'high' });
     expect(p.facts.find((f) => f.text.startsWith('Role:'))).toMatchObject({ confidence: 'low' });
-    expect(p.talking_points).toEqual([{ text: 'Ask how Northwind picks its first ops hire.', based_on: 'She wrote about hiring for ops.' }]);
+    expect(p.talking_points).toEqual([{ text: 'Ask how Northwind picks its first ops hire.', based_on: 'She wrote about hiring for ops.', ask: 'What do you look for?' }]);
     expect(p.gaps).toEqual(['Their site: looked for, not found', 'No recent news found.']);
     expect(p.background).toBe('Dana Reyes is an operations leader in Portland and the founder of Northwind Ops. No recent news found. To talk about: Ask how Northwind picks its first ops hire.');
     expect(p.sources).toEqual(expect.arrayContaining([LINKEDIN, 'https://blog.example/dana-reyes-ops']));
@@ -79,15 +80,15 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
 
   // Both real briefings stayed "draft" for good: their done-whens were worded in ways sua couldn't read its work against (ADR-0122).
   it('a done-when sua can\'t check is the person\'s to tick: listed for review, and the finished research is not a draft', () => {
-    const { nb, entries } = personBriefing({ criteria: ['Dana Reyes’s current role and company identified with sources', 'Whether Northwind has started charging established or marked unresolved'] });
+    const { nb, entries } = personBriefing({ criteria: ['Dana Reyes’s current role and company identified with sources', 'Reviewed by me before the meeting'] });
     const report = criteriaReport(nb, entries);
     expect(report[1]).toMatchObject({ met: false, checkable: false });
     const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
     expect(p.status).toBe('answered_with_gaps');
     expect(p.unmet).toBeUndefined();
-    expect(p.needs_review).toEqual([{ criterion: 'Whether Northwind has started charging established or marked unresolved', why: 'sua can\'t check this one itself; tick it in sua when it\'s done' }]);
+    expect(p.needs_review).toEqual([{ criterion: 'Reviewed by me before the meeting', why: 'sua can\'t check this one itself; tick it in sua when it\'s done' }]);
     // While its work still runs it is a draft all the same.
-    const s = personBriefing({ criteria: ['Whether Northwind has started charging established or marked unresolved'] });
+    const s = personBriefing({ criteria: ['Reviewed by me before the meeting'] });
     s.nb.steps![1]!.status = 'running';
     expect((notebookHandoff(s.nb, s.entries) as PersonBriefingPacket).status).toBe('draft');
   });
@@ -111,8 +112,8 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
     const all = s.entries(nb.id, 1000);
     expect(datedPages(all)).toHaveLength(2);
     for (const text of dated) expect(criterionMet(now, all, text), text).toBe(true);
-    // Not about dates at all, and nothing a step's work shows: still the person's.
-    expect(criterionLink(nb, 'Whether Northwind has started charging established or marked unresolved')).toBeUndefined();
+    // Nothing a step's work shows: still the person's.
+    expect(criterionLink(nb, 'Reviewed by me before the meeting')).toBeUndefined();
     // The wording that already worked still reads as it did.
     expect(criterionLink(nb, 'Relevant background and recent work identified with sources')).toEqual({ kind: 'profile', topics: ['background', 'recent'] });
   });
@@ -141,9 +142,9 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
 
   it('recent news has its date and page; with none, gaps says so; email addresses are never passed on', () => {
     const withNews = notebookHandoff(personBriefing({ news: true }).nb, personBriefing({ news: true }).entries) as PersonBriefingPacket;
-    expect(withNews.recent_news).toEqual([{ text: 'On 2026-12-01, Northwind Ops opened a Seattle office.', date: '2026-12-01', source: 'https://news.example/northwind-seattle', retrieved_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }]);
+    expect(withNews.recent_news).toEqual([{ text: 'On 2026-12-01, Northwind Ops opened a Seattle office.', summary: 'On December 1, 2026 (news.example): On 2026-12-01, Northwind Ops opened a Seattle office.', date: '2026-12-01', source: 'https://news.example/northwind-seattle', sources: ['https://news.example/northwind-seattle'], publisher: 'news.example', retrieved_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }]);
     expect(withNews.gaps).not.toContain('No recent news found.');
-    expect(withNews.background).toContain("What's new: On 2026-12-01");
+    expect(withNews.background).toContain("What's new: On December 1, 2026 (news.example): On 2026-12-01");
     const { nb, entries } = personBriefing({ email: true });
     expect(JSON.stringify(notebookHandoff(nb, entries))).not.toMatch(/@northwind\.example/);
   });
@@ -244,7 +245,7 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
     it('a role a named page states is given, with that page, though the fact only says "what you gave it"', () => {
       const { nb, entries } = refreshed();
       const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
-      expect(p.role).toEqual({ text: 'Founder and CEO at Northwind Ops', sources: [SITE, LINKEDIN] });
+      expect(p.role).toEqual({ text: 'Founder and CEO', sources: [SITE, LINKEDIN] });
       expect(p.person.identity).toMatchObject({ confidence: 'confirmed', sources: [SITE, LINKEDIN] });
       // The same pages reach everything that asks where a fact came from (sua-show's key facts, the profile done-whens).
       expect(aboutFactSources(nb, nb.about!.person!.facts[0]!)).toEqual([SITE, LINKEDIN]);
@@ -268,7 +269,7 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
       const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
       expect(p.recent_news.map((n) => n.date)).toEqual(['2026-12-18', '2026-12-03', '2026-11-02', '2026-11-01', '2026-08-13']);
       expect(p.recent_news[4]!.text).toBe('On Aug. 13, Trade Wire reported a new CTO.');
-      expect(p.recent_news[0]).toEqual({ text: 'On Dec. 18, Trade Wire reported that a small group was testing Northwind’s Pilot.', date: '2026-12-18', source: 'https://tradewire.example/2026/pilot-testing', publisher: 'Trade Wire', retrieved_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+      expect(p.recent_news[0]).toEqual({ text: 'On Dec. 18, Trade Wire reported that a small group was testing Northwind’s Pilot.', summary: 'On Dec. 18, Trade Wire reported that a small group was testing Northwind’s Pilot.', title: 'Pilot enters early testing at Northwind', date: '2026-12-18', source: 'https://tradewire.example/2026/pilot-testing', sources: ['https://tradewire.example/2026/pilot-testing'], publisher: 'Trade Wire', retrieved_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
       expect(p.background).toContain("What's new: On Dec. 18, Trade Wire reported");
       expect(p.background).not.toContain('No recent news found');
       expect(p.gaps).not.toContain('No recent news found.');
@@ -308,7 +309,192 @@ describe('person briefings ready to hand off (ADR-0116)', () => {
       s.nb.about!.person!.facts.find((f) => f.key === 'organization')!.source = 'https://blog.example/dana-reyes-ops';
       const p = notebookHandoff(s.nb, s.entries) as PersonBriefingPacket;
       expect(p.person.identity).toMatchObject({ confidence: 'likely', evidence: expect.stringContaining('Northwind Ops') });
-      expect(p.role.text).toBe('Founder at Northwind Ops');
+      expect(p.role.text).toBe('Founder');
+      expect(p.company?.name).toBe('Northwind Ops');
+    });
+  });
+
+  // A second read of the same two briefings: the role carried the company, one story was two news items, "What's
+  // new" read like notes on a page, a point spoken to the person ("you urged…") was saved in the background, the
+  // list of other companies stopped at six, and the packet's status differed from sua-show's (ADR-0125).
+  describe('what a contact record is saved from (ADR-0125)', () => {
+    const SITE = 'https://www.danareyes.example/about/';
+    const briefing = () => {
+      const s = NotebookStore.fromHandle(new DatabaseSync(':memory:'));
+      const nb = s.create({ title: 'Briefing: Dana Reyes', statement: 'Brief me.', asked: `Brief me on Dana Reyes: ${SITE}`, params: [], criteria: ['Whether Northwind has started charging established or marked unresolved'],
+        given: [{ key: 'page', label: 'the page you named, danareyes.example', state: 'given', optional: true, text: `${SITE}\nAbout Dana\n\nI'm the founder and CEO of Northwind Ops.`, read: { summary: 'Her page.', facts: [] } }] });
+      s.setFields(nb.id, [{ key: 'page_title', label: 'Page title', type: 'text' }, { key: 'publisher', label: 'Publisher', type: 'text' }, { key: 'key_facts', label: 'Key facts', type: 'text' }, { key: 'published', label: 'Published', type: 'date' }]);
+      s.setSteps(nb.id, [{ id: 's2', title: 'Find sources', kind: 'find', target: 4 }, { id: 's4', title: 'Write the talking points', kind: 'write' }]);
+      s.updateStep(nb.id, 's2', { status: 'done', tries: 1 }, '2026-12-28T23:55:00.000Z');
+      s.updateStep(nb.id, 's4', { status: 'met', tries: 1 }, '2026-12-28T23:57:00.000Z');
+      const found = (title: string, body: string, url: string, publisher: string, published: string, facts: string) => s.upsertOption(nb.id, { title, body, by: 'agent:notebook-finder', fingerprint: url, data: { page_title: `${title} | ${publisher}`, publisher, key_facts: facts, published } }).entry;
+      // One story, two reports: the second says it is based on the first.
+      found('Ops Brief covers Pilot and Reyes’s export advice', 'Third-party coverage; based on Trade Wire’s report.', 'https://opsbrief.example/pilot', 'Ops Brief', '2026-12-18', 'Published Dec. 18, 2026. Says Northwind was building Pilot and a small group was testing it.');
+      const pilot = found('Pilot enters early testing at Northwind', 'Independent reporting.', 'https://tradewire.example/pilot', 'Trade Wire', '2026-12-18', 'A small group is testing Northwind’s Pilot, and Reyes said hundreds are on its waitlist.');
+      // Two posts of her own on one day, on different things: two items.
+      found('Reyes on raise timing', 'Her own post.', 'https://posts.example/raise-timing', 'Dana Reyes (LinkedIn)', '2026-11-16', 'Reyes says September and January are the two good windows to start a raise.');
+      found('Reyes on accelerator applications', 'Her own post.', 'https://posts.example/accelerators', 'Dana Reyes (LinkedIn)', '2026-11-16', 'Reyes says she has mentored at an accelerator since 2008.');
+      const src = 'https://tradewire.example/2026/reyes-ceo';
+      found('Reyes on building Northwind', 'An interview.', src, 'Trade Wire', '2026-05-06', 'The interview notes list her four product pillars.');
+      s.setAbout(nb.id, 'person', {
+        name: 'Dana Reyes',
+        facts: [{ key: 'role', label: 'Role', value: 'Founder and CEO', source: SITE, quote: "I'm the founder and CEO of Northwind Ops." }, { key: 'organization', label: 'Company', value: 'Northwind Ops', source: SITE }, { key: 'company_website', label: 'Company website', value: 'https://northwind.example/', source: SITE }],
+        affiliations: ['Harbor Labs', 'Volt', 'Zero', 'Casa', 'Certo', 'Recur', 'Trova'].map((name) => ({ name, role: 'Board member', source: SITE })),
+      });
+      s.setAbout(nb.id, 'company', { name: 'Northwind Ops', facts: [
+        { key: 'recent_news', label: 'Recent news', value: 'On May 6, 2026, Trade Wire reported that Reyes became Northwind’s CEO.', source: src },
+        { key: 'business_model', label: 'Business model', value: 'Northwind planned a freemium subscription; whether charging began is not reported.', source: src },
+      ], notFound: ['Headquarters'] });
+      s.setBriefing(nb.id, { points: [
+        { text: 'On December 18 you urged people to export their contacts; what have you learned from testers?', why: 'Trade Wire reported a small test group.', ask: 'What still needs work?', from: [pilot.id] },
+        { text: 'Ask what she has learned from Pilot’s testers.', why: 'Trade Wire reported a small test group.', ask: 'What have you learned from testers so far?', from: [pilot.id] },
+      ], questions: [], watch: [], at: '2026-12-28T23:57:09.000Z', by: 'agent:notebook-writer' });
+      return { s, nb: s.get(nb.id)!, entries: s.entries(nb.id, 1000) };
+    };
+
+    it('the role is the role, and where they work is its own field', () => {
+      const p = notebookHandoff(briefing().nb, briefing().entries) as PersonBriefingPacket;
+      expect(p.role).toEqual({ text: 'Founder and CEO', sources: [SITE] });
+      expect(p.company).toEqual({ name: 'Northwind Ops', website: 'https://northwind.example/', sources: [SITE] });
+    });
+
+    it('two news items never cover the same event: reports of one story are one item, led by the one the other reports from', () => {
+      const { nb, entries } = briefing();
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      const dec = p.recent_news.filter((n) => n.date === '2026-12-18');
+      expect(dec).toHaveLength(1);
+      expect(dec[0]).toMatchObject({ publisher: 'Trade Wire', source: 'https://tradewire.example/pilot', sources: ['https://tradewire.example/pilot', 'https://opsbrief.example/pilot'], title: 'Pilot enters early testing at Northwind' });
+      // Two things she posted the same day are two items.
+      expect(p.recent_news.filter((n) => n.date === '2026-11-16')).toHaveLength(2);
+      // A fact and the page it came from are one item, with the page's publisher (it had none).
+      const may = p.recent_news.filter((n) => n.date === '2026-05-06');
+      expect(may).toHaveLength(1);
+      expect(may[0]).toMatchObject({ publisher: 'Trade Wire', text: 'On May 6, 2026, Trade Wire reported that Reyes became Northwind’s CEO.' });
+      for (const n of p.recent_news) expect(n.publisher, n.source).toBeTruthy();
+      // Every page of a merged item is among the sources.
+      expect(p.sources).toContain('https://opsbrief.example/pilot');
+    });
+
+    it('each "What\'s new" sentence stands alone: it names who reported or wrote it, and when', () => {
+      const { nb, entries } = briefing();
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(p.recent_news.map((n) => n.summary).sort()).toEqual([
+        'On December 18, 2026, Trade Wire reported: A small group is testing Northwind’s Pilot, and Reyes said hundreds are on its waitlist.',
+        'On November 16, 2026, Dana Reyes (LinkedIn) wrote: Reyes says September and January are the two good windows to start a raise.',
+        'On November 16, 2026, Dana Reyes (LinkedIn) wrote: Reyes says she has mentored at an accelerator since 2008.',
+        'On May 6, 2026, Trade Wire reported that Reyes became Northwind’s CEO.',
+      ].sort());
+      for (const n of p.recent_news) {
+        expect(n.summary).toMatch(/\b(January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}\b/);
+        expect(n.summary).toMatch(/Trade Wire|Dana Reyes/);
+        expect(n.summary).not.toMatch(/^(Published|Says|The (episode|article|interview) notes)/);
+      }
+      expect(p.background).toContain("What's new: On December 18, 2026, Trade Wire reported: A small group is testing");
+      // Notes that open with a lead-in or a bare verb lose it.
+      expect(newsSentence('Published Dec. 18, 2026. Says Northwind was building Pilot.', '2026-12-18', 'Ops Brief')).toBe('On December 18, 2026, Ops Brief reported: Northwind was building Pilot.');
+      // A full stop after "Dec." or an initial doesn't end the sentence.
+      expect(newsSentence('On Dec. 18, Trade Wire reported that D.A. Reyes spoke. More followed.', '2026-12-18', 'Trade Wire')).toBe('On Dec. 18, Trade Wire reported that D.A. Reyes spoke.');
+      expect(firstSentence('Founded by T.A. Reyes in Dec. 2024. Then it grew.')).toBe('Founded by T.A. Reyes in Dec. 2024.');
+      // Notes that already say who did what get their date, and the publisher isn't said twice.
+      expect(newsSentence('Trade Wire reported that Northwind was launching Learn.', '2026-08-13', 'Trade Wire')).toBe('On August 13, 2026, Trade Wire reported that Northwind was launching Learn.');
+      expect(newsSentence('Reyes announced that Northwind drafts applications.', '2026-10-31', 'Dana Reyes (LinkedIn)', true)).toBe('On October 31, 2026, Reyes announced that Northwind drafts applications.');
+      // No publisher kept: the site is where it was read, not who reported it.
+      expect(newsSentence('Northwind opened an office.', '2026-08', 'news.example', false, false)).toBe('In August 2026 (news.example): Northwind opened an office.');
+    });
+
+    it('the background never addresses the person as "you"; a point\'s question is kept apart, as words to say to them', () => {
+      const { nb, entries } = briefing();
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(addressesYou(p.background)).toBe(false);
+      expect(p.background).toContain('To talk about: Ask what she has learned from Pilot’s testers.');
+      expect(p.talking_points[1]).toEqual({ text: 'Ask what she has learned from Pilot’s testers.', based_on: 'Trade Wire reported a small test group.', ask: 'What have you learned from testers so far?' });
+      // Every point speaks to them: none goes into the background.
+      nb.briefing!.points = [nb.briefing!.points[0]!];
+      const only = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(only.background).not.toContain('To talk about');
+      expect(addressesYou(only.background)).toBe(false);
+      expect(addressesYou('Ask about the post where she wrote “you have to start somewhere”.')).toBe(false);
+      expect(addressesYou('In your March post you argued for it.')).toBe(true);
+    });
+
+    it('their other companies are all given, or the packet says the list is cut short; a later look adds, never drops', () => {
+      const { s, nb, entries } = briefing();
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(p.affiliations.map((a) => a.name)).toEqual(['Harbor Labs', 'Volt', 'Zero', 'Casa', 'Certo', 'Recur', 'Trova']);
+      expect(p.affiliations).toHaveLength(nb.about!.person!.affiliations!.length);
+      expect(p).not.toHaveProperty('affiliations_complete');
+      // A later look names one: it leads, and the others stay.
+      s.setAbout(nb.id, 'person', { name: 'Dana Reyes', affiliations: [{ name: 'Harbor Labs', role: 'Venture partner', source: SITE }] });
+      const again = s.get(nb.id)!.about!.person!.affiliations!;
+      expect(again).toHaveLength(7);
+      expect(again[0]).toMatchObject({ name: 'Harbor Labs', role: 'Venture partner' });
+      // More named than are kept: cut, and said so.
+      const many = mergeAbout(undefined, { name: 'Dana Reyes', affiliations: Array.from({ length: 15 }, (_, i) => ({ name: `Company ${String(i)}` })) }, '2026-12-28T00:00:00.000Z');
+      expect(many.affiliations).toHaveLength(12);
+      expect(many.affiliationsCut).toBe(true);
+      nb.about!.person!.affiliationsCut = true;
+      expect((notebookHandoff(nb, entries) as PersonBriefingPacket).affiliations_complete).toBe(false);
+      // Kept under the old limit of six: it may have been cut then.
+      nb.about!.person!.affiliationsCut = undefined;
+      nb.about!.person!.affiliations = nb.about!.person!.affiliations!.slice(0, 6);
+      expect((notebookHandoff(nb, entries) as PersonBriefingPacket).affiliations_complete).toBe(false);
+    });
+
+    it('a question the write-up says is not known is met, not left for the person', () => {
+      const { nb, entries } = briefing();
+      const text = nb.criteria[0]!.text;
+      expect(criterionLink(nb, text)).toEqual({ kind: 'settled', about: 'northwind has started charging' });
+      // Its facts say charging isn't reported.
+      expect(criterionMet(nb, entries, text)).toBe(true);
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(p.needs_review).toBeUndefined();
+      // Nothing written speaks to it: not met, and it says why; still not the person's to tick.
+      nb.about!.company!.facts = nb.about!.company!.facts.filter((f) => f.key !== 'business_model');
+      expect(criteriaReport(nb, entries)[0]).toMatchObject({ met: false, why: 'the write-up doesn\'t say either way' });
+      expect(criteriaReport(nb, entries)[0]!.checkable).not.toBe(false);
+      // Said in what to watch for: met.
+      nb.briefing!.watch = ['Do not assume Northwind began charging after her August statement.'];
+      expect(writeUpSettles(nb, 'northwind has started charging')).toBe(true);
+    });
+
+    it('a found page\'s date is read from the notebook\'s date field, whatever it is called', () => {
+      const s = NotebookStore.fromHandle(new DatabaseSync(':memory:'));
+      const nb = s.create({ title: 'Briefing: Dana Reyes', statement: 'What has Northwind shipped?', params: [], criteria: ['Recent launches and announcements cited with dates'] });
+      s.setFields(nb.id, [{ key: 'headline', label: 'Launch or update', type: 'text' }, { key: 'shipped_on', label: 'Date', type: 'date', role: 'when' }, { key: 'publisher', label: 'Publisher', type: 'text' }, { key: 'key_facts', label: 'Key facts', type: 'text' }]);
+      s.setSteps(nb.id, [{ id: 'f', title: 'Find launches', kind: 'find', target: 2 }, { id: 'w', title: 'Write', kind: 'write' }]);
+      s.updateStep(nb.id, 'f', { status: 'done', tries: 1 });
+      s.updateStep(nb.id, 'w', { status: 'met', tries: 1 });
+      for (const [i, day] of ['2026-12-01', '2026-12-26'].entries()) s.upsertOption(nb.id, { title: `Launch ${String(i)}`, body: '', by: 'agent:notebook-finder', fingerprint: `https://northwind.example/launch/${String(i)}`, data: { shipped_on: day, publisher: 'Northwind', key_facts: `Northwind shipped launch ${String(i)}.` } });
+      s.setAbout(nb.id, 'person', { name: 'Dana Reyes', facts: [{ key: 'role', label: 'Role', value: 'Founder', source: 'https://northwind.example/about' }] });
+      s.setBriefing(nb.id, { points: [{ text: 'Ask about the launches.', why: 'Two shipped in December.', ask: 'What is next?', from: [] }], questions: [], watch: [], at: '2026-12-28T23:57:09.000Z', by: 'agent:notebook-writer' });
+      const now = s.get(nb.id)!;
+      const all = s.entries(nb.id, 100);
+      expect(entryDate(all[0]!, now.fields)).toMatch(/^2026-12-/);
+      expect(datedPages(all, now.fields)).toHaveLength(2);
+      expect(criterionMet(now, all, now.criteria[0]!.text)).toBe(true);
+      const p = notebookHandoff(now, all) as PersonBriefingPacket;
+      expect(p.recent_news.map((n) => n.date)).toEqual(['2026-12-26', '2026-12-01']);
+      expect(p.status).not.toBe('draft');
+      // One employee is one employee.
+      expect(mergeAbout(undefined, { name: 'Northwind', facts: [{ key: 'size', label: 'Size', value: '1' }] }, '2026-12-29T00:00:00.000Z').facts[0]!.value).toBe('1 employee');
+    });
+
+    it('every view gives the same status, and a page\'s title is in the packet', () => {
+      const { nb, entries } = briefing();
+      const p = notebookHandoff(nb, entries) as PersonBriefingPacket;
+      expect(p.status).toBe('answered_with_gaps');
+      expect(finalStatus(nb, entries)).toEqual({ status: 'answered with gaps', gaps: ['Northwind Ops headquarters: looked for, not found'] });
+      expect(p.sources_detail.find((d) => d.url === SITE)).toEqual({ url: SITE, title: 'About Dana' });
+      expect(p.sources_detail.find((d) => d.url === 'https://tradewire.example/pilot')).toEqual({ url: 'https://tradewire.example/pilot', title: 'Pilot enters early testing at Northwind | Trade Wire', publisher: 'Trade Wire' });
+      expect(p.sources_detail.map((d) => d.url)).toEqual(p.sources);
+      // Written again later (a refresh): completed then.
+      const before = p.completed_at!;
+      nb.briefing!.at = '2026-12-29T09:00:00.000Z';
+      const after = (notebookHandoff(nb, entries) as PersonBriefingPacket).completed_at!;
+      expect(Date.parse(after)).toBeGreaterThan(Date.parse(before));
+      // While a step runs, the words are answerStatus's.
+      nb.steps![0]!.status = 'running';
+      expect(finalStatus(nb, entries).status).toBe('researching');
     });
   });
 });

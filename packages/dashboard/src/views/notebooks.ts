@@ -134,6 +134,7 @@ export function criterionHint(nb: Notebook, c: NotebookCriterion): string | unde
   if (link.kind === 'profile') return 'Ticks itself when the profile has these facts, each with a page.';
   if (link.kind === 'checked') return 'Ticks itself when the check step reaches its goal.';
   if (link.kind === 'dated') return 'Ticks itself when two of the pages found have a date.';
+  if (link.kind === 'settled') return 'Ticks itself when the write-up answers it or says it isn\'t known.';
   return `Ticks itself when every option you choose passes "${link.check}".`;
 }
 

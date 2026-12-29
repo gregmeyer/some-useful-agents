@@ -20,6 +20,7 @@ import {
   MAX_USER_TAGS,
   spanWords,
   answerStatus,
+  finalStatus,
   answerWaiting,
   askKey,
   askUndoBlocked,
@@ -78,7 +79,7 @@ export function requestState(req: NotebookRequest, notebooks: NotebookStore, wat
   if (req.phase === 'queued') return { status: 'queued', line: watched ? 'Waiting for sua to pick it up (seconds).' : 'Waiting for sua to open; it isn\'t running.' };
   if (req.phase === 'drafting' || req.phase === 'creating') return { status: 'drafting', line: 'sua is working out how to answer it (about a minute).' };
   if (!nb) return { status: 'gone', line: 'It was made, and has since been removed in sua.' };
-  const status = answerStatus(nb);
+  const status = finalStatus(nb, notebooks.entries(nb.id, 1000)).status;
   const kept = req.cancel?.outcome === 'kept' ? ` Undo kept it: ${req.cancel.note ?? ''}` : req.cancel ? ' Undo asked; sua will carry it out when it\'s running.' : '';
   // Waiting on a choice: why, so it isn't taken for still running or for failed (sua-show on the answer has the choices and their thread).
   const waiting = status === 'waiting on you' ? answerWaiting(nb) : undefined;
