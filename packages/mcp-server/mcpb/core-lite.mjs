@@ -3,7 +3,7 @@
 // part of sua (agents, providers, the web reader).
 export { answerCitedIds, answerConfidence } from '../../core/dist/notebook-confidence.js';
 export { notebookReadoutJson } from '../../core/dist/notebook-readout.js';
-export { notebookTags, MAX_USER_TAGS, cleanTag, NotebookStore, aboutFactSources, criteriaReport, notebookViewData, rankOptions } from '../../core/dist/notebooks.js';
+export { notebookTags, MAX_USER_TAGS, cleanTag, NotebookStore, aboutFactSources, criteriaReport, readableFactValue, notebookViewData, rankOptions } from '../../core/dist/notebooks.js';
 export { InboxStore } from '../../core/dist/inbox-store.js';
 export { McpBatchStore } from '../../core/dist/mcp-batches.js';
 export { NotebookRequestStore, answerStatus, answerWaiting, askKey, askUndoBlocked, checkNotebookRequest, notebookWritten } from '../../core/dist/notebook-request.js';

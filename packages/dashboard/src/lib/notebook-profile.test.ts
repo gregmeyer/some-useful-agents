@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { profileSubject, readResearch, aboutFrom, profileContext, withGivenLinkedIn, withGivenSite, mainCompany, PERSON_ASK, COMPANY_ASK } from './notebook-profile.js';
+import { givenFor, profileSubject, readResearch, aboutFrom, profileContext, withGivenLinkedIn, withGivenSite, mainCompany, PERSON_ASK, COMPANY_ASK } from './notebook-profile.js';
 
 describe('a profile step\'s research', () => {
   it('is about its subject, else the notebook\'s title without "Prepare for a meeting with"', () => {
@@ -67,5 +67,15 @@ describe('a profile step\'s research', () => {
     const same = { facts: [{ key: 'website', label: 'Website', value: 'https://acmetrails.example/about', source: 'https://acmetrails.example/about' }], notFound: [] };
     expect(withGivenSite(same, site)).toBe(same);
     expect(withGivenSite(namesake, undefined)).toBe(namesake);
+  });
+
+  it('with several things given, a fact names the one that says it, so its page can be found again', () => {
+    const page = (host: string, said: string) => ({ key: host, label: `the page you named, ${host}`, state: 'given' as const, at: '2026-12-28T00:00:00.000Z', text: `https://${host}/about\n${said}` });
+    const nb = { given: [page('danareyes.example', "I'm the founder and CEO of Northwind Ops."), page('linkedin.com', 'An operator living and working in Portland.')] };
+    expect(givenFor(nb, 'the founder and CEO of Northwind Ops')).toBe('the page you named, danareyes.example');
+    // Neither says it, or the quote is too short to tell: the general words, as before.
+    expect(givenFor(nb, 'She sails most weekends, she told me.')).toBe('what you gave it');
+    expect(givenFor(nb, undefined)).toBe('what you gave it');
+    expect(givenFor({ given: [nb.given[0]!] }, undefined)).toBe('the page you named, danareyes.example');
   });
 });

@@ -243,16 +243,47 @@ function compactAmount(n: number): string {
   return `${(n / div).toFixed(2).replace(/\.?0+$/, '')}${unit}`;
 }
 
+/** Words that make a bare number beside them an amount of money. */
+const MONEY_WORDS = /\b(rais(?:ed?|ing)|invest(?:ed|ment|ments|ors?)?|fund(?:ed|ing|s)?|round|revenue|valuation|valued|worth|backed|grant|acquired for|sold for)\b/i;
+
+/**
+ * Prose with a bare amount of money in it, as a reader should see it:
+ * "invested more than 1000000" → "invested more than $1 million". Only a
+ * number of a million or more, in words that are about money; the dollar
+ * sign is left off when the page's own words use another currency. Pure.
+ */
+export function readableMoney(text: string, quote?: string): string {
+  if (!MONEY_WORDS.test(text) || !/\d{7,}/.test(text)) return text;
+  const sign = /[€£¥₹]|\b(EUR|GBP|JPY|INR|CAD|AUD)\b/.test(`${quote ?? ''} ${text}`) ? '' : '$';
+  return text.replace(/(?<![\d.,$€£¥₹])\d{7,}(?![.,]?\d)/g, (d) => {
+    const n = Number(d);
+    const [div, unit] = n >= 1e12 ? [1e12, 'trillion'] : n >= 1e9 ? [1e9, 'billion'] : [1e6, 'million'];
+    return `${sign}${(n / div).toFixed(2).replace(/\.?0+$/, '')} ${unit}`;
+  });
+}
+
+/**
+ * A "fact" that only says nothing was learned ("their contents were not
+ * supplied", "Not stated", "unknown"): not a fact about them. One that
+ * states something and adds a caveat is a fact. Pure.
+ */
+export function hedgedFactValue(value: string): boolean {
+  const v = value.replace(/\s+/g, ' ').trim();
+  return /^(unknown|unclear|n\/a|none|not (stated|specified|given|known|found|available|disclosed|supplied|provided))\b[^a-z]*$/i.test(v)
+    || /\b(contents?|details?|text|information|specifics) (were|was|is|are) not (supplied|provided|given|available|included)\b/i.test(v);
+}
+
 /**
  * A fact's value as a reader should see it: in a money fact, bare numbers of
  * seven digits or more are written compactly ("1040000000 (FY2025)" →
  * "1.04B (FY2025)"); a size that is only a number or a range says what it
  * counts ("900" → "900 employees"). Anything else is left as it was. Pure.
  */
-export function readableFactValue(key: string, value: string): string {
+export function readableFactValue(key: string, value: string, quote?: string): string {
   if (MONEY_FACT_RE.test(key)) {
     return value.replace(/(?<![\d.,])\d{7,}(?![.,]?\d)/g, (d) => compactAmount(Number(d)));
   }
+  if (key !== 'size') return readableMoney(value, quote);
   if (key === 'size' && /^(about |around |roughly |~)?\d[\d,]*(\s*[–-]\s*\d[\d,]*)?\+?$/i.test(value.trim())) {
     return `${value.trim()} employees`;
   }
@@ -269,14 +300,17 @@ export function readableFactValue(key: string, value: string): string {
  */
 export function mergeAbout(was: NotebookAboutOne | undefined, next: { name?: string; facts?: readonly unknown[]; notFound?: readonly unknown[]; summary?: unknown; competitors?: unknown; affiliations?: unknown }, now: string): NotebookAboutOne {
   const facts = [...(was?.facts ?? [])];
+  const unlearned: string[] = [];
   for (const raw of next.facts ?? []) {
     const f = (raw ?? {}) as Partial<Record<keyof NotebookAboutFact, unknown>>;
     const key = typeof f.key === 'string' ? f.key.trim().toLowerCase() : '';
-    const value = typeof f.value === 'string' || typeof f.value === 'number' ? clipSentences(readableFactValue(key, String(f.value).replace(/\s+/g, ' ').trim()), ABOUT_TEXT_MAX) : '';
+    const quote = typeof f.quote === 'string' && f.quote.trim() ? f.quote.replace(/\s+/g, ' ').trim().slice(0, 300) : undefined;
+    const value = typeof f.value === 'string' || typeof f.value === 'number' ? clipSentences(readableFactValue(key, String(f.value).replace(/\s+/g, ' ').trim(), quote), ABOUT_TEXT_MAX) : '';
     if (!ABOUT_KEY_RE.test(key) || !value) continue;
     const source = typeof f.source === 'string' && /^https?:\/\//i.test(f.source.trim()) ? f.source.trim().slice(0, 500) : undefined;
-    const quote = typeof f.quote === 'string' && f.quote.trim() ? f.quote.replace(/\s+/g, ' ').trim().slice(0, 300) : undefined;
     const label = typeof f.label === 'string' && f.label.trim() ? f.label.trim().slice(0, 40) : key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    // Words that only say nothing was learned aren't a fact: it's still to find.
+    if (hedgedFactValue(value)) { if (!facts.some((x) => x.key === key)) unlearned.push(label); continue; }
     // What you settled stands over what's learned after.
     const yours = was?.conflicts?.find((c) => c.fact === key && c.settled?.by === 'you')?.settled;
     if (yours && lowerTrim(yours.value) !== lowerTrim(value)) continue;
@@ -284,7 +318,7 @@ export function mergeAbout(was: NotebookAboutOne | undefined, next: { name?: str
     const old = i >= 0 ? facts[i] : undefined;
     // Seen again: when it was first learned stays; a new value keeps the one it replaced.
     // A value kept before it was made readable ("1040000000") is the same fact, not a change.
-    const same = old && lowerTrim(clipSentences(readableFactValue(key, old.value), ABOUT_TEXT_MAX)) === lowerTrim(value);
+    const same = old && lowerTrim(clipSentences(readableFactValue(key, old.value, old.quote), ABOUT_TEXT_MAX)) === lowerTrim(value);
     const before = !old ? { firstAt: now }
       : { ...(old.firstAt ? { firstAt: old.firstAt } : {}),
         ...(same ? { ...(old.changedAt ? { changedAt: old.changedAt } : {}), ...(old.was ? { was: old.was } : {}) }
@@ -294,11 +328,11 @@ export function mergeAbout(was: NotebookAboutOne | undefined, next: { name?: str
     if (old) facts[i] = fact; else facts.push(fact);
   }
   const have = new Set(facts.map((f) => f.label.toLowerCase()).concat(facts.map((f) => f.key)));
-  const notFound = [...new Set([...(was?.notFound ?? []), ...(next.notFound ?? []).filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean)])]
+  const notFound = [...new Set([...(was?.notFound ?? []), ...(next.notFound ?? []).filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean), ...unlearned])]
     .filter((x) => !have.has(x.toLowerCase()) && !have.has(x.toLowerCase().replace(/\s+/g, '_')))
     .slice(0, 12);
   const name = (typeof next.name === 'string' && next.name.trim() ? next.name.trim() : was?.name ?? '').slice(0, 80);
-  const summary = typeof next.summary === 'string' && next.summary.trim() ? clipSentences(next.summary, ABOUT_TEXT_MAX) : was?.summary;
+  const summary = typeof next.summary === 'string' && next.summary.trim() ? clipSentences(readableMoney(next.summary), ABOUT_TEXT_MAX) : was?.summary;
   // A fresh list replaces the old one (a later look is the newer word); none found keeps what was.
   const fresh = firstNamed(cleanCompetitors(next.competitors, name), was?.competitors, now);
   const competitors = fresh.length ? fresh : was?.competitors ?? [];
@@ -343,7 +377,7 @@ export function cleanAffiliations(raw: unknown, main = ''): NotebookAffiliation[
     const source = url(o.source);
     const what = line(o.what, 200);
     const industry = line(o.industry, 80);
-    const stage = line(o.stage, 80);
+    const stage = readableMoney(line(o.stage, 80));
     const factsSource = url(o.factsSource);
     out.push({ name, ...(role ? { role } : {}), ...(website ? { website } : {}), ...(source ? { source } : {}),
       ...(what ? { what } : {}), ...(industry ? { industry } : {}), ...(stage ? { stage } : {}), ...(factsSource ? { factsSource } : {}) });
@@ -5698,12 +5732,32 @@ const PROFILE_TOPICS: Array<{ topic: ProfileTopic; words: RegExp; facts: RegExp 
  * The pages a fact rests on: its own page, or, when it was read from
  * something you gave (the page your question named), that page. Pure.
  */
-export function aboutFactSources(nb: Pick<Notebook, 'given'>, f: Pick<NotebookAboutFact, 'source' | 'from'>): string[] {
+export function aboutFactSources(nb: Pick<Notebook, 'given'>, f: Pick<NotebookAboutFact, 'source' | 'from'> & Partial<Pick<NotebookAboutFact, 'quote' | 'value'>>): string[] {
   if (f.source && /^https?:\/\//i.test(f.source)) return [f.source];
   if (!f.from) return [];
-  const g = (nb.given ?? []).find((x) => x.label === f.from && x.state === 'given');
-  const url = g?.text?.split('\n')[0]?.trim() ?? '';
-  return /^https?:\/\/\S+$/i.test(url) ? [url] : [];
+  const pages = (nb.given ?? []).filter((x) => x.state === 'given').map((g) => ({ g, url: g.text?.split('\n')[0]?.trim() ?? '' })).filter((x) => /^https?:\/\/\S+$/i.test(x.url));
+  const named = pages.find((x) => x.g.label === f.from);
+  if (named) return [named.url];
+  // Several things were given, so the fact only says "what you gave it": the pages whose words (or sua's reading of them) say it.
+  return [...new Set(pages.filter((x) => givenSays(x.g, f)).map((x) => x.url))];
+}
+
+/** The things you gave a notebook that say a fact (by its quote): for naming the one it came from. Pure. */
+export function givenSaying(nb: Pick<Notebook, 'given'>, f: Partial<Pick<NotebookAboutFact, 'quote' | 'value'>>): NotebookGiven[] {
+  return (nb.given ?? []).filter((g) => g.state === 'given' && givenSays(g, f));
+}
+
+/** Whether something you gave says a fact: the fact's quote is in its text, names it, or is one of the facts sua read from it. Pure. */
+function givenSays(g: NotebookGiven, f: Partial<Pick<NotebookAboutFact, 'quote' | 'value'>>): boolean {
+  const bare = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const quote = bare(f.quote ?? '');
+  if (quote.length < 12) return false;
+  if (quote.includes(bare(g.label))) return true;
+  if (bare(g.text ?? '').includes(quote)) return true;
+  return (g.read?.facts ?? []).some((r) => {
+    const said = [`${r.label}: ${r.value}`, r.value, r.quote ?? ''].map(bare).filter((x) => x.length >= 12);
+    return said.some((x) => x.includes(quote) || quote.includes(x));
+  });
 }
 
 /** Why a profile done-when isn't met: a topic with no fact, or with no page for it; [] when met. Pure. */
