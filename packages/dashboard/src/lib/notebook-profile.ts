@@ -148,6 +148,60 @@ export function profileContext(nb: Pick<Notebook, 'statement' | 'params' | 'meet
   ].filter(Boolean).join('; ').slice(0, 900);
 }
 
+/** The company facts a second look may fill in (never its competitors or news: those have their own places). */
+const GAP_KEYS = new Set(['what_they_do', 'website', 'industry', 'business_model', 'size', 'revenue', 'stage', 'founded', 'headquarters']);
+/** The gaps already looked for again, by notebook: the same ones aren't asked twice while sua runs. */
+const gapsLooked = new WeakMap<NotebookStore, Map<string, { pages: number; keys: Set<string> }>>();
+
+/**
+ * A second look for what the profile didn't find about a person's company.
+ * The first look is quick (a few pages for eleven facts), and the find step
+ * then files pages that often say what it missed (where the company is
+ * based, how big it is). One research run asks only for the facts still
+ * "not found", with those pages to open first. What it finds is kept as any
+ * fact is: with its page and a quote. Never from where the person lives.
+ * Returns a line on what it did, or nothing when there was nothing to do.
+ */
+export async function fillProfileGaps(ctx: Ctx, store: NotebookStore, notebookId: string, onRun?: (runId: string) => void): Promise<string | undefined> {
+  const nb = store.get(notebookId);
+  const person = nb?.about?.person;
+  const company = nb?.about?.company;
+  if (!nb || !person?.name || !company?.name || !company.notFound?.length) return undefined;
+  const missing = COMPANY_ASK.filter((a) => GAP_KEYS.has(a.key) && company.notFound!.some((l) => l.toLowerCase() === a.label.toLowerCase()));
+  if (!missing.length) return undefined;
+  const pages = store.entries(notebookId, 1000).filter((e) => (e.kind === 'option' || e.kind === 'evidence') && !e.ruledOut && /^https?:\/\//i.test(e.fingerprint ?? '')).slice(-10);
+  if (!pages.length) return undefined;
+  // Each missing fact is asked for once per set of found pages: not again until more pages are filed.
+  const looked = gapsLooked.get(store) ?? new Map<string, { pages: number; keys: Set<string> }>();
+  gapsLooked.set(store, looked);
+  const was = looked.get(notebookId);
+  const asked = was && was.pages === pages.length ? was.keys : new Set<string>();
+  const asks = missing.filter((a) => !asked.has(a.key));
+  if (!asks.length) return undefined;
+  looked.set(notebookId, { pages: pages.length, keys: new Set([...asked, ...asks.map((a) => a.key)]) });
+  const site = company.facts.find((f) => f.key === 'website')?.value;
+  const r = await research(ctx, {
+    SUBJECT: company.name,
+    ASK: JSON.stringify(asks),
+    CONTEXT: [
+      `${person.name}'s company${site ? `, ${site}` : ''}. An earlier look didn't find these facts.`,
+      `These pages were found since and may say; open the likeliest first: ${pages.map((e) => `${e.title.slice(0, 80)} (${e.fingerprint!})`).join('; ')}.`,
+      `Each is a fact about ${company.name} itself, as a page says it of the company. Its headquarters is where the company is based: never where ${person.name} lives or works from, unless the page says that is the company's base.`,
+    ].join(' ').slice(0, 2400),
+    DEPTH: 'quick',
+  });
+  if (r.runId) onRun?.(r.runId);
+  const found = readResearch(r.result);
+  if (!found) return undefined;
+  // Their own pages say where they are, not where the company is: a headquarters from one of them isn't kept.
+  const own = new Set(person.facts.filter((f) => /^(website|linkedin)$/.test(f.key)).map((f) => hostOf(f.value)).filter(Boolean));
+  const facts = aboutFrom(found, asks).facts.filter((f) => f.source && f.quote && !(f.key === 'headquarters' && own.has(hostOf(f.source))));
+  if (!facts.length) return `Looked again for ${asks.map((a) => a.label.toLowerCase()).join(', ')} about ${company.name}: still not found.`;
+  store.setAbout(notebookId, 'company', { name: company.name, facts });
+  return `Looked again for what was missing about ${company.name}: found ${facts.map((f) => f.label.toLowerCase()).join(', ')}.`;
+}
+const hostOf = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
+
 /** The source research-one gives a fact it took from what you gave the notebook, not from a page. */
 export const GIVEN_SOURCE = 'given';
 

@@ -25,7 +25,7 @@ import { publishInboxChanged, publishInboxEvent } from '../routes/inbox-shared.j
 import { keep, passNote, perItemInputs, pipelineInputs, readItemAnswer } from './notebook-pipeline.js';
 import { notebookThread } from './notebook-chat.js';
 import { reconcileStepCards } from './notebook-step-queue.js';
-import { learnAbout } from './notebook-profile.js';
+import { fillProfileGaps, learnAbout } from './notebook-profile.js';
 import { readSite, stepsWithRead, SITE_READ_ASKS } from './notebook-site-read.js';
 import { optionWords } from './notebook-card.js';
 import { startNotebookPictures } from './notebook-pictures.js';
@@ -1355,6 +1355,10 @@ function finish(ctx: Ctx, store: NotebookStore, notebookId: string, step: Notebo
   postStepCard(ctx, nb, step.id, p);
   // What it found may disagree with who it's about (a new employer, a move): checked in the background.
   if (step.kind === 'find' || step.kind === 'source' || step.kind === 'profile') inBackground(ctx, 'reconcileAbout', reconcileAbout(ctx, store, notebookId).catch(() => undefined));
+  // What the profile didn't find about their company, looked for again now that pages are filed (one run; none once the budget is spent).
+  if (step.kind === 'find' && questionSpend(ctx, store, notebookId) < questionBudget(ctx)) {
+    inBackground(ctx, 'fillProfileGaps', fillProfileGaps(ctx, store, notebookId).then((said) => { if (said) store.noteRun(notebookId, said); }).catch(() => undefined));
+  }
   // Its page is drawn again once its first step is met, unless a write-up comes later: that draws it again anyway, around what it wrote.
   if (p.met && nb.steps?.[0]?.id === step.id && !nb.steps.some((x) => x.kind === 'write' && WRITTEN_SHAPES.has(x.shape ?? ''))) inBackground(ctx, 'pageAfterFirstStep', pageAfterFirstStep(ctx, store, notebookId));
   // Written (an answer, a plan, a write-up): the page can be composed around its parts.
